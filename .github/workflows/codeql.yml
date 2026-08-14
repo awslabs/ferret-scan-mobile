@@ -36,6 +36,12 @@
 # several minutes. Swift also already has (beta) SAST coverage from the semgrep
 # `p/swift` ruleset in .pre-commit-config.yaml, so dropping Swift from CodeQL and
 # leaving it to semgrep is a defensible alternative to paying this build cost.
+#
+# Action versions: checkout/setup-go are on v7 and codeql-action on v4 — all three
+# run on node24. v4 IS the current major for codeql-action (there is no v5); do not
+# "upgrade" it to a tag that does not exist. Node 20 majors (checkout@v4,
+# setup-go@v5) are deprecated and were being force-migrated to node24 with a
+# warning, which is why they were bumped.
 
 name: CodeQL
 
@@ -64,10 +70,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -135,10 +141,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
