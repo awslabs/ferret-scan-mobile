@@ -59,9 +59,9 @@ runs:
         # --no-build-cache in .github/workflows/codeql-android.yml.
         cache: gradle
 
-    # Major matched to codeql.yml's Swift job, which also sets Go up for gomobile.
+    # node24, for the same reason as checkout above.
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
         cache: true

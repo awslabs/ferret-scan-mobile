@@ -101,11 +101,12 @@ jobs:
       actions: read
 
     steps:
-      # Action majors deliberately match codeql.yml's rather than being newer, so the
-      # two CodeQL workflows stay consistent. Bumping them is a repo-wide concern,
-      # not something to smuggle into an Android change.
+      # node24. The first run of this workflow was annotated
+      # "Node.js 20 is deprecated ... actions/checkout@v4 ... being forced to run on
+      # Node.js 24", so the older major codeql.yml uses is already running on a
+      # runtime it does not declare. codeql.yml wants the same bump.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Installs the JDK/Go/Android toolchain and builds android/libs/mobile.aar.
       # Placed BEFORE `codeql init` on purpose: the AAR step is a Go build, and
