@@ -1,0 +1,267 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+
+/// Settings: pick which detectors run, plus scan options. Changes persist and
+/// take effect on the next scan.
+struct SettingsView: View {
+    @ObservedObject var settings: ScanSettings
+    /// The folder currently being scanned (if any). Used to persist a bookmark
+    /// when the user turns "Remember last folder" on mid-session.
+    var currentFolder: URL? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker(selection: $settings.theme) {
+                        ForEach(AppTheme.allCases) { t in
+                            Text(t.label).tag(t)
+                        }
+                    } label: {
+                        Label("Appearance", systemImage: "circle.lefthalf.filled")
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Appearance")
+                }
+
+                Section {
+                    Toggle(isOn: $settings.recursive) {
+                        Label("Include subfolders", systemImage: "arrow.down.forward.square")
+                    }
+                    Toggle(isOn: $settings.includeHidden) {
+                        Label("Include hidden files", systemImage: "eye.slash")
+                    }
+                    Toggle(isOn: $settings.hideLowConfidence) {
+                        Label("Hide low-confidence findings", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    Toggle(isOn: Binding(
+                        get: { settings.rememberLastFolder },
+                        set: { on in
+                            settings.rememberLastFolder = on
+                            if on {
+                                // Turned ON: save a bookmark for the folder already in
+                                // use (if any) so it survives this session.
+                                if let url = currentFolder { settings.saveBookmark(for: url) }
+                            } else {
+                                settings.forgetBookmark()
+                            }
+                        }
+                    )) {
+                        Label("Remember last folder", systemImage: "clock.arrow.circlepath")
+                    }
+                } header: {
+                    Text("Scan Options")
+                } footer: {
+                    Text(settings.rememberLastFolder
+                         ? "The last folder you scan will be re-opened automatically on launch."
+                         : "Each launch starts fresh — no folder access is kept between sessions.")
+                }
+
+                Section {
+                    Toggle(isOn: $settings.saveScanHistory) {
+                        Label("Save scan history", systemImage: "clock.arrow.2.circlepath")
+                    }
+                } header: {
+                    Text("History")
+                } footer: {
+                    // Be explicit that this is about ON-DEVICE history only, so it's
+                    // never mistaken for a telemetry control — anonymous usage stats
+                    // are independent and always on (see Privacy in About).
+                    Text(settings.saveScanHistory
+                         ? "Scans are saved to Insights (on-device) so you can see trends over time. This is separate from anonymous usage statistics."
+                         : "Scans are not saved — Insights and history stay empty, and nothing is written to disk. Anonymous usage statistics are unaffected.")
+                }
+
+                Section {
+                    PrivacyInfoRow(
+                        icon: "icloud.slash",
+                        title: "On-device only",
+                        detail: "Scanning runs entirely on your phone. No file contents, paths, or findings are ever sent over the network.")
+                    PrivacyInfoRow(
+                        icon: "clock.arrow.circlepath",
+                        title: "Nothing is kept",
+                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you leave or background.")
+                    PrivacyInfoRow(
+                        icon: "rectangle.on.rectangle.slash",
+                        title: "App-switcher protected",
+                        detail: "The screen is obscured when you leave the app so findings and revealed values never appear in the app-switcher thumbnail.")
+                    Picker(selection: $settings.clipboardClearSeconds) {
+                        Text("Never").tag(0)
+                        Text("30 seconds").tag(30)
+                        Text("1 minute").tag(60)
+                        Text("2 minutes").tag(120)
+                    } label: {
+                        Label("Clear clipboard after", systemImage: "doc.on.clipboard")
+                    }
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text(settings.clipboardClearSeconds == 0
+                         ? "Copied values stay on the clipboard until you copy something else."
+                         : "When you copy a finding's value, it's automatically cleared from the clipboard after this time.")
+                }
+
+                Section {
+                    if AIVerifier.isAvailable {
+                        Toggle(isOn: $settings.aiSecondOpinionEnabled) {
+                            Label("AI second opinion", systemImage: "sparkles")
+                        }
+                    } else {
+                        // Feature genuinely can't run here — show why, greyed out.
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("AI second opinion").foregroundStyle(.secondary)
+                                Text(AIVerifier.capability.explanation)
+                                    .font(.caption).foregroundStyle(.tertiary)
+                            }
+                        } icon: {
+                            Image(systemName: "sparkles").foregroundStyle(.tertiary)
+                        }
+                    }
+                } header: {
+                    Text("On-Device AI")
+                } footer: {
+                    if AIVerifier.isAvailable {
+                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your iPhone, never leaves the device, and may raise or lower a finding's risk — the scanner's result is always kept.")
+                    }
+                }
+
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Anonymous usage statistics")
+                            Text(Telemetry.isActive ? "Active" : "Not active in this build")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "chart.bar.xaxis")
+                            .foregroundStyle(.tertiary)
+                    }
+                } header: {
+                    Text("Usage Statistics")
+                } footer: {
+                    Text("Helps improve the app by counting feature use and errors — event names and coarse count ranges only. Never file names, folder paths, photo content, or anything a scan finds. No IP addresses are stored and no cross-app tracking (TelemetryDeck).")
+                }
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { settings.reminderEnabled },
+                        set: { on in
+                            settings.reminderEnabled = on
+                            if on {
+                                NotificationManager.requestPermission()
+                                NotificationManager.scheduleReminderIfNeeded(
+                                    lastScanDate: settings.lastScanDate,
+                                    intervalDays: settings.reminderDays)
+                            } else {
+                                NotificationManager.cancelReminder()
+                            }
+                        }
+                    )) {
+                        Label("Scan reminder", systemImage: "bell.badge")
+                    }
+                    if settings.reminderEnabled {
+                        Picker(selection: Binding(
+                            get: { settings.reminderDays },
+                            set: { days in
+                                settings.reminderDays = days
+                                NotificationManager.scheduleReminderIfNeeded(
+                                    lastScanDate: settings.lastScanDate,
+                                    intervalDays: days)
+                            }
+                        )) {
+                            Text("7 days").tag(7)
+                            Text("14 days").tag(14)
+                            Text("30 days").tag(30)
+                        } label: {
+                            Label("Remind after", systemImage: "calendar")
+                        }
+                    }
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Get a reminder when you haven\u{2019}t scanned in a while.")
+                }
+
+                Section {
+                    HStack {
+                        Text("\(settings.enabledCount) of \(settings.allChecks.count) enabled")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Enable all") { settings.enableAll() }
+                            .font(.caption)
+                            .disabled(settings.disabledChecks.isEmpty)
+                        Button("Disable all") { settings.disableAll() }
+                            .font(.caption)
+                            .disabled(settings.disabledChecks.count == settings.allChecks.count)
+                    }
+                } header: {
+                    Text("Detectors")
+                } footer: {
+                    Text("Choose what Ferret Scan looks for. Turning off detectors you don’t need makes scans faster and quieter.")
+                }
+
+                Section {
+                    ForEach(settings.allChecks, id: \.self) { check in
+                        Toggle(isOn: Binding(
+                            get: { settings.isEnabled(check) },
+                            set: { settings.setEnabled(check, $0) }
+                        )) {
+                            HStack(spacing: 12) {
+                                Image(systemName: CheckInfo.icon(check))
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 26)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(CheckInfo.title(check))
+                                    let sub = CheckInfo.subtitle(check)
+                                    if !sub.isEmpty {
+                                        Text(sub)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // About / More footer (Terms, Privacy, Licenses, Version, Share).
+                AboutSections()
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// An informational privacy row (non-interactive). Mirrors Android's PrivacyRow.
+private struct PrivacyInfoRow: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(.tint)
+        }
+    }
+}

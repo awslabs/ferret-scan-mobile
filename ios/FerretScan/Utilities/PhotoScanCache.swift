@@ -1,0 +1,110 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import UIKit
+
+/// Session cache for photo OCR text, keyed by a hash of the image bytes —
+/// Vision OCR is the slow step (seconds per image), so re-scanning the same
+/// photos skips straight to the engine. An empty cached string records "no
+/// text found" so textless photos also skip re-OCR. Content-keyed: an edited
+/// photo has different bytes → different hash → fresh OCR.
+///
+/// SECURITY: OCR text is scan content, so the cache is **in-memory only, never
+/// persisted**, wiped when the app leaves the foreground (matching the
+/// revealed-value posture) and on memory pressure, and size-capped.
+/// (AI verdicts are cached separately and surface-agnostically — see
+/// `AIVerdictCache` / `CachingVerifier`.)
+@MainActor
+final class PhotoScanCache {
+    static let shared = PhotoScanCache()
+
+    private var ocrText: [String: String] = [:]      // image-bytes hash → OCR text
+    private var ocrOrder: [String] = []              // insertion order for eviction
+    private let maxOCREntries = 100
+
+    init() {
+        // Wipe when the app leaves the foreground — same lifetime class as
+        // revealed values — and under memory pressure.
+        for name in [UIApplication.didEnterBackgroundNotification,
+                     UIApplication.didReceiveMemoryWarningNotification] {
+            NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { PhotoScanCache.shared.wipe() }
+            }
+        }
+    }
+
+    func ocrText(forImageHash hash: String) -> String? { ocrText[hash] }
+
+    func storeOCRText(_ text: String, forImageHash hash: String) {
+        if ocrText[hash] == nil {
+            ocrOrder.append(hash)
+            // Evict oldest entries past the cap.
+            while ocrOrder.count > maxOCREntries {
+                ocrText[ocrOrder.removeFirst()] = nil
+            }
+        }
+        ocrText[hash] = text
+    }
+
+    /// Drop everything (background, memory pressure, tests).
+    func wipe() {
+        ocrText = [:]
+        ocrOrder = []
+    }
+
+    /// Deterministic FNV-1a 64 content hash for image bytes (fast; ~ms for a
+    /// multi-MB photo, vs seconds for the Vision OCR pass it lets us skip).
+    nonisolated static func imageHash(_ data: Data) -> String {
+        var h: UInt64 = 14695981039346656037
+        for b in data { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return String(h, radix: 16)
+    }
+}
+
+/// Session cache for AI second-opinion verdicts, keyed by
+/// `FindingInput.contentKey` — a hash of everything the model would see — so it
+/// is SURFACE-AGNOSTIC: folder scans, photo scans, and any future scan type
+/// (clipboard, contacts, photo library) share it transparently via
+/// `CachingVerifier`, and a hit can never be stale (changed content ⇒ changed
+/// key). An actor (not @MainActor) because verifiers run off the main actor.
+///
+/// SECURITY: verdicts describe revealed values, so the cache is **in-memory
+/// only, never persisted**, wiped when the app leaves the foreground and on
+/// memory pressure, and size-capped.
+actor AIVerdictCache {
+    static let shared = AIVerdictCache()
+
+    private var verdicts: [String: AIVerdict] = [:]
+    private let maxEntries = 2000
+
+    init() {
+        // Register wipe-on-background/memory-pressure. Observers hop from the
+        // main queue into the actor.
+        Task { @MainActor in
+            for name in [UIApplication.didEnterBackgroundNotification,
+                         UIApplication.didReceiveMemoryWarningNotification] {
+                NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main
+                ) { _ in
+                    Task { await AIVerdictCache.shared.wipe() }
+                }
+            }
+        }
+    }
+
+    func verdict(forKey key: String) -> AIVerdict? { verdicts[key] }
+
+    func store(_ verdict: AIVerdict, forKey key: String) {
+        // Simple hard cap — verdicts are tiny; on overflow drop everything
+        // (cheap, and the model can always be re-run).
+        if verdicts.count >= maxEntries { verdicts = [:] }
+        verdicts[key] = verdict
+    }
+
+    /// Drop everything (background, memory pressure, tests).
+    func wipe() {
+        verdicts = [:]
+    }
+}

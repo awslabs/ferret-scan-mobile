@@ -1,0 +1,135 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import Mobile // the gomobile-generated framework (MobileFindDocuments)
+
+/// One scannable document returned by the Go finder.
+struct FoundDocument: Identifiable, Hashable {
+    let path: String
+    let name: String
+    let ext: String
+    let size: Int64
+    let sizeHuman: String
+
+    var id: String { path }
+
+    /// SF Symbol chosen from the file extension, for a friendly list.
+    var iconName: String {
+        switch ext.lowercased() {
+        case ".pdf": return "doc.richtext"
+        case ".doc", ".docx", ".odt", ".rtf": return "doc.text"
+        case ".xls", ".xlsx", ".ods", ".csv", ".tsv": return "tablecells"
+        case ".ppt", ".pptx", ".odp": return "rectangle.on.rectangle"
+        case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
+             ".heic", ".heif", ".webp", ".cr2", ".nef", ".arw", ".raw":
+            return "photo"
+        case ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma":
+            return "waveform"
+        case ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml",
+             ".xml", ".ini", ".conf", ".config", ".env":
+            return "curlybraces"
+        case ".go", ".py", ".js", ".ts", ".java", ".c", ".cpp", ".h",
+             ".rb", ".rs", ".cs", ".php", ".sh", ".sql":
+            return "chevron.left.forwardslash.chevron.right"
+        default: return "doc"
+        }
+    }
+}
+
+/// One regular file the engine cannot scan, and the reason why.
+struct SkippedFile: Identifiable, Hashable {
+    let path: String
+    let name: String
+    let ext: String
+    let size: Int64
+    let sizeHuman: String
+    let reason: String
+
+    var id: String { path }
+
+    var iconName: String {
+        switch ext.lowercased() {
+        case ".zip", ".tar", ".gz", ".7z", ".rar", ".dmg", ".iso": return "archivebox"
+        case ".mp4", ".mov", ".avi", ".mkv", ".flv", ".webm", ".wmv": return "film"
+        case ".app", ".exe", ".bin", ".dll", ".so": return "gearshape.2"
+        default: return "doc.badge.ellipsis"
+        }
+    }
+}
+
+/// Result of a finder run: the documents plus scan summary counts.
+struct FindResult {
+    var documents: [FoundDocument] = []
+    var skippedFiles: [SkippedFile] = []
+    var totalFiles: Int = 0
+    var skipped: Int = 0
+    var fatalError: String? = nil
+}
+
+/// Swift-side facade over the Go `MobileFindDocuments` function.
+///
+/// The Go side is pure logic: given a directory path it decides which files
+/// ferret-scan can scan. WHICH folder to hand it (via the security-scoped URL
+/// from the folder picker) and any file deletion are Swift/sandbox concerns and
+/// live in the app, not in Go.
+enum DocumentFinder {
+
+    /// Walk `folder` and return the scannable documents ferret-scan recognizes.
+    ///
+    /// `folder` is expected to be a security-scoped URL obtained from the folder
+    /// picker; the caller is responsible for start/stopAccessingSecurityScopedResource.
+    static func find(in folder: URL, recursive: Bool, includeHidden: Bool = false) -> FindResult {
+        let req: [String: Any] = [
+            "root": folder.path,
+            "recursive": recursive,
+            "includeHidden": includeHidden,
+        ]
+        guard let reqData = try? JSONSerialization.data(withJSONObject: req),
+              let reqJSON = String(data: reqData, encoding: .utf8) else {
+            return FindResult(fatalError: "Could not encode request.")
+        }
+
+        // Cross the language boundary. MobileFindDocuments never throws; errors
+        // come back inside the JSON response.
+        let respJSON = MobileFindDocuments(reqJSON)
+        return decode(respJSON)
+    }
+
+    private static func decode(_ json: String) -> FindResult {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return FindResult(fatalError: "Could not decode finder response.")
+        }
+
+        var result = FindResult()
+        result.totalFiles = obj["totalFiles"] as? Int ?? 0
+        result.skipped = obj["skipped"] as? Int ?? 0
+        if let e = obj["error"] as? String, !e.isEmpty { result.fatalError = e }
+
+        if let docs = obj["documents"] as? [[String: Any]] {
+            result.documents = docs.map { d in
+                FoundDocument(
+                    path: d["path"] as? String ?? "",
+                    name: d["name"] as? String ?? "",
+                    ext: d["ext"] as? String ?? "",
+                    size: (d["size"] as? NSNumber)?.int64Value ?? 0,
+                    sizeHuman: d["sizeHuman"] as? String ?? ""
+                )
+            }
+        }
+        if let skipped = obj["skippedFiles"] as? [[String: Any]] {
+            result.skippedFiles = skipped.map { s in
+                SkippedFile(
+                    path: s["path"] as? String ?? "",
+                    name: s["name"] as? String ?? "",
+                    ext: s["ext"] as? String ?? "",
+                    size: (s["size"] as? NSNumber)?.int64Value ?? 0,
+                    sizeHuman: s["sizeHuman"] as? String ?? "",
+                    reason: s["reason"] as? String ?? "Unsupported"
+                )
+            }
+        }
+        return result
+    }
+}

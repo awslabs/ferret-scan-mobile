@@ -1,0 +1,37 @@
+# Pre-commit hooks: security SAST + secret scanning.
+# Fully auto-managed — the only host requirement is `pre-commit` itself.
+# Each tool below is fetched and pinned by pre-commit; no brew/Gradle/go install needed.
+#
+# Setup:   pre-commit install          # activate the git hook (one time)
+# Run all: pre-commit run --all-files   # scan the whole repo on demand
+# Update:  pre-commit autoupdate        # bump pinned revs to latest
+#
+# Scope: Swift (ios/), Kotlin (android/), Go (mobile-shared/), and repo-wide secrets.
+
+repos:
+  # ---- Secret scanning (repo-wide, language-agnostic) --------------------
+  # Catches accidentally committed API keys, tokens, and credentials.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # ---- SAST: Semgrep (Swift beta, Kotlin + Go solid) ---------------------
+  # Rulesets are pulled from the free Semgrep registry (no login required).
+  # Semgrep itself is installed from PyPI into the hook's own venv.
+  - repo: https://github.com/semgrep/semgrep
+    rev: v1.171.0
+    hooks:
+      - id: semgrep
+        name: semgrep (mobile security SAST)
+        # --error   -> non-zero exit on findings, so the commit is blocked
+        # --config  -> may be repeated; each pulls a registry ruleset
+        args:
+          - --config=p/swift
+          - --config=p/kotlin
+          - --config=p/golang
+          - --config=p/secrets
+          - --error
+          - --disable-version-check
+          - --quiet
+          - --skip-unknown-extensions

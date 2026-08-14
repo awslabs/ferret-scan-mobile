@@ -1,0 +1,575 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package com.awslabs.ferretscan
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/**
+ * Pure, testable derivation of everything the Home landing shows from the persisted
+ * Insights history. Mirrors iOS `HomeView`'s computed properties (`current`,
+ * `latest`, `recentLocations`) — the landing reads ONLY from history (masked shapes
+ * + counts), never live scan state, so it stays consistent with Insights and the
+ * "on-device, masked-only" invariant holds (no raw values ever reach this layer).
+ */
+object HomeLandingData {
+    /** How many distinct recent locations the landing lists (matches iOS: 3). */
+    const val RECENT_LIMIT = 3
+
+    /** True once at least one scan has been recorded — drives the empty state. */
+    fun hasHistory(records: List<ScanRecord>): Boolean = records.isNotEmpty()
+
+    /**
+     * The most recent scan overall (the "Latest scan" card), or null if none.
+     * Records are appended in time order, but we pick by [ScanRecord.dateMillis]
+     * explicitly so an out-of-order restore can't mislabel the latest.
+     */
+    fun latest(records: List<ScanRecord>): ScanRecord? = records.maxByOrNull { it.dateMillis }
+
+    /**
+     * Active findings across the latest scan of every location — the "Overall" card.
+     * Identical to the Insights "Active Findings" tile and the (future) app badge
+     * (SPEC §2.12): the three surfaces must always show the same number.
+     */
+    fun activeFindings(records: List<ScanRecord>): Int = InsightsMath.activeFindings(records)
+
+    /** High/Medium/Low across the latest scan of every location — powers the Overall donut. */
+    fun activeBands(records: List<ScanRecord>): Bands {
+        val latest = InsightsMath.latestPerLocation(records).values
+        return Bands(
+            high = latest.sumOf { it.highCount },
+            medium = latest.sumOf { it.mediumCount },
+            low = latest.sumOf { it.lowCount },
+        )
+    }
+
+    /**
+     * The recent-scans list: the newest scan per distinct location, most-recent
+     * first, capped at [RECENT_LIMIT]. Deduping by `folderPath` means rescanning the
+     * same folder updates its single row rather than stacking duplicates — matching
+     * iOS `recentLocations`.
+     */
+    fun recentLocations(records: List<ScanRecord>): List<ScanRecord> {
+        val seen = HashSet<String>()
+        val out = ArrayList<ScanRecord>(RECENT_LIMIT)
+        for (r in records.sortedByDescending { it.dateMillis }) {
+            if (seen.add(r.folderPath)) {
+                out.add(r)
+                if (out.size == RECENT_LIMIT) break
+            }
+        }
+        return out
+    }
+
+    /** H/M/L counts for a donut/threat derivation. */
+    data class Bands(val high: Int, val medium: Int, val low: Int) {
+        val total: Int get() = high + medium + low
+    }
+
+    /** One colored arc of the risk donut, as fractions of the full ring [0, 1]. */
+    data class DonutSegment(val band: Confidence, val start: Float, val sweep: Float)
+
+    /**
+     * Split the ring into proportional H→M→L segments (zero bands omitted), matching
+     * iOS `RiskDonut.segments`. Contiguous: each segment starts where the previous
+     * ended, and the last is stretched to close the ring exactly at 1.0 so float
+     * rounding can't leave a sliver gap. Empty when there are no findings (the
+     * composable then draws a neutral track ring instead).
+     */
+    fun donutSegments(high: Int, medium: Int, low: Int): List<DonutSegment> {
+        val total = high + medium + low
+        if (total <= 0) return emptyList()
+        val out = ArrayList<DonutSegment>(3)
+        var start = 0f
+        for ((band, count) in listOf(
+            Confidence.HIGH to high, Confidence.MEDIUM to medium, Confidence.LOW to low,
+        )) {
+            if (count <= 0) continue
+            out.add(DonutSegment(band, start, count.toFloat() / total))
+            start += count.toFloat() / total
+        }
+        val last = out.last()
+        out[out.size - 1] = last.copy(sweep = 1f - last.start)
+        return out
+    }
+}
+
+/**
+ * HOME LANDING: the calm at-a-glance overview and launch pad, backed entirely by the
+ * persisted Insights history. The Android counterpart to iOS `HomeView` — two risk
+ * cards (Latest scan / Overall), a "Scan Something" launch pad, and a Recent Scans
+ * list — rendered as Material 3 cards. Navigation stays drawer-based (SPEC §2.0):
+ * this screen is the drawer's [Routes.LANDING] start destination, not a tab.
+ *
+ * Everything here is derived by the pure [HomeLandingData]; the screen is
+ * display-only and holds no scan state.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeLandingScreen(
+    records: List<ScanRecord>,
+    onOpenDrawer: () -> Unit,
+    onScanFolder: () -> Unit,
+    onScanPreset: (QuickScanPreset) -> Unit,   // Downloads / Camera quick tiles
+    deepScanActive: Boolean,                   // All-files access held → presets scan whole folder
+    onScanPhotos: (() -> Unit)?,   // null until Android photo/OCR ships (backlog #14)
+    onOpenSettings: () -> Unit,
+    onOpenScanDetail: (ScanRecord) -> Unit,
+    onOpenInsights: () -> Unit,
+    onLoadSample: (() -> Unit)? = null,   // debug-only sample data; null in release
+) {
+    val hasHistory = HomeLandingData.hasHistory(records)
+    val latest = remember(records) { HomeLandingData.latest(records) }
+    val activeBands = remember(records) { HomeLandingData.activeBands(records) }
+    val recent = remember(records) { HomeLandingData.recentLocations(records) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Ferret Scan") },
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Default.Menu, contentDescription = "Menu")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Tune, contentDescription = "Settings")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // 1. Risk cards (or the never-scanned empty state).
+            if (!hasHistory) {
+                EmptyRiskCard()
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (latest != null) {
+                        RiskCard(
+                            title = "Latest scan",
+                            subtitle = latest.folderName,
+                            high = latest.highCount, medium = latest.mediumCount, low = latest.lowCount,
+                            level = ThreatLevel.from(true, latest.highCount, latest.mediumCount, latest.lowCount),
+                            hint = "See scan",
+                            a11yHint = "Opens this scan's details",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenScanDetail(latest) },
+                        )
+                    }
+                    RiskCard(
+                        title = "Overall",
+                        subtitle = "active findings",
+                        high = activeBands.high, medium = activeBands.medium, low = activeBands.low,
+                        level = ThreatLevel.from(true, activeBands.high, activeBands.medium, activeBands.low),
+                        hint = "See insights",
+                        a11yHint = "Opens Insights",
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenInsights,
+                    )
+                }
+            }
+
+            // 2. Launch pad.
+            LaunchPad(
+                onScanFolder = onScanFolder,
+                onScanPreset = onScanPreset,
+                deepScanActive = deepScanActive,
+                onScanPhotos = onScanPhotos,
+            )
+
+            // Debug-only: seed a demo folder so the scanner can be exercised without
+            // picking files. Never present in a release build (onLoadSample is null).
+            if (onLoadSample != null) {
+                TextButton(onClick = onLoadSample, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Icon(Icons.Default.Science, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Load sample data")
+                }
+            }
+
+            // 3. Recent scans (omitted entirely when empty — matches iOS).
+            if (recent.isNotEmpty()) {
+                RecentScans(recent, onOpenScanDetail = onOpenScanDetail, onSeeAll = onOpenInsights)
+            }
+        }
+    }
+}
+
+// MARK: - Risk cards
+
+@Composable
+private fun RiskCard(
+    title: String,
+    subtitle: String,
+    high: Int,
+    medium: Int,
+    low: Int,
+    level: ThreatLevel,
+    hint: String,
+    a11yHint: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val levelColor = level.color
+    // Collapse the card into a single labelled button for TalkBack: it announces the
+    // verdict + counts + hint rather than reading each chip as a separate stop.
+    val cardLabel = "$title: ${level.label}. $high high, $medium medium, $low low. $hint"
+    Card(
+        onClick = onClick,
+        // A slightly larger radius than the launch tiles / recent-scans container
+        // promotes the two hero risk cards in the visual hierarchy (iOS steps 16→12).
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = cardLabel
+            onClick(label = a11yHint, action = null)
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title.uppercase(), style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            RiskDonut(high = high, medium = medium, low = low, level = level,
+                modifier = Modifier.size(96.dp))
+            Text(level.label, style = MaterialTheme.typography.titleSmall,
+                color = levelColor, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CountDot("H", high, Confidence.HIGH.color)
+                CountDot("M", medium, Confidence.MEDIUM.color)
+                CountDot("L", low, Confidence.LOW.color)
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(hint, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * A compact donut whose ring splits into proportional High/Medium/Low arcs, so the
+ * colored areas mean something (each band's share of findings) — the Android
+ * counterpart of iOS `RiskDonut`. The center stacks the threat icon, the total
+ * count, and a "findings" caption. With zero findings it draws a neutral track
+ * ring (an all-clear scan and the not-scanned empty card both read as a calm,
+ * uncolored ring). Purely decorative for TalkBack (semantics cleared here): every
+ * enclosing card already announces the verdict and counts in its own label.
+ */
+@Composable
+private fun RiskDonut(
+    high: Int,
+    medium: Int,
+    low: Int,
+    level: ThreatLevel,
+    modifier: Modifier = Modifier,
+) {
+    val total = high + medium + low
+    // Resolve theme-aware colors in composable context; the Canvas lambda only
+    // consumes the values (same pattern as the Dashboard gauge).
+    val segments = HomeLandingData.donutSegments(high, medium, low)
+        .map { it to it.band.color }
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val levelColor = level.color
+
+    // Sweep the ring in from 12 o'clock whenever the counts change (mirrors the
+    // iOS 0.5s ease-in-out on value change).
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(high, medium, low) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(durationMillis = 600, easing = FastOutSlowInEasing))
+    }
+
+    Box(modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 10.dp.toPx()
+            val inset = stroke / 2
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val topLeft = Offset(inset, inset)
+            if (segments.isEmpty()) {
+                drawArc(
+                    color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                    topLeft = topLeft, size = arcSize, style = Stroke(width = stroke),
+                )
+            } else {
+                // Scale start AND sweep by the animation progress so the segments
+                // stay contiguous while the ring grows.
+                val p = progress.value
+                for ((seg, color) in segments) {
+                    drawArc(
+                        color = color,
+                        startAngle = -90f + seg.start * 360f * p,
+                        sweepAngle = seg.sweep * 360f * p,
+                        useCenter = false, topLeft = topLeft, size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                    )
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(level.icon, contentDescription = null, tint = levelColor,
+                modifier = Modifier.size(22.dp))
+            Text("$total", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(if (total == 1) "finding" else "findings",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** A tiny "H 3"-style chip: a colored dot + letter + count at full strength. */
+@Composable
+private fun CountDot(letter: String, count: Int, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(3.dp))
+        // Full-strength, bold, tabular figures so the counts read as crisp confident
+        // numbers rather than muted caption text (iOS renders these at primary
+        // strength with monospaced digits). The colored dot carries the band meaning.
+        Text(
+            "$letter $count",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun EmptyRiskCard() {
+    // The never-scanned state previews the donut as an empty gray ring beside the
+    // pitch (matches iOS `emptyRiskCard`), so the first real scan visibly "fills in"
+    // the same shape the user has already seen. Same promoted radius as RiskCard.
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            RiskDonut(high = 0, medium = 0, low = 0, level = ThreatLevel.NOT_SCANNED,
+                modifier = Modifier.size(80.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Not scanned yet", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Scan a folder below to see what sensitive data you're holding.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Launch pad
+
+@Composable
+private fun LaunchPad(
+    onScanFolder: () -> Unit,
+    onScanPreset: (QuickScanPreset) -> Unit,
+    deepScanActive: Boolean,
+    onScanPhotos: (() -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Scan Something", style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 4.dp))
+        // Quick-Scan presets: one tap opens the picker already in Downloads / Camera
+        // (or, with Deep scan on, scans the whole folder directly). When Deep scan is
+        // active the subtitle says so, so the user knows the whole folder is covered
+        // rather than just a subfolder they'd otherwise grant.
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LaunchTile(
+                title = QuickScanPreset.DOWNLOADS.label,
+                subtitle = if (deepScanActive) "Full folder" else QuickScanPreset.DOWNLOADS.subtitle,
+                icon = Icons.Default.Download,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+                onClick = { onScanPreset(QuickScanPreset.DOWNLOADS) },
+            )
+            LaunchTile(
+                title = QuickScanPreset.CAMERA.label,
+                subtitle = if (deepScanActive) "Full folder" else QuickScanPreset.CAMERA.subtitle,
+                icon = Icons.Default.PhotoCamera,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.weight(1f),
+                onClick = { onScanPreset(QuickScanPreset.CAMERA) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LaunchTile(
+                title = "Folder",
+                subtitle = "Choose any folder",
+                icon = Icons.Default.CreateNewFolder,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.weight(1f),
+                onClick = onScanFolder,
+            )
+            // Photos is present but gated until Android photo/OCR lands (backlog #14);
+            // shown disabled with a "Coming soon" affordance rather than hidden, so the
+            // planned capability is discoverable.
+            LaunchTile(
+                title = "Photos",
+                subtitle = if (onScanPhotos != null) "Screenshots, IDs" else "Coming soon",
+                icon = Icons.Default.PhotoLibrary,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.weight(1f),
+                enabled = onScanPhotos != null,
+                onClick = onScanPhotos ?: {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun LaunchTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TonalIcon(icon, tint = if (enabled) tint else MaterialTheme.colorScheme.outline)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * An icon on a soft same-hue tonal chip — the "graphic tile" treatment from the iOS
+ * Home launch pad, done the Material way (tonal container rather than a raw glyph).
+ */
+@Composable
+private fun TonalIcon(icon: ImageVector, tint: Color) {
+    Box(
+        Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+    }
+}
+
+// MARK: - Recent scans
+
+@Composable
+private fun RecentScans(
+    recent: List<ScanRecord>,
+    onOpenScanDetail: (ScanRecord) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Recent Scans", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onSeeAll) { Text("See All") }
+        }
+        Card {
+            Column {
+                recent.forEachIndexed { i, record ->
+                    RecentRow(record, onClick = { onOpenScanDetail(record) })
+                    if (i < recent.size - 1) HorizontalDivider(Modifier.padding(start = 64.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentRow(record: ScanRecord, onClick: () -> Unit) {
+    // photo:-prefixed records come from a photo/OCR scan (iOS keys them this way);
+    // everything else is a folder. Android photo/OCR isn't shipped yet, so today
+    // this is effectively always a folder — but the check keeps the row correct once
+    // it lands, matching iOS.
+    val isPhoto = record.folderPath.startsWith("photo")
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TonalIcon(
+            if (isPhoto) Icons.Default.PhotoLibrary else Icons.Default.Folder,
+            tint = if (isPhoto) MaterialTheme.colorScheme.tertiary
+            else MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(record.folderName, style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(relativeTime(record.dateMillis), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // Total findings; red when any high-risk, so the riskiest locations stand out.
+        Text(
+            "${record.totalFindings}",
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+            color = if (record.highCount > 0) Confidence.HIGH.color
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = pluralize(record.totalFindings, "finding")
+            },
+        )
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+}

@@ -1,0 +1,181 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package com.awslabs.ferretscan
+
+
+/**
+ * Coarse confidence band shared with the CLI/engine (HIGH ≥90, MEDIUM ≥60).
+ * Display color lives in Theme.kt (`Confidence.color`, theme-aware) so this model
+ * stays pure and status colors meet contrast on both light and dark.
+ */
+enum class Confidence(val raw: String, val label: String, val sortRank: Int) {
+    HIGH("HIGH", "High", 0),
+    MEDIUM("MEDIUM", "Medium", 1),
+    LOW("LOW", "Low", 2);
+
+    companion object {
+        fun from(raw: String?): Confidence =
+            entries.firstOrNull { it.raw == raw } ?: LOW
+    }
+}
+
+/** One thing the engine detected inside a file. */
+data class Finding(
+    val type: String,            // e.g. "SSN", "VISA", "EMAIL"
+    val validator: String,
+    val confidence: Confidence,
+    val confidenceScore: Int,    // 0–100
+    val line: Int,
+    val masked: String,          // shape-preserving mask, always safe to show
+    val matchText: String,       // raw value; empty unless reveal was requested
+    val rationale: String,       // plain-language "why flagged"
+    val verdict: String,         // likely_real | likely_test | uncertain
+    // Raw file text immediately before/after the match. Same sensitivity as
+    // matchText — the engine only emits these when showMatch=true (i.e. on a
+    // reveal re-scan), so they're empty by default. They let an on-device consumer
+    // (the future AI second opinion) judge a match in context. Never persisted.
+    val contextBefore: String = "",
+    val contextAfter: String = "",
+    /**
+     * Ordinal position of this finding within its file's result list. The engine
+     * returns findings in a deterministic order, so this is stable across a reveal
+     * re-scan (which only fills in matchText). Assigned in [Bridge]'s decode.
+     */
+    val ordinal: Int = 0,
+) {
+    /**
+     * Stable AND unique identity. Includes [ordinal] so that multiple findings
+     * that share validator/type/line/masked (e.g. one AWS key matched twice on the
+     * same line, or six SSNs on one line that all mask to •••-••-••••) each get a
+     * distinct id — otherwise a LazyColumn key would collide and crash. Derived
+     * from the finding's shape (NOT random), so a reveal re-scan that only fills in
+     * matchText keeps the same row identity — rows stay expanded and update in
+     * place instead of churning. Mirrors iOS `Finding.id`.
+     */
+    val id: String get() = "$ordinal|$validator|$type|$line|$masked"
+
+    /** A friendly, human title for the finding type (singular form). */
+    val typeTitle: String
+        get() = ValidatorLabels.singular(type)
+
+    val verdictLabel: String
+        get() = when (verdict) {
+            "likely_real" -> "Likely real"
+            "likely_test" -> "Likely test / placeholder"
+            "uncertain" -> "Uncertain"
+            else -> verdict
+        }
+}
+
+/** The findings for a single scanned file. */
+data class FileFindings(
+    val path: String,
+    val name: String,
+    val findingCount: Int,
+    val high: Int,
+    val medium: Int,
+    val low: Int,
+    val incomplete: Boolean,
+    val error: String,
+    val findings: List<Finding>,
+) {
+    val id: String get() = path
+
+    /** The strongest band present, used to color the file row. */
+    val topConfidence: Confidence
+        get() = when {
+            high > 0 -> Confidence.HIGH
+            medium > 0 -> Confidence.MEDIUM
+            else -> Confidence.LOW
+        }
+
+    /** A copy with LOW-confidence findings removed and counts recomputed. */
+    fun filteringLowConfidence(): FileFindings {
+        val kept = findings.filter { it.confidence != Confidence.LOW }
+        return copy(
+            findingCount = kept.size,
+            high = kept.count { it.confidence == Confidence.HIGH },
+            medium = kept.count { it.confidence == Confidence.MEDIUM },
+            low = 0,
+            findings = kept,
+        )
+    }
+}
+
+/** One scannable document returned by the Go finder. */
+data class FoundDocument(
+    val path: String,
+    val name: String,
+    val ext: String,
+    val size: Long,
+    val sizeHuman: String,
+) {
+    val id: String get() = path
+}
+
+/** One regular file the engine cannot scan, and the reason why. */
+data class SkippedFile(
+    val path: String,
+    val name: String,
+    val ext: String,
+    val size: Long,
+    val sizeHuman: String,
+    val reason: String,
+) {
+    val id: String get() = path
+}
+
+/** Result of a finder run: the documents plus scan summary counts. */
+data class FindResult(
+    val documents: List<FoundDocument> = emptyList(),
+    val skippedFiles: List<SkippedFile> = emptyList(),
+    val totalFiles: Int = 0,
+    val skipped: Int = 0,
+    val errors: List<String> = emptyList(),
+    val fatalError: String? = null,
+)
+
+/**
+ * The single source of friendly labels for validator/finding-type IDs, in both
+ * singular (a finding's type, e.g. "Social Security Number") and plural (a
+ * detector toggle, e.g. "Social Security Numbers") forms. Several labels
+ * pluralize irregularly, so both forms are stored explicitly rather than derived.
+ * Unknown IDs fall back to Title Case from the SCREAMING_SNAKE id.
+ */
+object ValidatorLabels {
+    // A short one-line explanation of what each detector finds, shown as the
+    // subtitle under its toggle in Settings. Mirrors the iOS CheckInfo.friendly
+    // subtitles so the two apps describe detectors identically.
+    private data class Label(val singular: String, val plural: String, val description: String)
+
+    private val labels = mapOf(
+        "SSN" to Label("Social Security Number", "Social Security Numbers", "US SSNs like 123-45-6789"),
+        "CREDIT_CARD" to Label("Credit Card", "Credit Cards", "Visa, Mastercard, Amex, and more"),
+        "EMAIL" to Label("Email Address", "Email Addresses", "name@example.com"),
+        "PHONE" to Label("Phone Number", "Phone Numbers", "US and international formats"),
+        "IP_ADDRESS" to Label("IP Address", "IP Addresses", "IPv4 and IPv6"),
+        "SECRETS" to Label("Secret / API Key", "Secrets & API Keys", "AWS keys, tokens, passwords"),
+        "CLOUD_RESOURCES" to Label("Cloud Resource", "Cloud Resources", "ARNs, bucket names, resource IDs"),
+        "PERSON_NAME" to Label("Person Name", "Person Names", "Detected personal names"),
+        "SOCIAL_MEDIA" to Label("Social Media Handle", "Social Media", "Handles and profile URLs"),
+        "INTELLECTUAL_PROPERTY" to Label("Intellectual Property", "Intellectual Property", "Confidential / proprietary markers"),
+        "VIN" to Label("Vehicle ID Number", "Vehicle IDs", "Vehicle identification numbers"),
+        "PASSPORT" to Label("Passport Number", "Passport Numbers", "International passport formats"),
+        "BUSINESS" to Label("Business Contact", "Business Contacts", "Business names and contact details"),
+        "METADATA" to Label("File Metadata", "File Metadata", "EXIF, author, and document metadata"),
+    )
+
+    fun singular(id: String): String = labels[id]?.singular ?: id.toTitleCaseFromSnake()
+    fun plural(id: String): String = labels[id]?.plural ?: id.toTitleCaseFromSnake()
+
+    /** A short description of what the detector finds, or "" for unknown ids. */
+    fun description(id: String): String = labels[id]?.description ?: ""
+}
+
+/** "SOCIAL_MEDIA" -> "Social Media". Fallback humanization for unknown ids. */
+fun String.toTitleCaseFromSnake(): String =
+    replace("_", " ").split(" ").joinToString(" ") { it.lowercase().replaceFirstChar(Char::uppercase) }
+
+/** "1 file" / "2 files" — shared English pluralization for count labels. */
+fun pluralize(count: Int, noun: String): String = "$count $noun${if (count == 1) "" else "s"}"

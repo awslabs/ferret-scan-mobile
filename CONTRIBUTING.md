@@ -1,59 +1,113 @@
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Contributing Guidelines
 
-Thank you for your interest in contributing to our project. Whether it's a bug report, new feature, correction, or additional
-documentation, we greatly value feedback and contributions from our community.
+Thank you for your interest in contributing to our project. Whether it's a bug
+report, new feature, correction, or additional documentation, we greatly value
+feedback and contributions from our community.
 
-Please read through this document before submitting any issues or pull requests to ensure we have all the necessary
-information to effectively respond to your bug report or contribution.
-
+Please read through this document before submitting any issues or pull requests
+to ensure we have all the necessary information to effectively respond to your
+bug report or contribution.
 
 ## Reporting Bugs/Feature Requests
 
-We welcome you to use the GitHub issue tracker to report bugs or suggest features.
+We welcome you to use the issue tracker to report bugs or suggest features.
 
-When filing an issue, please check existing open, or recently closed, issues to make sure somebody else hasn't already
-reported the issue. Please try to include as much information as you can. Details like these are incredibly useful:
+When filing an issue, please check existing open, or recently closed, issues to
+make sure somebody else hasn't already reported the issue. Please try to include
+as much information as you can. Details like these are incredibly useful:
 
-* A reproducible test case or series of steps
-* The version of our code being used
-* Any modifications you've made relevant to the bug
-* Anything unusual about your environment or deployment
+- A reproducible test case or series of steps
+- The version of our code being used
+- Any modifications you've made relevant to the bug
+- Anything unusual about your environment or deployment
 
+> **Never include real sensitive data** (actual SSNs, credit card numbers, API
+> keys, personal information) in an issue, screenshot, or test fixture — this
+> project is a sensitive-data scanner; use clearly fake placeholder values
+> (e.g. `000-00-0000`, `4111 1111 1111 1111`, `AKIAIOSFODNN7EXAMPLE`).
 
 ## Contributing via Pull Requests
-Contributions via pull requests are much appreciated. Before sending us a pull request, please ensure that:
 
-1. You are working against the latest source on the *main* branch.
-2. You check existing open, and recently merged, pull requests to make sure someone else hasn't addressed the problem already.
-3. You open an issue to discuss any significant work - we would hate for your time to be wasted.
+Contributions via pull requests are much appreciated. Before sending us a pull
+request, please ensure that:
+
+1. You are working against the latest source on the _main_ branch.
+2. You check existing open, and recently merged, pull requests to make sure
+   someone else hasn't addressed the problem already.
+3. You open an issue to discuss any significant work — we would hate for your
+   time to be wasted.
 
 To send us a pull request, please:
 
 1. Fork the repository.
-2. Modify the source; please focus on the specific change you are contributing. If you also reformat all the code, it will be hard for us to focus on your change.
-3. Ensure local tests pass.
-4. Commit to your fork using clear commit messages.
-5. Send us a pull request, answering any default questions in the pull request interface.
-6. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
+2. Modify the source; please focus on the specific change you are contributing.
+   If you also reformat all the code, it will be hard for us to focus on your
+   change.
+3. Ensure local tests pass (see [Development](#development) below).
+4. Commit to your fork using clear commit messages
+   (this repo follows [Conventional Commits](https://www.conventionalcommits.org/),
+   e.g. `feat(ios): …`, `fix(android): …`, `refactor(ios): …`).
+5. Send us a pull request, answering any default questions in the pull request
+   interface.
+6. Pay attention to any automated CI failures reported in the pull request, and
+   stay involved in the conversation.
 
-GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and
-[creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
+## Development
 
+Start with [`SPEC.md`](SPEC.md) — it is the source of truth for features,
+architecture, and the iOS↔Android parity contract. In particular, contributions
+must respect the project invariants (SPEC §7), including:
+
+- **On-device only.** Never send anything off-device — no network calls, no
+  analytics that transmit content.
+- **Masked by default.** Raw values only behind an explicit Reveal; revealed
+  values are never persisted.
+- **Don't reimplement detection.** All detection/confidence/validator logic
+  belongs to the [ferret-scan](https://github.com/awslabs/ferret-scan) Go
+  engine (a pinned, compile-time dependency — engine changes go upstream, and
+  engine sources are never committed here).
+- **Keep the two apps at feature parity** (SPEC §5).
+
+Build and test:
+
+- iOS: `make -f Makefile.ios` targets; tests via
+  `xcodebuild test -project ios/FerretScan.xcodeproj -scheme FerretScan`.
+  The Xcode project is generated with [xcodegen](https://github.com/yonaskolb/XcodeGen) —
+  run `xcodegen generate` in `ios/` after adding/removing files.
+- Android: `make -f Makefile.android` targets; tests via `./gradlew test` (from `android/`).
+- Pre-commit hooks (secret detection + SAST) run on every commit — install
+  [pre-commit](https://pre-commit.com) and run `pre-commit install`.
+- **Bumping the engine pin:** edit **both** the SHA **and** the `# Engine version:
+  vN.N.N` comment in `engine.lock` — the `verify` target (run automatically before
+  every build, and on its own via `make -f Makefile.android verify`) fails if the
+  comment is missing or its tag doesn't resolve to the pinned SHA (SPEC §8).
 
 ## Finding contributions to work on
-Looking at the existing issues is a great way to find something to contribute on. As our projects, by default, use the default GitHub issue labels (enhancement/bug/duplicate/help wanted/invalid/question/wontfix), looking at any 'help wanted' issues is a great place to start.
 
+Looking at the existing issues is a great way to find something to contribute
+on. As our projects, by default, use the default issue labels
+(enhancement/bug/duplicate/help wanted/invalid/question/wontfix), looking at any
+'help wanted' issues is a great place to start.
 
 ## Code of Conduct
-This project has adopted the [Amazon Open Source Code of Conduct](https://aws.github.io/code-of-conduct).
-For more information see the [Code of Conduct FAQ](https://aws.github.io/code-of-conduct-faq) or contact
-opensource-codeofconduct@amazon.com with any additional questions or comments.
 
+This project has adopted the
+[Amazon Open Source Code of Conduct](https://aws.github.io/code-of-conduct).
+For more information see the
+[Code of Conduct FAQ](https://aws.github.io/code-of-conduct-faq) or contact
+<opensource-codeofconduct@amazon.com> with any additional questions or comments.
 
 ## Security issue notifications
-If you discover a potential security issue in this project we ask that you notify AWS/Amazon Security via our [vulnerability reporting page](http://aws.amazon.com/security/vulnerability-reporting/). Please do **not** create a public github issue.
 
+If you discover a potential security issue in this project we ask that you
+notify AWS/Amazon Security via our
+[vulnerability reporting page](https://aws.amazon.com/security/vulnerability-reporting/).
+Please do **not** create a public issue.
 
 ## Licensing
 
-See the [LICENSE](LICENSE) file for our project's licensing. We will ask you to confirm the licensing of your contribution.
+See the [LICENSE](LICENSE) file for our project's licensing. We will ask you to
+confirm the licensing of your contribution.

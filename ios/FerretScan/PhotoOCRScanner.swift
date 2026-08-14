@@ -1,0 +1,658 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+import PhotosUI
+import Vision
+
+/// One scanned photo: its findings plus the image itself (so the UI can show a
+/// thumbnail and let the user open the full picture to see where a finding is).
+struct PhotoResult: Identifiable {
+    let id = UUID()
+    let label: String
+    let image: UIImage
+    let findings: FileFindings
+    /// The OCR'd text, kept in memory (never written to disk) so Reveal can
+    /// re-scan the exact same text deterministically — re-running OCR would
+    /// produce slightly different output and break finding-id matching.
+    let ocrText: String
+}
+
+/// Scans user-selected photos for sensitive data: extracts text on-device with
+/// the Vision framework (the same OCR that powers Live Text), writes the text
+/// to a protected scratch file, scans it with the engine, and deletes the
+/// scratch copy — the same materialize → scan → delete lifecycle as file scans.
+///
+/// Privacy: photos never leave the device; OCR is on-device (Vision); the
+/// extracted text exists on disk only for the duration of the engine call,
+/// with complete file protection, excluded from backup.
+@MainActor
+final class PhotoOCRScanner: ObservableObject {
+    @Published var isScanning = false
+    @Published var progress: Double = 0
+    @Published var results: [PhotoResult] = []
+    @Published var scannedCount = 0
+    @Published var noTextCount = 0
+    /// The full revealed finding set per photo (all raw values), fetched once on
+    /// the first reveal. Cache is dropped when nothing is shown, on background,
+    /// and on leaving the photo scan — raw values are never retained idle.
+    @Published var revealedByPhoto: [UUID: [Finding]] = [:]
+    /// Which finding indices are currently DISPLAYED as raw, per photo. Lets the
+    /// user reveal/hide one entry at a time (or all via the top toggle).
+    @Published var shownByPhoto: [UUID: Set<Int>] = [:]
+    /// On-device AI second opinions, keyed by "<photo.id>#<findingIndex>". In-
+    /// memory only, never persisted, cleared on mask/background — mirrors the
+    /// folder-scan AI overlay (see ScanViewModel.aiVerdicts).
+    @Published var aiVerdicts: [String: AIVerdict] = [:]
+    @Published var isVerifyingAI = false
+    /// Runtime keys of photo findings sent to the AI that got no verdict back
+    /// (model failed/abstained after retry) — drives the "Not checked by AI"
+    /// marker + retry banner. Same lifetime as aiVerdicts.
+    @Published var aiUnchecked: Set<String> = []
+    /// Live progress while verifying: (# judged so far, total sent).
+    @Published var aiProgress: (done: Int, total: Int) = (0, 0)
+
+    /// The Insights store to keep in sync when AI adjusts a photo finding, so
+    /// history matches the photo dashboard. Weak (the store owns its lifetime; set
+    /// by PhotoScanView). The push is EXPLICIT — only on verify/undo — so dropping
+    /// verdicts for memory hygiene (mask/background/leave) never reverts persisted
+    /// history, matching the folder-scan drop-vs-undo distinction.
+    weak var insightsStore: InsightsStore?
+
+    /// The folder-path key under which photo scans are recorded in Insights.
+    static let insightsFolderPath = "photos://scan"
+
+    /// Whether the app scene is active (foreground). Set by PhotoScanView on
+    /// scenePhase changes. A reveal that lands AFTER the app backgrounds must not
+    /// cache raw values — this flag lets the reveal continuation drop them instead.
+    var sceneActive: Bool = true
+
+    /// Tokens for the block-based lifecycle observers, removed in deinit. This VM
+    /// is a per-presentation @StateObject (a fresh one per Photo Scan sheet), so
+    /// without removal the observer blocks would accumulate in NotificationCenter
+    /// across repeated open/close cycles (each [weak self] block no-ops after the
+    /// scanner is gone, but they'd never be freed — an unbounded leak).
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
+    /// Authoritative re-mask trigger, independent of any view's scenePhase (which
+    /// only fires for the view that owns it). Revealing photo values and then
+    /// backgrounding must drop them before the app-switcher snapshot even if the
+    /// photo screen isn't the active scenePhase responder. `willResignActive` fires
+    /// during .inactive, before the snapshot. Mirrors ScanViewModel + PhotoScanCache.
+    init() {
+        for name in [UIApplication.willResignActiveNotification,
+                     UIApplication.didReceiveMemoryWarningNotification] {
+            let token = NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.sceneActive = false
+                    self?.maskAll()
+                }
+            }
+            lifecycleObservers.append(token)
+        }
+    }
+
+    deinit {
+        // removeObserver is thread-safe, so it's fine from a nonisolated deinit.
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private(set) var checks: [String] = []
+    var hideLowConfidence: Bool = false
+
+    /// Whether the on-device AI second opinion can run here (gated on OS + device
+    /// + the user setting), so the photo UI can hide the affordance when it can't.
+    var capabilityAvailable: Bool {
+        AIVerifier.isAvailable && (UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true)
+    }
+
+    /// Stable AI-verdict key for a finding position in a photo.
+    func aiKey(_ photo: PhotoResult, index: Int) -> String { "\(photo.id.uuidString)#\(index)" }
+
+    /// The AI second opinion for a photo finding, if one exists.
+    func aiVerdict(_ photo: PhotoResult, index: Int) -> AIVerdict? {
+        aiVerdicts[aiKey(photo, index: index)]
+    }
+
+    /// Per-finding **Undo**: revert one photo finding to the engine's confidence,
+    /// in the dashboard AND Insights (explicit user action).
+    func clearAIVerdict(_ photo: PhotoResult, index: Int) {
+        aiVerdicts[aiKey(photo, index: index)] = nil
+        syncEffectiveToInsights()
+    }
+
+    /// Per-photo **Undo AI**: revert every AI adjustment on this photo, in the
+    /// dashboard AND Insights (explicit user action).
+    func clearAIVerdicts(_ photo: PhotoResult) {
+        let prefix = "\(photo.id.uuidString)#"
+        for key in aiVerdicts.keys where key.hasPrefix(prefix) { aiVerdicts[key] = nil }
+        aiUnchecked = aiUnchecked.filter { !$0.hasPrefix(prefix) }
+        syncEffectiveToInsights()
+    }
+
+    /// The confidence to DISPLAY for a photo finding: the AI's suggestion if
+    /// present, else the engine's original.
+    private func effectiveConfidence(_ photo: PhotoResult, index: Int, finding: Finding) -> Confidence {
+        aiVerdict(photo, index: index)?.suggestedConfidence ?? finding.confidence
+    }
+
+    /// Push the effective (AI-adjusted) H/M/L across ALL scanned photos into the
+    /// single "photos://scan" Insights record, so history matches the photo
+    /// dashboard. Called ONLY on an explicit verify/undo — never on a hygiene drop
+    /// (mask/background/leave) — so leaving the screen can't silently revert
+    /// AI-adjusted history (mirrors ScanViewModel's drop-vs-undo distinction).
+    /// Bands are keyed by `FindingSignature.bandKey` (matches the reader).
+    func syncEffectiveToInsights() {
+        guard let store = insightsStore else { return }
+        var high = 0, medium = 0, low = 0
+        var bands: [String: String] = [:]
+        for photo in results {
+            let path = photo.findings.path
+            for (idx, f) in photo.findings.findings.enumerated() {
+                let c = effectiveConfidence(photo, index: idx, finding: f)
+                switch c { case .high: high += 1; case .medium: medium += 1; case .low: low += 1 }
+                bands[FindingSignature.bandKey(filePath: path, validator: f.validator,
+                                               type: f.type, line: f.line, masked: f.masked)] = c.rawValue
+            }
+        }
+        store.applyEffectiveConfidence(folderPath: Self.insightsFolderPath, high: high,
+                                       medium: medium, low: low, bandBySignatureKey: bands)
+    }
+
+    var totalFindings: Int { results.reduce(0) { $0 + $1.findings.findingCount } }
+
+    /// `allDetectorsDisabled` mirrors ScanViewModel: an empty checks list means
+    /// "run all" to the engine, so a photo scan with every detector disabled would
+    /// silently scan with all of them. When set, `scan` refuses and surfaces a
+    /// message instead.
+    private(set) var allDetectorsDisabled = false
+
+    func configure(checks: [String], hideLowConfidence: Bool, allDetectorsDisabled: Bool = false) {
+        self.checks = checks
+        self.hideLowConfidence = hideLowConfidence
+        self.allDetectorsDisabled = allDetectorsDisabled
+    }
+
+    /// Set when a scan is refused because every detector is disabled — the photo UI
+    /// shows this instead of a misleading "no text / clean" result.
+    @Published var scanBlockedMessage: String?
+
+    /// OCR + scan the picked photos. Each photo's text goes to its own scratch
+    /// file so findings stay attributable to the photo they came from.
+    func scan(items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        // Refuse when every detector is disabled (empty checks ⇒ engine runs all).
+        guard !allDetectorsDisabled else {
+            scanBlockedMessage = "All detectors are disabled. Enable at least one detector in Settings to scan."
+            return
+        }
+        scanBlockedMessage = nil
+        isScanning = true
+        progress = 0
+        results = []
+        scannedCount = 0
+        noTextCount = 0
+        // New scan → drop all prior reveal/AI state (new photos get fresh UUIDs, so
+        // old verdicts/reveals would otherwise linger as dead entries).
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+
+        let checks = self.checks
+        let hideLow = self.hideLowConfidence
+        let total = items.count
+        let scanStart = Date()
+
+        Task {
+            var collected: [PhotoResult] = []
+            var noText = 0
+            var scanned = 0
+
+            for (idx, item) in items.enumerated() {
+                let label = "Photo \(idx + 1)"
+
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data),
+                      let cgImage = image.cgImage else {
+                    noText += 1
+                    self.progress = Double(idx + 1) / Double(total)
+                    continue
+                }
+
+                if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
+                                                  checks: checks, hideLow: hideLow) {
+                    scanned += 1
+                    if result.findings.findingCount > 0 {
+                        collected.append(PhotoResult(label: label, image: image,
+                                                     findings: result.findings, ocrText: result.text))
+                    }
+                } else {
+                    noText += 1
+                }
+                self.progress = Double(idx + 1) / Double(total)
+            }
+
+            self.results = collected
+            self.scannedCount = scanned
+            self.noTextCount = noText
+            self.isScanning = false
+            // Anonymous, bucketed counts only (no images/text/values ever).
+            let high = collected.reduce(0) { $0 + $1.findings.high }
+            let medium = collected.reduce(0) { $0 + $1.findings.medium }
+            let low = collected.reduce(0) { $0 + $1.findings.low }
+            Telemetry.send(.photoScanCompleted, [
+                .count(.photos, scanned),
+                .count(.findings, self.totalFindings),
+                .count(.high, high),
+                .count(.medium, medium),
+                .count(.low, low),
+                .flag(.hadFindings, self.totalFindings > 0),
+                .flag(.firstScan, Telemetry.markFirstScanIfNeeded()),
+                .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
+                .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
+                // Breadth only — how many distinct validators fired, never which.
+                .count(.distinctValidatorTypes,
+                       Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
+            ])
+        }
+    }
+
+    /// Re-run the engine over the ALREADY-scanned photos' retained OCR text using
+    /// the current detector configuration — the photo analog of the folder scan's
+    /// "Rescan". No re-OCR (each PhotoResult keeps its `ocrText` in memory), so it's
+    /// deterministic and fast; it just re-applies detection so a settings change
+    /// (e.g. toggling a detector) is reflected, and a now-clean re-scan correctly
+    /// LOWERS exposure. Only the photos kept in `results` (those that had ≥1
+    /// finding) are re-evaluated — a photo that becomes clean drops out;
+    /// scannedCount / noTextCount (the full scanned set) are preserved. Photos that
+    /// were already clean weren't retained, so loosening detectors won't resurface
+    /// them here — use "Scan More Photos" to re-pick for that.
+    func rescan() {
+        guard !results.isEmpty else { return }
+        // Refuse when every detector is disabled (empty checks ⇒ engine runs all),
+        // matching scan()'s guard.
+        guard !allDetectorsDisabled else {
+            scanBlockedMessage = "All detectors are disabled. Enable at least one detector in Settings to scan."
+            return
+        }
+        scanBlockedMessage = nil
+        isScanning = true
+        progress = 0
+        // Drop reveal/AI state — re-detection can change finding order/indices, so
+        // stale reveals/verdicts would mis-map to the new findings.
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+
+        let checks = self.checks
+        let hideLow = self.hideLowConfidence
+        let existing = self.results        // retains (label, image, ocrText) per photo
+        let total = existing.count
+        let scanStart = Date()
+
+        Task {
+            var collected: [PhotoResult] = []
+            for (idx, photo) in existing.enumerated() {
+                let text = photo.ocrText
+                let identity = "photo:\(Self.stableHash(text))"
+                let result = await Task.detached(priority: .userInitiated) {
+                    Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks)
+                }.value
+                if var r = result {
+                    if hideLow { r = r.filteringLowConfidence() }
+                    if r.findingCount > 0 {
+                        collected.append(PhotoResult(label: photo.label, image: photo.image,
+                                                     findings: r, ocrText: text))
+                    }
+                }
+                self.progress = Double(idx + 1) / Double(total)
+            }
+            self.results = collected
+            // scannedCount / noTextCount unchanged — the same set of photos was scanned.
+            self.isScanning = false
+            // Anonymous, bucketed counts only (parity with scan()'s completion event).
+            let high = collected.reduce(0) { $0 + $1.findings.high }
+            let medium = collected.reduce(0) { $0 + $1.findings.medium }
+            let low = collected.reduce(0) { $0 + $1.findings.low }
+            Telemetry.send(.photoScanCompleted, [
+                .count(.photos, self.scannedCount),
+                .count(.findings, self.totalFindings),
+                .count(.high, high),
+                .count(.medium, medium),
+                .count(.low, low),
+                .flag(.hadFindings, self.totalFindings > 0),
+                .flag(.firstScan, false),
+                .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
+                .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
+                .count(.distinctValidatorTypes,
+                       Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
+            ])
+        }
+    }
+
+    /// Clear the entire photo scan back to the empty state (the photo analog of
+    /// ScanViewModel.resetScan). Drops results, counts, and all reveal/AI state so
+    /// no scanned text or revealed value lingers. Does NOT touch Insights — a
+    /// recorded scan stays in history (only "Clear History" erases it), matching
+    /// the folder Reset and answering "does Reset delete Insights?" → no.
+    func resetScan() {
+        isScanning = false
+        progress = 0
+        results = []
+        scannedCount = 0
+        noTextCount = 0
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+        aiProgress = (0, 0)
+        isVerifyingAI = false
+        scanBlockedMessage = nil
+    }
+
+    /// Fetch the raw values for a photo once (re-scan the SAME OCR text with
+    /// showMatch=true — deterministic, same order, so we index by position).
+    /// Cached in `revealedByPhoto`; individual display is controlled by
+    /// `shownByPhoto`. Returns true if raw values are available.
+    @discardableResult
+    private func ensureRevealed(_ photo: PhotoResult) async -> Bool {
+        if revealedByPhoto[photo.id] != nil { return true }
+        let checks = self.checks
+        let text = photo.ocrText
+        guard !text.isEmpty else { return false }
+        let identity = "photo:\(Self.stableHash(text))"
+        let hideLow = self.hideLowConfidence
+        let revealed = await Task.detached(priority: .userInitiated) {
+            Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks, showMatch: true)
+        }.value
+        guard let revealed else { return false }
+        // If the app backgrounded while this reveal was in flight, maskAll already
+        // ran — don't cache raw values now, or a revealed secret would persist in
+        // memory while suspended.
+        guard sceneActive else { return false }
+        // Apply the SAME low-confidence filter the display path used, so the
+        // revealed set matches photo.findings.findings in both count and order.
+        // Without this, a photo shown with LOW findings hidden would cache the
+        // unfiltered set, and shownFinding's count-equality guard would reject
+        // every reveal (spinner then nothing).
+        revealedByPhoto[photo.id] = hideLow ? revealed.filteringLowConfidence().findings : revealed.findings
+        return true
+    }
+
+    /// Reveal a single finding (by index) in a photo.
+    func revealOne(_ photo: PhotoResult, index: Int) async {
+        guard await ensureRevealed(photo) else { return }
+        shownByPhoto[photo.id, default: []].insert(index)
+    }
+
+    /// Hide a single revealed finding (by index).
+    func hideOne(_ photo: PhotoResult, index: Int) {
+        shownByPhoto[photo.id]?.remove(index)
+        if shownByPhoto[photo.id]?.isEmpty == true { clearIfNoneShown(photo) }
+    }
+
+    /// Reveal every finding in a photo (top-level "reveal all").
+    func revealAll(_ photo: PhotoResult) async {
+        guard await ensureRevealed(photo),
+              let count = revealedByPhoto[photo.id]?.count else { return }
+        shownByPhoto[photo.id] = Set(0..<count)
+    }
+
+    /// Hide every revealed finding in a photo (top-level "hide all").
+    func hideAll(_ photo: PhotoResult) {
+        shownByPhoto[photo.id] = []
+        clearIfNoneShown(photo)
+    }
+
+    /// Run the on-device AI second opinion over a photo's findings, judged as a
+    /// batch. Judges ONLY the findings the user has currently revealed — masked
+    /// values are never materialized or sent to the model (mirrors the folder-scan
+    /// rule: reveal first, then double-check). Raw values stay in memory only.
+    /// Stores verdicts keyed per finding index. No-op if AI is unavailable or
+    /// nothing is revealed. Mirrors ScanViewModel.verifyWithAI for photos.
+    func verifyWithAI(_ photo: PhotoResult, retryOnly: Bool = false) async {
+        guard let verifier = AIVerifier.make() else { return }
+        guard let shown = shownByPhoto[photo.id], !shown.isEmpty,
+              let revealed = revealedByPhoto[photo.id] else { return }
+        var allInputs: [FindingInput] = []
+        var anyExisting = false
+        for idx in shown.sorted() {
+            guard revealed.indices.contains(idx) else { continue }
+            let f = revealed[idx]
+            guard !f.matchText.isEmpty else { continue }     // only revealed values
+            let runtimeKey = aiKey(photo, index: idx)
+            if aiVerdicts[runtimeKey] != nil { anyExisting = true }
+            allInputs.append(FindingInput(id: runtimeKey, type: f.type,
+                                       detectorDescription: CheckInfo.detectorDescription(validator: f.validator, type: f.type),
+                                       rawValue: f.matchText, engineVerdict: f.verdictLabel,
+                                       engineRationale: f.rationale,
+                                       contextBefore: f.contextBefore, contextAfter: f.contextAfter,
+                                       engineConfidence: f.confidence))
+        }
+        let inputs = retryOnly ? allInputs.filter { aiUnchecked.contains($0.id) } : allInputs
+        guard !inputs.isEmpty else { return }
+        let force = retryOnly ? false : anyExisting
+        isVerifyingAI = true
+        aiProgress = (0, inputs.count)
+        defer { isVerifyingAI = false; aiProgress = (0, 0) }
+        // Verdict caching happens transparently in CachingVerifier (content-keyed,
+        // session-only). A live verdict means the user tapped "Re-check" — force
+        // bypasses the cache so the model genuinely re-runs (and refreshes it).
+        let total = inputs.count
+        let verdicts = await verifier.verify(inputs, force: force, onProgress: { done in
+            // Streamed off the verifier's task group — hop to the main actor to
+            // update the published progress the banner reads. Clamp to the total.
+            Task { @MainActor [weak self] in self?.aiProgress = (min(done, total), total) }
+        })
+        for (id, v) in verdicts { aiVerdicts[id] = v }
+        // Sent-but-no-verdict ⇒ unchecked (honest "Not checked by AI" marker).
+        for input in inputs {
+            if verdicts[input.id] == nil { aiUnchecked.insert(input.id) }
+            else { aiUnchecked.remove(input.id) }
+        }
+        syncEffectiveToInsights()
+    }
+
+    /// Verdict coverage for a photo's revealed findings — drives the banner.
+    func aiCoverage(_ photo: PhotoResult) -> (checked: Int, total: Int) {
+        guard let shown = shownByPhoto[photo.id], let revealed = revealedByPhoto[photo.id] else { return (0, 0) }
+        var total = 0, checked = 0
+        for idx in shown where revealed.indices.contains(idx) && !revealed[idx].matchText.isEmpty {
+            total += 1
+            if aiVerdicts[aiKey(photo, index: idx)] != nil { checked += 1 }
+        }
+        return (checked, total)
+    }
+
+    /// Whether a photo finding (by index) was sent but got no verdict.
+    func aiIsUnchecked(_ photo: PhotoResult, index: Int) -> Bool {
+        aiUnchecked.contains(aiKey(photo, index: index))
+    }
+
+    /// The revealed Finding for a photo index, if it is currently shown.
+    func shownFinding(_ photo: PhotoResult, index: Int) -> Finding? {
+        guard shownByPhoto[photo.id]?.contains(index) == true,
+              let revealed = revealedByPhoto[photo.id],
+              revealed.count == photo.findings.findings.count else { return nil }
+        return revealed[index]
+    }
+
+    func anyShown(_ photo: PhotoResult) -> Bool {
+        !(shownByPhoto[photo.id]?.isEmpty ?? true)
+    }
+
+    /// Drop the raw-value cache once nothing from this photo is displayed. Also
+    /// drops that photo's AI verdicts (derived from the now-hidden raw values).
+    private func clearIfNoneShown(_ photo: PhotoResult) {
+        if shownByPhoto[photo.id]?.isEmpty ?? true {
+            revealedByPhoto[photo.id] = nil
+            let prefix = "\(photo.id.uuidString)#"
+            for key in aiVerdicts.keys where key.hasPrefix(prefix) { aiVerdicts[key] = nil }
+            aiUnchecked = aiUnchecked.filter { !$0.hasPrefix(prefix) }
+        }
+    }
+
+    /// Drop ALL revealed raw values + AI verdicts (call on background / leaving the
+    /// screen so no revealed secret or opinion is retained while suspended).
+    func maskAll() {
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+    }
+
+    #if DEBUG
+    // MARK: - UI-test seed
+
+    /// Populate the scanner with genuine results WITHOUT the out-of-process
+    /// PhotosPicker (which XCUITest cannot drive), so the photo flow — including
+    /// the "results show, not Home" regression and the Reveal path — is testable.
+    ///
+    /// It runs the REAL engine pipeline over canned OCR text (bypassing only OCR
+    /// and the picker), so findings match exactly what Reveal re-scans; and it
+    /// flips `isScanning` true→false so PhotoScanView's completion path (dashboard
+    /// present, Insights record, badge/widget) fires exactly as in production.
+    /// Compiled out of Release entirely — driven by the `-seedPhotos` launch arg.
+    func seedDebugResults() {
+        guard !isScanning, results.isEmpty else { return }
+        isScanning = true
+        progress = 0
+        scannedCount = 0
+        noTextCount = 0
+        let checks = self.checks
+        let hideLow = self.hideLowConfidence
+        // Canned OCR text per synthetic photo. These are AWS-reserved documentation
+        // example values (same as seed-sim-testdata.sh) plus obvious card/SSN
+        // patterns, so several validators fire deterministically.
+        let seeds: [(label: String, text: String)] = [
+            ("Photo 1", "AWS access key AKIAIOSFODNN7EXAMPLE\ncard 4111 1111 1111 1111\n"), // pragma: allowlist secret
+            ("Photo 2", "email jordan@example.com\nphone 206-555-0143\nSSN 123-45-6789\n"),
+        ]
+        Task {
+            var collected: [PhotoResult] = []
+            for (label, text) in seeds {
+                let identity = "photo:\(Self.stableHash(text))"
+                let result = await Task.detached(priority: .userInitiated) {
+                    Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
+                }.value
+                if var r = result {
+                    if hideLow { r = r.filteringLowConfidence() }
+                    if r.findingCount > 0 {
+                        collected.append(PhotoResult(label: label, image: Self.placeholderImage(),
+                                                     findings: r, ocrText: text))
+                    }
+                }
+            }
+            self.results = collected
+            self.scannedCount = seeds.count
+            self.noTextCount = 0
+            self.progress = 1
+            self.isScanning = false
+        }
+    }
+
+    /// A solid-color stand-in image for seeded results (no photo-library access).
+    private static func placeholderImage() -> UIImage {
+        let size = CGSize(width: 120, height: 120)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.systemGray4.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+    #endif
+
+
+    // MARK: - Pipeline
+
+    /// Returns the findings plus the exact OCR text they came from, so Reveal
+    /// can re-scan that same text (deterministic — no re-OCR drift).
+    ///
+    /// The findings' `path` is a CONTENT identity (`photo:<hash of OCR text>`),
+    /// not the display label — so distinct photos never collide in the Insights
+    /// dedup, and re-scanning the same image correctly dedups. `label` is only
+    /// the human-facing name ("Photo 1").
+    ///
+    /// OCR (the slow step, seconds per image) is cached per image-bytes hash in
+    /// the session-only PhotoScanCache, so re-scanning the same photos skips
+    /// straight to the engine. An empty cached string records "no text found"
+    /// so textless photos also skip re-OCR. Content-keyed: an edited photo has
+    /// different bytes → different hash → fresh OCR. The engine scan itself is
+    /// NOT cached — detector settings can change between runs.
+    private func ocrAndScan(cgImage: CGImage, imageData: Data, label: String, checks: [String],
+                            hideLow: Bool) async -> (findings: FileFindings, text: String)? {
+        let imgHash = await Task.detached(priority: .userInitiated) {
+            PhotoScanCache.imageHash(imageData)
+        }.value
+        let text: String?
+        if let cached = PhotoScanCache.shared.ocrText(forImageHash: imgHash) {
+            text = cached.isEmpty ? nil : cached
+        } else {
+            text = await Task.detached(priority: .userInitiated) {
+                Self.recognizeText(in: cgImage)
+            }.value
+            PhotoScanCache.shared.storeOCRText(text ?? "", forImageHash: imgHash)
+        }
+        guard let text, !text.isEmpty else { return nil }
+
+        let identity = "photo:\(Self.stableHash(text))"
+        let result = await Task.detached(priority: .userInitiated) {
+            Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
+        }.value
+        guard var r = result else { return nil }
+        if hideLow { r = r.filteringLowConfidence() }
+        return (findings: r, text: text)
+    }
+
+    /// Deterministic content hash (stable across launches, unlike Hasher).
+    nonisolated private static func stableHash(_ s: String) -> String {
+        var h: UInt64 = 14695981039346656037   // FNV-1a 64-bit offset basis
+        for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return String(h, radix: 16)
+    }
+
+    // MARK: - OCR (Vision)
+
+    nonisolated private static func recognizeText(in cgImage: CGImage) -> String? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false // literal text: don't "fix" numbers
+
+        let handler = VNImageRequestHandler(cgImage: cgImage)
+        guard (try? handler.perform([request])) != nil,
+              let observations = request.results else { return nil }
+
+        let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    // MARK: - Scratch-file scan (same lifecycle as file scans)
+
+    nonisolated private static func scanExtractedText(
+        _ text: String, identity: String, label: String, checks: [String], showMatch: Bool = false
+    ) -> FileFindings? {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scan-ocr-\(UUID().uuidString)", isDirectory: true)
+        let file = dir.appendingPathComponent("\(label).txt")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            // Same at-rest hardening as FileMaterializer copies.
+            FileProtection.harden(directory: dir, file: file)
+        } catch {
+            return nil
+        }
+
+        guard let r = Scanner.scan(paths: [file.path], checks: checks, showMatch: showMatch).first else { return nil }
+        // `path` = content identity (for dedup); `name` = display label.
+        return FileFindings(
+            path: identity, name: label, findingCount: r.findingCount,
+            high: r.high, medium: r.medium, low: r.low,
+            incomplete: r.incomplete, error: r.error, findings: r.findings)
+    }
+}

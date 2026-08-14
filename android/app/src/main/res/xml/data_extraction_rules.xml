@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+
+  On Android 12+ (targetSdk 31+) android:allowBackup="false" disables cloud/adb
+  backup but NOT device-to-device (D2D) migration. Without these rules the
+  Preferences DataStore ("ferret_scan_prefs", in the regular files dir) — which
+  holds the last-scanned tree URI, whose folder-name string hints where a user's
+  sensitive data lives — would be eligible to migrate to a new device (A-4).
+
+  Exclude ALL app content from BOTH channels so the on-device / privacy posture
+  holds across every transfer path, matching allowBackup="false" for cloud/adb.
+  The masked scan history already lives in noBackupFilesDir (excluded from both
+  channels by the platform), so nothing about a scan leaves the device.
+
+  <notification> is intentionally omitted (it applies only to full-backup of
+  scheduled notifications, which this app does not use).
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="root" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="root" />
+    </device-transfer>
+</data-extraction-rules>

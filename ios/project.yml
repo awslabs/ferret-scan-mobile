@@ -1,0 +1,198 @@
+name: FerretScan
+options:
+  bundleIdPrefix: com.awslabs.ferretscan
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+# Base build config (committed). Defaults TELEMETRY_DECK_APP_ID to empty and
+# #include?s a gitignored Config/Local.xcconfig so a machine can inject its own
+# App ID without ever committing it. See Config/Local.xcconfig.example.
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+# Anonymous usage telemetry (the one sanctioned network exception — SPEC §7.1).
+# The SDK is dormant until TelemetryDeckAppID (below) is set at build time.
+packages:
+  TelemetryDeck:
+    url: https://github.com/TelemetryDeck/SwiftSDK
+    # Pinned by REVISION (not a version tag): tags are mutable, and the generated
+    # .xcodeproj's Package.resolved is gitignored (xcodegen), so this commit SHA
+    # is the one durable, committable pin — same discipline as engine.lock.
+    # SDK version: 2.14.1 (the release this revision corresponds to).
+    # To adopt a newer SDK: bump the revision + update the version comment.
+    revision: ad4a03ec7ea7416a4081370f21c86e55b02a5b88
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    # Ad-hoc signing enables App Group containers on the Simulator
+    # (required for widget data sharing). No team/profile needed.
+    CODE_SIGNING_ALLOWED: "YES"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: "-"
+
+targets:
+  FerretScan:
+    type: application
+    platform: iOS
+    sources:
+      - path: FerretScan
+    info:
+      path: FerretScan/Info.plist
+      properties:
+        CFBundleDisplayName: Ferret Scan
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # Photo OCR scan: photos are read on-device only (Vision OCR + local scan).
+        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device."
+        # TelemetryDeck App ID. EMPTY by default: telemetry is fully dormant (SDK
+        # never initialized, no connection attempted) until a release build injects
+        # the ID, e.g. xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>. Never commit a
+        # real ID for local/dev builds.
+        TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.app
+        GENERATE_INFOPLIST_FILE: "NO"
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: FerretScan/FerretScan.entitlements
+    preBuildScripts:
+      - name: "Inject Engine SHA"
+        script: |
+          # Abort the build if any command below fails.
+          set -euo pipefail
+          # The engine is an ordinary Go module dependency now (see ../go.mod), so
+          # its version is read from there rather than from the retired engine.lock.
+          # go.mod is the single source of truth for which engine ships; the About
+          # screen must never disagree with what was actually linked.
+          GOMOD="${SRCROOT}/../go.mod"
+          if [ ! -f "$GOMOD" ]; then
+            echo "error: go.mod not found at $GOMOD" >&2
+            exit 1
+          fi
+          # e.g. "github.com/awslabs/ferret-scan/v2 v2.3.1-0.20260812030445-aed06783cae7"
+          REQ=$(grep -E 'github\.com/awslabs/ferret-scan/v2 v' "$GOMOD" | head -1 | awk '{print $NF}')
+          if [ -z "$REQ" ]; then
+            echo "error: no ferret-scan requirement found in $GOMOD" >&2
+            exit 1
+          fi
+          # Split the requirement into a HUMAN-READABLE version and a commit SHA.
+          #
+          # About shows EngineVersion.version, and it must stay something a user
+          # recognizes and can match against upstream release notes — the reason that
+          # row shows the release rather than the hash. A Go pseudo-version
+          # (v2.3.1-0.20260812030445-aed06783cae7) is neither: it is 37 characters of
+          # machine detail, and its v2.3.1 prefix is a version that was never
+          # released. So a pseudo-version is displayed as the base release plus a
+          # short commit ("v2.3.0+aed0678"), which reads as "after v2.3.0, at this
+          # commit"; a real tag is shown verbatim.
+          SHA=$(printf '%s' "$REQ" | grep -oE '[0-9a-f]{12}$' || true)
+          if [ -n "$SHA" ]; then
+            SHORT="${SHA:0:7}"
+            # Base release: the tag the pseudo-version builds on. Go's convention is
+            # <next-patch>-0.<timestamp>-<sha>, so the released tag is one patch BELOW
+            # the prefix — decrement it so we never name a version that never shipped.
+            BASE=$(printf '%s' "$REQ" | sed -E 's/^(v[0-9]+\.[0-9]+\.)([0-9]+)-0\..*/\1\2/')
+            MAJMIN=$(printf '%s' "$BASE" | sed -E 's/\.[0-9]+$//')
+            PATCH=$(printf '%s' "$BASE" | sed -E 's/^.*\.([0-9]+)$/\1/')
+            if [ "$PATCH" -gt 0 ] 2>/dev/null; then
+              BASE="${MAJMIN}.$((PATCH - 1))"
+            fi
+            VERSION="${BASE}+${SHORT}"
+          else
+            SHA=""
+            SHORT=""
+            VERSION="$REQ"
+          fi
+          OUT="${SRCROOT}/FerretScan/Generated/EngineVersion.swift"
+          mkdir -p "$(dirname "$OUT")"
+          cat > "$OUT" << SWIFT
+          // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+          // SPDX-License-Identifier: Apache-2.0
+          // Auto-generated by Inject Engine SHA build phase — do not edit.
+          enum EngineVersion {
+              static let sha = "$SHA"
+              static let short = "$SHORT"
+              static let version = "$VERSION"
+          }
+          SWIFT
+        # Declare go.mod as an input so Xcode RE-RUNS this phase whenever the engine
+        # pin changes. Without it Xcode caches the output and a version bump would
+        # not regenerate EngineVersion.swift, leaving the About screen stale.
+        inputFiles:
+          - $(SRCROOT)/../go.mod
+        outputFiles:
+          - $(SRCROOT)/FerretScan/Generated/EngineVersion.swift
+    dependencies:
+      - framework: ../build-ios/Mobile.xcframework
+        embed: true
+        codeSign: true
+      - target: FerretScanWidget
+      - package: TelemetryDeck
+
+  FerretScanWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FerretScanWidget
+      - path: FerretScan/Shared
+    info:
+      path: FerretScanWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Ferret Scan Widget
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.app.widget
+        GENERATE_INFOPLIST_FILE: "NO"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_ENTITLEMENTS: FerretScanWidget/FerretScanWidget.entitlements
+
+  FerretScanTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FerretScanTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - target: FerretScan
+      - framework: ../build-ios/Mobile.xcframework
+        embed: false
+
+  FerretScanUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: FerretScanUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - target: FerretScan
+
+schemes:
+  FerretScan:
+    build:
+      targets:
+        FerretScan: all
+        FerretScanTests: [test]
+        FerretScanUITests: [test]
+    test:
+      targets:
+        - FerretScanTests
+        - FerretScanUITests

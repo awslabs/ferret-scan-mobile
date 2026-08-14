@@ -1,0 +1,28 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# LOCAL telemetry config — TEMPLATE. The Android counterpart of
+# ios/Config/Local.xcconfig.example.
+#
+# Copy this file to `telemetry.properties` (same directory) and paste your
+# TelemetryDeck App ID below. `telemetry.properties` is gitignored, so your App ID
+# stays on your machine and is never committed:
+#
+#   cp android/telemetry.properties.example android/telemetry.properties
+#   # then edit telemetry.properties and set your App ID
+#
+# Get an App ID at https://dashboard.telemetrydeck.com (free tier). The App ID is a
+# write-only ingest identifier (not a secret), but we keep it local by convention so
+# dev/CI/fork builds stay dormant unless explicitly configured — see SPEC §2.14.
+#
+# Leaving the placeholder value below unchanged is treated as NOT SET: the build
+# stays dormant rather than shipping an app that tries to talk to a nonexistent
+# TelemetryDeck app.
+#
+# Precedence (first match wins), so CI can override without touching this file:
+#   1. -PtelemetryDeckAppId=<uuid> on the Gradle command line
+#   2. telemetryDeckAppId in ~/.gradle/gradle.properties (user-global, untracked)
+#   3. this file
+#   4. nothing → telemetry dormant
+
+telemetryDeckAppId=00000000-0000-0000-0000-000000000000

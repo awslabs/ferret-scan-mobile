@@ -1,0 +1,18 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Base build settings, committed. TELEMETRY_DECK_APP_ID defaults to EMPTY here,
+// so the app is built with telemetry fully dormant (the SDK is never
+// initialized and no network connection is attempted — see Utilities/Telemetry.swift).
+//
+// To enable telemetry on your machine, put your App ID in a LOCAL, gitignored
+// override (ios/Config/Local.xcconfig) — see Local.xcconfig.example. That file
+// is never committed, so the App ID never leaves your local settings. CI /
+// release builds inject the ID via `xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>`
+// instead, which overrides this default at build time.
+
+TELEMETRY_DECK_APP_ID =
+
+// Pull in the local, gitignored override if present. The `optional` include
+// means a fresh clone without the file still builds cleanly (dormant).
+#include? "Local.xcconfig"

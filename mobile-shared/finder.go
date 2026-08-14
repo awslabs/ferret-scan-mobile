@@ -1,0 +1,217 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package mobile is a gomobile-friendly facade over ferret-scan's public API.
+//
+// gomobile bind can only export functions whose signatures use bindable types
+// (string, numeric, bool, []byte, and a few others). It cannot export
+// context.Context, arbitrary structs, or slices of structs. So every function
+// here takes a JSON string and returns a JSON string; the Swift/Kotlin side
+// encodes the request and decodes the response.
+//
+// This file provides the "document finder": given a directory path, it returns
+// the files that ferret-scan is able to scan (PDFs, Office docs, source, text,
+// images with metadata, ...). The set of "scannable" files is decided by the
+// real engine gate (pkg/scan.CanProcessFile), NOT a hand-maintained
+// extension list, so the finder stays in lockstep with what the engine can
+// actually process.
+//
+// What lives here vs. the app:
+//   - Go  (here):  deciding which files are scannable documents (engine logic).
+//   - Swift (app):  choosing WHICH folder to walk (UIDocumentPicker + security-
+//     scoped URLs) and deleting files (FileManager). Those are
+//     sandbox/UX concerns and do not belong in portable Go.
+package mobile
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/awslabs/ferret-scan/v2/pkg/scan"
+)
+
+// findRequest is the JSON payload accepted by FindDocuments.
+type findRequest struct {
+	// Root is the absolute directory (or single file) path to inspect.
+	Root string `json:"root"`
+	// Recursive walks subdirectories when true; otherwise only Root's
+	// immediate children are considered.
+	Recursive bool `json:"recursive"`
+	// IncludeHidden includes dotfiles/dot-dirs when true (default: skipped).
+	IncludeHidden bool `json:"includeHidden"`
+}
+
+// document describes one scannable file the finder discovered.
+type document struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Ext       string `json:"ext"`
+	Size      int64  `json:"size"`
+	SizeHuman string `json:"sizeHuman"`
+}
+
+// skippedFile describes a regular file the engine cannot scan, and why.
+type skippedFile struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Ext       string `json:"ext"`
+	Size      int64  `json:"size"`
+	SizeHuman string `json:"sizeHuman"`
+	Reason    string `json:"reason"` // e.g. "Unsupported file type", "File too large"
+}
+
+// findResponse is the JSON returned by FindDocuments.
+type findResponse struct {
+	Root         string        `json:"root"`
+	Documents    []document    `json:"documents"`
+	SkippedFiles []skippedFile `json:"skippedFiles"` // files the engine can't scan, with reasons
+	TotalFiles   int           `json:"totalFiles"`   // every regular file seen
+	Skipped      int           `json:"skipped"`      // count of skipped files
+	Errors       []string      `json:"errors"`       // per-path access errors (non-fatal)
+	Error        string        `json:"error"`        // fatal error; empty on success
+}
+
+// FindDocuments walks the directory in the request and returns, as a JSON
+// string, every file ferret-scan is able to scan. It never panics across the
+// bind boundary: any unexpected failure is captured and returned in the
+// response's "error" field.
+//
+// gomobile-exported: string in, string out. `out` is a named return so the
+// deferred recover can replace it — mutating the local resp alone would not
+// affect an unnamed return that was never assigned, so a recovered panic would
+// otherwise cross the boundary as "".
+func FindDocuments(reqJSON string) (out string) {
+	resp := findResponse{Documents: []document{}, SkippedFiles: []skippedFile{}, Errors: []string{}}
+
+	defer func() {
+		// gomobile surfaces panics poorly; convert to a clean JSON error.
+		if r := recover(); r != nil {
+			resp.Error = fmt.Sprintf("panic: %v", r)
+			out = marshal(resp)
+		}
+	}()
+
+	if panicHookForTest != nil {
+		panicHookForTest()
+	}
+
+	var req findRequest
+	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
+		resp.Error = fmt.Sprintf("invalid request JSON: %v", err)
+		return marshal(resp)
+	}
+	if req.Root == "" {
+		resp.Error = "root is required"
+		return marshal(resp)
+	}
+
+	root := filepath.Clean(req.Root)
+	resp.Root = root
+
+	info, err := os.Stat(root)
+	if err != nil {
+		resp.Error = fmt.Sprintf("cannot access root: %v", err)
+		return marshal(resp)
+	}
+
+	// scan.CanProcessFile is the single source of truth for "is this a document
+	// the engine can scan" — the engine's own gate, not a hand-maintained
+	// extension list, so the finder stays in lockstep with what the engine can
+	// actually process. It wraps the same router call with preprocessors enabled,
+	// so binary docs (PDF/DOCX/XLSX/images...) count.
+	consider := func(path string, fi os.FileInfo) {
+		resp.TotalFiles++
+		if ok, reason := scan.CanProcessFile(path); ok {
+			resp.Documents = append(resp.Documents, document{
+				Path:      path,
+				Name:      fi.Name(),
+				Ext:       filepath.Ext(path),
+				Size:      fi.Size(),
+				SizeHuman: humanBytes(fi.Size()),
+			})
+		} else {
+			resp.Skipped++
+			resp.SkippedFiles = append(resp.SkippedFiles, skippedFile{
+				Path:      path,
+				Name:      fi.Name(),
+				Ext:       filepath.Ext(path),
+				Size:      fi.Size(),
+				SizeHuman: humanBytes(fi.Size()),
+				Reason:    reason,
+			})
+		}
+	}
+
+	// Single-file root: report just that file.
+	if !info.IsDir() {
+		consider(root, info)
+		return marshal(resp)
+	}
+
+	walkErr := filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
+		if err != nil {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", path, err))
+			return nil // keep walking past unreadable entries
+		}
+
+		name := fi.Name()
+		hidden := len(name) > 1 && name[0] == '.'
+
+		if fi.IsDir() {
+			if path == root {
+				return nil
+			}
+			if hidden && !req.IncludeHidden {
+				return filepath.SkipDir
+			}
+			if !req.Recursive {
+				return filepath.SkipDir // only immediate children
+			}
+			return nil
+		}
+
+		if hidden && !req.IncludeHidden {
+			return nil
+		}
+		if fi.Mode().IsRegular() {
+			consider(path, fi)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		resp.Error = fmt.Sprintf("walk failed: %v", walkErr)
+	}
+
+	return marshal(resp)
+}
+
+// panicHookForTest is nil in production (one negligible nil-check per exported
+// call). Tests set it to force a panic inside the recover-protected region,
+// verifying the bind boundary still returns a valid JSON error rather than ""
+// — guarding the named-return contract on ScanDocuments/FindDocuments.
+var panicHookForTest func()
+
+func marshal(v interface{}) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		// Should never happen for these types; return a minimal literal.
+		return fmt.Sprintf(`{"error":%q}`, err.Error())
+	}
+	return string(b)
+}
+
+// humanBytes renders a byte count as a short human-readable string.
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for x := n / unit; x >= unit; x /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}

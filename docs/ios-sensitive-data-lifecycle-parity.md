@@ -1,0 +1,182 @@
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Sensitive-data lifecycle (temp copies + revealed values)
+
+**Audience:** iOS + Android maintainers. **Status:** the full lifecycle hardening
+set — per-file materialize/delete, session-end + launch scratch wipes, revealed-value
+re-masking, at-rest FileProtection, app-switcher blur, and opt-in Remember-last-folder
+— is now implemented on **both** platforms. The iOS↔Android parity contract (SPEC §5)
+is complete.
+
+## Why this exists
+
+A security audit of both apps found that **scanned file content and revealed raw
+values could outlive the scan session** on both platforms. The security property we
+hold on-device:
+
+> Scanned file **content** and **revealed raw match values** must not persist beyond
+> the scan session — no lingering copies in temp/cache directories, and revealed raw
+> values minimized in memory.
+
+Both apps were reworked to uphold this. This doc records the design so the two stay
+aligned and future changes don't regress it.
+
+## The two original gaps (now closed on both platforms)
+
+1. **Materialized temp copies outlived the scan session.** Each scanned file is
+   copied to a scratch dir so the Go engine (which reads a real filesystem path) sees
+   complete bytes. The copies were retained for the whole session and never cleaned on
+   background / exit / crash.
+2. **Revealed raw `matchText` was retained for the whole session.** Reveal re-scans
+   with `showMatch: true`; nothing dropped the raw value when the user hid it or left
+   the detail screen, so it lingered in memory (and iOS rendered it with
+   `textSelection(.enabled)`, reachable by the pasteboard).
+
+## What both apps now do
+
+The shared shape is a **per-file materialize → scan → delete** loop plus session-end
+and launch wipes, so peak on-disk plaintext is ~one file and nothing survives the
+session.
+
+### Android
+
+- The SAF tree is enumerated to **metadata only** (name + handle — no bytes copied):
+  `SafImporter.enumerate` (`SafImporter.kt`).
+- Per file: copy one file to the scratch dir → classify (and scan) → **delete the copy
+  in a `finally`** before the next (`ScanViewModel.reload`, the per-file loop, with
+  `importer.deleteMirror(path)` in `finally`). Peak on-disk plaintext ≈ one file.
+- **Reveal** re-materializes just that one file, scans with `showMatch = true`, and
+  deletes it immediately (`ScanViewModel.revealValues`).
+- **Session-end wipe:** `ScanViewModel.onCleared()` and the Activity `ON_STOP` observer
+  both wipe the scratch dir (`clearMirror`); launch purges any dir left by a prior
+  crash (`MainActivity.onCreate`).
+- **Re-mask:** revealed `matchText` is stripped from state (`ScanViewModel.maskValues`)
+  both when the reveal toggle is turned off and when the detail screen is left —
+  `onBack` re-masks the concrete path _before_ clearing `detailPath` (so the screen's
+  `onDispose` re-mask isn't defeated by the state being cleared first).
+- **At rest / capture:** scratch lives under `noBackupFilesDir` (excluded from backup);
+  `FLAG_SECURE` is set app-wide (`MainActivity.onCreate`) so results and revealed
+  values can't be screenshotted or captured in the app-switcher thumbnail.
+- **"Remember last folder"** is opt-in, default **off** — see the section below.
+
+### iOS
+
+iOS's materialize step also serves a _correctness_ purpose Android's doesn't — the
+`NSFileCoordinator .forUploading` read forces iCloud / File-Provider placeholders to
+download so the engine sees complete bytes. That is kept; only the _lifetime_ was
+tightened, reusing the per-file `scanMaterialized()` free function
+(`ScanModels.swift`), which does `defer { m.cleanup() }`.
+
+- **Per-file delete:** `scanContents` (`ScanViewModel.swift`) calls
+  `scanMaterializedStrict` (`ScanModels.swift`) per file — materialize → scan →
+  `defer cleanup`, distinguishing a real scan from an unreadable file (fail-loud) —
+  and reveal uses `scanMaterialized`. Neither caches copies in a session-lived map, so
+  peak `tmp/` usage stays ~one file.
+- **Reveal re-materializes on demand:** `revealValues(for:)` calls `scanMaterialized`
+  with `showMatch: true` for that one file and deletes the copy immediately after.
+- **Per-entry reveal, two surfaces:** reveal is per finding (`revealedIDs`), offered in
+  both `FileFindingsView` and `AllFindingsView` (which reveals inline, no drill-in).
+  Materializing a file for one reveal populates all its `matchText`, but only the
+  entries the user tapped display raw (AI double-check is likewise scoped to
+  `revealedIDs`). Hiding an entry re-masks the file once it is the last revealed entry
+  for that file.
+- **Late-reveal guard:** an async reveal that lands after the app backgrounds does not
+  persist its raw values — `revealValues` checks `vm.sceneActive` (set false by the
+  lifecycle observer) and drops the result, so the just-run mask pass isn't defeated by
+  a reveal completing during suspension.
+- **Session-end + launch purge:** a `nonisolated static func purgeScratch()` removes
+  every `tmp/scan-*` dir by path; it runs from `ScanViewModel.deinit`, from a
+  `scenePhase == .background` observer on the `WindowGroup`, and from
+  `FerretScanApp.init` before any scan.
+- **Re-mask:** raw `matchText` is dropped by `ScanViewModel.maskValues(for:)` (per
+  file) and `maskAllRevealed()` (every file). Reveal is per-ENTRY, so hiding one
+  finding re-masks the file only once its last revealed entry is hidden. Both reveal
+  surfaces re-mask on leave: `FileFindingsView.onDisappear` (`maskValues`) and
+  `AllFindingsView.onDisappear` (`maskAllRevealed`). The authoritative background
+  re-mask is a `willResignActive`/memory-warning observer in `ScanViewModel.init` (see
+  below).
+- **Authoritative background re-mask:** `ScanViewModel.init` installs a
+  `willResignActive` + `didReceiveMemoryWarning` observer that calls
+  `maskAllRevealed()` (sweeps every `findingsByPath` key) and sets `sceneActive=false`.
+  Because it observes the app lifecycle directly (not a view's `scenePhase`), revealed
+  values are dropped no matter which view or sheet is on screen, and during `.inactive`
+  — before iOS takes the app-switcher snapshot. `ContentView`'s `scenePhase` observer
+  is belt-and-braces for the common case. Observer tokens are removed in `deinit`.
+
+## Parity checklist
+
+| Property                                 | Android                                      | iOS                                                                                                                                    |
+| ---------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Peak on-disk plaintext ≈ one file        | ✅ per-file loop                              | ✅ per-file `scanMaterialized`                                                                                                          |
+| Temp copy deleted right after scan       | ✅ `finally deleteMirror`                     | ✅ `defer cleanup`                                                                                                                      |
+| Reveal re-materializes one file          | ✅                                            | ✅                                                                                                                                      |
+| Wipe on background / exit                | ✅ `ON_STOP` + `onCleared`                    | ✅ `scenePhase` + `deinit`                                                                                                              |
+| Purge stale copies on launch             | ✅ `onCreate`                                 | ✅ `FerretScanApp.init`                                                                                                                 |
+| Re-mask revealed values on leave         | ✅ `maskValues` (toggle-off + back/dispose)   | ✅ `maskValues` + `maskAllRevealed` (per-entry hide; `willResignActive` observer; `FileFindingsView` & `AllFindingsView` `onDisappear`) |
+| Settings persistence content-free        | ✅                                            | ✅                                                                                                                                      |
+| No folder auto-restore by default        | ✅ opt-in "Remember last folder", default off | ✅ opt-in Remember last folder, default off                                                                                             |
+| Forget folder + drop access when opt-out | ✅ clears URI + releases grant                | ✅ `forgetBookmark()` on opt-out                                                                                                        |
+| Scratch copy excluded from backup        | ✅ `noBackupFilesDir`                         | ✅ `isExcludedFromBackup` + `FileProtectionType.complete` (`FileProtection.harden`)                                                     |
+| Screen-capture / recents protection      | ✅ `FLAG_SECURE`                              | ✅ app-switcher/scenePhase blur (`obscureContent` + `privacyObscure`)                                                                   |
+
+## "Remember last folder" (done on both platforms)
+
+A scan needs a folder the app can read. By default a **tool that surfaces the user's
+sensitive files should hold no standing access** — so remembering the folder across
+launches is an explicit opt-in.
+
+**Android (done).** A "Remember last folder" toggle in Scan options, default **off**:
+
+- Default (off): the picker takes only the **transient** session grant — no
+  _persistable_ grant is taken and the folder URI is never persisted, so each launch
+  opens on the empty "choose a folder" screen with no standing access. On launch,
+  `reconcilePersistedGrants()` releases every persisted grant (reaping anything a prior
+  version or a crash left behind).
+- On (opt-in): a persistable read grant is taken (`takePersistableUriPermission`) and
+  the tree URI is persisted; on launch the folder is re-adopted and re-scanned.
+  `reconcilePersistedGrants()` keeps only the remembered folder's grant and releases
+  any other.
+- Switching folders releases the previous folder's standing grant; turning the toggle
+  **off** forgets the stored URI **and** releases the grant.
+
+**iOS (done).** The same "Remember last folder" option lives in `ScanSettings`
+(default **off**). When off, no bookmark is persisted and no auto-scan runs on launch.
+When on, a **bookmark** is stored
+(`URL.bookmarkData(options: .minimalBookmark)` — a URI pointer, never file content)
+and resolved on launch (`FerretScanApp` / `RootTabView`) to re-scan; the `SettingsView`
+toggle saves the current folder's bookmark when turned on and calls `forgetBookmark()`
+when turned off. This is the iOS analog of releasing the Android grant. (The bookmark
+is a _reference to a location_, not file content, so it does not violate the lifecycle
+property — but it is still deleted on opt-out.)
+
+## Remaining iOS work
+
+All three items previously tracked here have **shipped**:
+
+1. **At-rest hardening** — `FileProtection.harden` (called from
+   `FileMaterializer.materialize`) sets `FileProtectionType.complete` on the
+   materialized copy and marks its `scan-<UUID>` dir `isExcludedFromBackup`.
+2. **Screen-capture protection** (parity with Android `FLAG_SECURE`) — the app-switcher
+   snapshot is covered by `ContentView`'s `obscureContent` overlay on
+   `scenePhase != .active`, plus `.privacyObscure` on the reveal-capable surfaces
+   (`AllFindingsView` / `DashboardView` / `PhotoScanView`).
+3. **"Remember last folder"** — the iOS opt-in flow described above.
+
+Genuinely unshipped (optional): `UIScreen.isCaptured` observation to blank revealed
+values during **active** screen recording / AirPlay. Only the app-switcher-snapshot
+blur ships today — the closest analog to what `FLAG_SECURE` blocks and the most likely
+real-world leak; active-recording detection remains a nice-to-have.
+
+## A note on encrypting the scratch/temp copy (why we did NOT)
+
+We considered app-layer encryption (Android `EncryptedFile`, iOS `FileProtection` /
+manual crypto) for the on-disk copy. It was **rejected** because the Go engine reads a
+raw filesystem path (`core.ScanFile{FilePath}`) — it cannot consume an encrypted
+stream — so encrypting would require decrypting to a _second_ plaintext file for the
+engine to read, adding exposure rather than removing it, with no idle on-disk window to
+protect (the copy is written, read once, and deleted). The chosen posture is: minimize
+the window (one file, deleted immediately) + platform file-based encryption at rest +
+keep bytes out of backup + screen-capture protection. **iOS shares the same path-based
+engine constraint**, so the same reasoning applies — prefer `FileProtectionType.complete`
+on the temp copy (OS-level, no double-decrypt) over hand-rolled encryption.

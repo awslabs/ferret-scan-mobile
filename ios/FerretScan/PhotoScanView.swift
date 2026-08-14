@@ -1,0 +1,546 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+import PhotosUI
+import WidgetKit
+
+/// "Scan Photos" flow: pick images (screenshots, photos of documents), OCR them
+/// on-device, and run the engine's validators over the extracted text.
+struct PhotoScanView: View {
+    @ObservedObject var settings: ScanSettings
+    @ObservedObject var insightsStore: InsightsStore
+    @StateObject private var scanner = PhotoOCRScanner()
+    // A dedicated VM for the photo results' dashboard, so photo findings never
+    // pollute the shared folder-scan state on the Scan tab.
+    @StateObject private var dashboardVM = ScanViewModel()
+    @State private var pickedItems: [PhotosPickerItem] = []
+    @State private var viewingPhoto: PhotoResult?
+    @State private var showingDashboard = false
+    @State private var exportItems: [Any]?
+    @State private var showingExportChooser = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var totalFindings: Int { scanner.totalFindings }
+
+    /// Whether a scan has been attempted (matches the body's results-vs-empty
+    /// condition) — gates the overflow menu, which is meaningless before any scan.
+    private var scanAttempted: Bool {
+        !scanner.results.isEmpty || scanner.scannedCount > 0 || scanner.noTextCount > 0
+    }
+
+    /// The grey sub-line under the photo results summary.
+    private var photoSummaryLine: String {
+        let read = scanner.scannedCount
+        let none = scanner.noTextCount
+        if read == 0 {
+            return none == 1 ? "The photo had no readable text"
+                             : "\(none) photos had no readable text"
+        }
+        var s = "Read text from \(pluralized(read, "photo"))"
+        if none > 0 { s += " · \(none) had no text" }
+        return s
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if scanner.isScanning {
+                    scanningState
+                } else if !scanner.results.isEmpty || scanner.scannedCount > 0 || scanner.noTextCount > 0 {
+                    // Show results whenever a scan was ATTEMPTED — including when no
+                    // photo had readable text — so the user gets the "N had no text"
+                    // summary instead of being dropped back on the empty state.
+                    resultsList
+                } else {
+                    emptyState
+                }
+            }
+            .navigationTitle("Scan Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            // Every detector is off → nothing to scan for. Surface it instead of a
+            // confusing "no text found" result. (No Settings jump here — Settings is
+            // reached from the other tabs; a clear message is enough.)
+            .alert("No detectors enabled",
+                   isPresented: Binding(get: { scanner.scanBlockedMessage != nil },
+                                        set: { if !$0 { scanner.scanBlockedMessage = nil } })) {
+                Button("OK", role: .cancel) { scanner.scanBlockedMessage = nil }
+            } message: {
+                Text("All detectors are turned off, so there’s nothing to scan for. Enable at least one detector in Settings.")
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // Overflow menu, parity with the folder scan's ellipsis menu:
+                    // Export the results and Reset the scan. Only shown once a scan
+                    // has been attempted (nothing to act on before that).
+                    if scanAttempted {
+                        Menu {
+                            if totalFindings > 0 {
+                                Button {
+                                    showingDashboard = true
+                                } label: {
+                                    Label("Dashboard", systemImage: "gauge.with.dots.needle.33percent")
+                                }
+                                Button {
+                                    showingExportChooser = true
+                                } label: {
+                                    Label("Export Report", systemImage: "square.and.arrow.up")
+                                }
+                                Divider()
+                            }
+                            Button(role: .destructive) {
+                                scanner.resetScan()
+                            } label: {
+                                Label("Reset Scan", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More options")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .exportFormatChooser(isPresented: $showingExportChooser) { format in
+                // Export the photo dashboard's data (same source the dashboard
+                // reads), so the report matches what the user sees.
+                exportItems = ReportGenerator.items(
+                    format: format, folderName: dashboardVM.folderName,
+                    documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath)
+            }
+            // Present the share sheet imperatively via UIKit, NOT a nested .sheet:
+            // this view is itself a sheet and already hosts .fullScreenCover(s); a
+            // sibling .sheet collides with them and tears this whole view down when
+            // the dashboard cover presents (see the note above showingDashboard).
+            // .shareSheet presents on the UIKit side, so it can't contend for this
+            // host's SwiftUI presentation slot. It clears exportItems (and cleans up
+            // the temp report) when sharing ends.
+            .shareSheet(items: $exportItems)
+            .onChange(of: pickedItems) { items in
+                guard !items.isEmpty else { return }
+                scanner.insightsStore = insightsStore   // for explicit AI verify/undo syncs
+                scanner.configure(checks: settings.enabledChecks,
+                                  hideLowConfidence: settings.hideLowConfidence,
+                                  allDetectorsDisabled: settings.allDetectorsDisabled)
+                scanner.scan(items: items)
+                pickedItems = []
+            }
+            #if DEBUG
+            // UI-test hook: with -seedPhotos, inject synthetic scanned results (the
+            // out-of-process PhotosPicker can't be driven by XCUITest). This runs
+            // the same completion path a real scan does — dashboard present, Insights
+            // record — so the photo flow (incl. the results-not-Home regression) is
+            // testable. Inert without the flag / in Release.
+            .onAppear {
+                guard LaunchOptions.seedPhotos else { return }
+                scanner.insightsStore = insightsStore
+                scanner.configure(checks: settings.enabledChecks,
+                                  hideLowConfidence: settings.hideLowConfidence,
+                                  allDetectorsDisabled: settings.allDetectorsDisabled)
+                scanner.seedDebugResults()
+            }
+            #endif
+            .onChange(of: scanner.isScanning) { scanning in
+                // When a scan finishes, feed the shared scan state + Insights, then
+                // present the dashboard FROM HERE so its Done returns to the photo
+                // results (letting the user pick more images) — not the folder view.
+                // Record whenever any photo was actually read (even if clean), so a
+                // clean re-scan correctly LOWERS current exposure + refreshes the
+                // badge/widget instead of leaving a stale count behind.
+                guard !scanning, scanner.scannedCount > 0 else { return }
+                let findings = scanner.results.map(\.findings)
+                // Load into the DEDICATED dashboard VM (not the shared folder vm).
+                dashboardVM.loadExternalResults(sourceName: "Photos", results: findings,
+                                                 totalScanned: scanner.scannedCount)
+                // Honor the save-scan-history opt-out (privacy): skip persisting.
+                if settings.saveScanHistory {
+                    insightsStore.recordScan(
+                        folderPath: PhotoOCRScanner.insightsFolderPath, folderName: "Photos",
+                        totalFiles: scanner.scannedCount, findingsByPath: dashboardVM.findingsByPath)
+                }
+                // Keep badge + widget in sync with current exposure (matches Home).
+                NotificationManager.setBadge(insightsStore.currentExposure.total)
+                WidgetData.write(insightsStore.makeWidgetData())
+                WidgetCenter.shared.reloadAllTimelines()
+                settings.lastScanDate = Date()
+                // Only surface the dashboard when there's something to show; a clean
+                // scan stays on the results list ("No sensitive data found").
+                // Present as a full-screen cover (not a nested sheet — those
+                // conflict with this view's own sheet presentation). Its Done
+                // returns here to the photo results so the user can scan more.
+                if !scanner.results.isEmpty { showingDashboard = true }
+            }
+            .fullScreenCover(isPresented: $showingDashboard) {
+                DashboardView(vm: dashboardVM)
+            }
+            .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
+            .fullScreenCover(item: $viewingPhoto) { photo in
+                PhotoDetailView(photo: photo, scanner: scanner)
+            }
+            .onChange(of: scenePhase) { phase in
+                // Track foreground state so a reveal that lands after we background
+                // drops its raw values instead of caching them.
+                scanner.sceneActive = (phase == .active)
+                // Drop revealed raw values when backgrounding so no revealed
+                // secret is retained while the app is suspended.
+                if phase != .active { scanner.maskAll() }
+            }
+            .onDisappear {
+                // Leaving the photo scan: drop revealed raw values from memory.
+                scanner.maskAll()
+            }
+            .overlay {
+                // Screen-capture / app-switcher protection: this sheet sits ABOVE
+                // ContentView's blur, so it needs its own opaque cover when the app
+                // leaves the foreground (the moment iOS snapshots for the switcher).
+                if scenePhase != .active {
+                    ZStack {
+                        Color(.systemBackground)
+                        Image(systemName: "photo.badge.magnifyingglass")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.secondary)
+                    }
+                    .ignoresSafeArea()
+                }
+            }
+        }
+    }
+
+    /// Bridge the photo scanner's AI verdicts (keyed "<photoUUID>#<index>") into
+    /// the dashboard VM's overlay (keyed "<path>#<finding.id>") so the photo
+    /// Dashboard's counts / threat gauge / File Health reflect AI rankings, just
+    /// like the folder dashboard.
+    ///
+    /// This is the IN-MEMORY dashboard bridge only. It runs on every verdict change
+    /// — including the hygiene drops (mask/background/leave) that set aiVerdicts to
+    /// empty — so it must NOT touch persisted Insights: that push is owned by the
+    /// scanner and happens only on an explicit verify/undo (see
+    /// PhotoOCRScanner.syncEffectiveToInsights), so leaving the screen can't
+    /// silently revert AI-adjusted history.
+    private func syncAIVerdictsToDashboard() {
+        var mapped: [String: AIVerdict] = [:]
+        for photo in scanner.results {
+            let path = photo.findings.path
+            for (idx, f) in photo.findings.findings.enumerated() {
+                if let v = scanner.aiVerdict(photo, index: idx) {
+                    mapped[f.qualifiedID(inFileAt: path)] = v   // must match ScanViewModel.aiKey
+                }
+            }
+        }
+        dashboardVM.aiVerdicts = mapped
+    }
+
+    // MARK: - States
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "photo.badge.magnifyingglass")
+                .font(.system(size: 48))
+                .foregroundStyle(.tint)
+            Text("Scan photos for sensitive data")
+                .font(.headline)
+            Text("Screenshots and photos of documents often contain sensitive text — bank details, ID numbers, one-time login codes. Text is read on your device and never leaves your phone.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+
+            PhotosPicker(selection: $pickedItems, maxSelectionCount: 100,
+                         selectionBehavior: .ordered, matching: .images) {
+                Label("Choose Photos", systemImage: "photo.on.rectangle.angled")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var scanningState: some View {
+        VStack(spacing: 16) {
+            ProgressView(value: scanner.progress) {
+                Text("Reading text and scanning…")
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, 40)
+            Text("\(Int(scanner.progress * 100))%")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var resultsList: some View {
+        List {
+            Section {
+                // Tappable summary → the photo Dashboard, mirroring the file-scan
+                // risk banner ("Dashboard ›"). The per-photo sections below are the
+                // inline findings review. Only offered when there's something to show.
+                Button {
+                    if totalFindings > 0 { showingDashboard = true }
+                } label: {
+                    HStack {
+                        Image(systemName: totalFindings == 0 ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(totalFindings == 0 ? .green : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(scanner.scannedCount == 0 && totalFindings == 0
+                                 ? "No readable text found"
+                                 : totalFindings == 0
+                                    ? "No sensitive data found"
+                                    : "\(pluralized(totalFindings, "finding")) in your photos")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                            Text(photoSummaryLine)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if totalFindings > 0 {
+                            Label("Dashboard", systemImage: "chevron.right")
+                                .labelStyle(TrailingChevronLabelStyle())
+                                .font(.caption.bold())
+                                .foregroundStyle(.tint)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(totalFindings == 0)
+            }
+
+            ForEach(scanner.results) { photo in
+                PhotoResultSection(photo: photo, scanner: scanner) {
+                    viewingPhoto = photo
+                }
+            }
+
+            Section {
+                PhotosPicker(selection: $pickedItems, maxSelectionCount: 100,
+                             selectionBehavior: .ordered, matching: .images) {
+                    Label("Scan More Photos", systemImage: "photo.on.rectangle.angled")
+                }
+                // Re-run detection over the photos already scanned (parity with the
+                // folder scan's Rescan) so a settings change is reflected without
+                // re-picking. Only meaningful when there are retained results.
+                if !scanner.results.isEmpty {
+                    Button {
+                        scanner.configure(checks: settings.enabledChecks,
+                                          hideLowConfidence: settings.hideLowConfidence,
+                                          allDetectorsDisabled: settings.allDetectorsDisabled)
+                        scanner.rescan()
+                    } label: {
+                        Label("Rescan", systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+}
+
+/// One photo's results section: tappable thumbnail header (opens the full
+/// viewer), a top-level reveal/hide-all eye, and per-finding reveal (each row
+/// reveals/hides one value at a time).
+private struct PhotoResultSection: View {
+    let photo: PhotoResult
+    @ObservedObject var scanner: PhotoOCRScanner
+    var onOpen: () -> Void
+
+    @State private var isRevealing = false
+
+    private var allShown: Bool {
+        (scanner.shownByPhoto[photo.id]?.count ?? 0) == photo.findings.findings.count
+    }
+
+    var body: some View {
+        Section {
+            // Tappable photo header: thumbnail + name + finding tally.
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    Image(uiImage: photo.image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(photo.label)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.primary)
+                        Text("\(pluralized(photo.findings.findingCount, "finding")) · tap to view")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption)
+                        .foregroundStyle(.tint)
+                }
+            }
+            .buttonStyle(.plain)
+
+            ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
+                // Show the revealed value for this row only if it's toggled on.
+                let shown = scanner.shownFinding(photo, index: index)
+                let verdict = scanner.aiVerdict(photo, index: index)
+                FindingRow(finding: shown ?? masked, reveal: shown != nil,
+                           aiVerdict: verdict,
+                           aiUnchecked: scanner.aiIsUnchecked(photo, index: index),
+                           onUndoAI: verdict != nil ? { scanner.clearAIVerdict(photo, index: index) } : nil,
+                           onRequestReveal: { revealOne(index) },
+                           onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil)
+            }
+        } header: {
+            // Top-level reveal/hide ALL for this photo.
+            HStack {
+                Spacer()
+                if isRevealing {
+                    ProgressView()
+                } else {
+                    Button {
+                        if allShown { scanner.hideAll(photo) } else { revealAllToggle() }
+                    } label: {
+                        Label(allShown ? "Hide all" : "Reveal all",
+                              systemImage: allShown ? "eye.slash" : "eye")
+                            .font(.caption)
+                    }
+                    .textCase(nil)
+                }
+            }
+        }
+    }
+
+    private func revealOne(_ index: Int) {
+        isRevealing = true
+        Task {
+            await scanner.revealOne(photo, index: index)
+            isRevealing = false
+        }
+    }
+
+    private func revealAllToggle() {
+        isRevealing = true
+        Task {
+            await scanner.revealAll(photo)
+            isRevealing = false
+        }
+    }
+}
+
+/// Full-screen viewer for a scanned photo: pinch-to-zoom image on top, its
+/// findings listed below. Lets the user see exactly where a finding came from.
+private struct PhotoDetailView: View {
+    let photo: PhotoResult
+    @ObservedObject var scanner: PhotoOCRScanner
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var isRevealing = false
+
+    private var reveal: Bool { scanner.anyShown(photo) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                // Zoomable source image, full-bleed at the top of the list.
+                Section {
+                    Image(uiImage: photo.image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .scaleEffect(scale)
+                        .gesture(MagnificationGesture()
+                            .onChanged { scale = max(1, $0) }
+                            .onEnded { _ in withAnimation { scale = 1 } })
+                        .frame(maxWidth: .infinity)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color(.systemGroupedBackground))
+
+                // On-device AI second opinion, at the TOP (above the findings) to
+                // match the folder detail's layout. Offered only once values are
+                // revealed — the verifier needs the raw text, which lives in memory
+                // only while shown (same rule as the folder scan).
+                if scanner.capabilityAvailable && reveal {
+                    Section { aiDoubleCheckRow }
+                }
+
+                // Findings rendered with the SAME FindingRow as folder scans, so the
+                // expandable Value / Line / Assessment / "Why this was flagged"
+                // detail — and the AI second-opinion card with Undo — are identical.
+                Section {
+                    ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
+                        let shown = scanner.shownFinding(photo, index: index)
+                        let verdict = scanner.aiVerdict(photo, index: index)
+                        FindingRow(finding: shown ?? masked, reveal: shown != nil,
+                                   aiVerdict: verdict,
+                                   aiUnchecked: scanner.aiIsUnchecked(photo, index: index),
+                                   onUndoAI: verdict != nil ? { scanner.clearAIVerdict(photo, index: index) } : nil,
+                                   onRequestReveal: { revealOne(index) },
+                                   onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil)
+                    }
+                } header: {
+                    Text(pluralized(photo.findings.findingCount, "finding"))
+                } footer: {
+                    Text(reveal
+                         ? "Showing the actual values — handle with care."
+                         : "Values are hidden. Tap an eye to reveal them.")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(photo.label)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        toggleAll()
+                    } label: {
+                        if isRevealing {
+                            ProgressView()
+                        } else {
+                            Label(reveal ? "Hide all" : "Reveal all",
+                                  systemImage: reveal ? "eye.slash" : "eye")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        // Full-screen cover shows revealed values; cover it when inactive so the
+        // app-switcher snapshot can't capture them (belt-and-braces with maskAll).
+        .privacyObscure(icon: "photo.badge.magnifyingglass")
+    }
+
+    private func revealOne(_ index: Int) {
+        isRevealing = true
+        Task {
+            await scanner.revealOne(photo, index: index)
+            isRevealing = false
+        }
+    }
+
+    private func toggleAll() {
+        if reveal { scanner.hideAll(photo); return }
+        isRevealing = true
+        Task {
+            await scanner.revealAll(photo)
+            isRevealing = false
+        }
+    }
+
+    /// The "Double-check with AI" control + per-photo undo — mirrors the folder
+    /// detail's `aiDoubleCheckRow` so both surfaces read identically.
+    @ViewBuilder
+    private var aiDoubleCheckRow: some View {
+        let coverage = scanner.aiCoverage(photo)
+        AIDoubleCheckRow(
+            checkedCount: coverage.checked,
+            totalCount: coverage.total,
+            isVerifying: scanner.isVerifyingAI,
+            undoNoun: "photo",
+            onCheck: { Task { await scanner.verifyWithAI(photo) } },
+            onUndo: { scanner.clearAIVerdicts(photo) },
+            progress: scanner.aiProgress,
+            onRetryUnchecked: { Task { await scanner.verifyWithAI(photo, retryOnly: true) } })
+    }
+}

@@ -1,0 +1,81 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# iOS build pipeline for ferret-scan.
+#
+#   make -f Makefile.ios all        # framework + app, run in the Simulator
+#   make -f Makefile.ios framework  # just gomobile bind -> build-ios/Mobile.xcframework
+#   make -f Makefile.ios app        # generate project + build the app
+#   make -f Makefile.ios test       # run the iOS unit tests on the Simulator
+#   make -f Makefile.ios run        # boot Simulator, install, launch, open GUI
+#   make -f Makefile.ios clean
+#
+# Prerequisites (one-time):
+#   - Xcode (full, from the App Store) + `xcode-select -s /Applications/Xcode.app/...`
+#   - brew install xcodegen
+#   Install the gomobile/gobind CLIs PINNED to the same x/mobile pseudo-version
+#   bind.sh pins the library to (do NOT use @latest — the CLI generates the
+#   XCFramework, so an unpinned/compromised tool would trojan the shipped binary):
+#     V=v0.0.0-20260709172247-6129f5bee9d5
+#     go install golang.org/x/mobile/cmd/gomobile@$V
+#     go install golang.org/x/mobile/cmd/gobind@$V
+#
+# The Go engine is NOT in this repo. It is an ordinary versioned Go module
+# dependency (see go.mod), and `scripts/bind.sh` binds this module directly.
+# To adopt a newer engine: `go get github.com/awslabs/ferret-scan/v2@<ref>`.
+
+SIMULATOR ?= iPhone 17
+IOS_VERSION ?= 26.5
+BUNDLE_ID := com.awslabs.ferretscan.app
+FRAMEWORK := build-ios/Mobile.xcframework
+APP := ios/DerivedData/Build/Products/Debug-iphonesimulator/FerretScan.app
+DEST := platform=iOS Simulator,name=$(SIMULATOR),OS=$(IOS_VERSION)
+
+.PHONY: all verify framework project app test run open clean
+
+all: run
+
+# 0. Verify the Go module: the engine is an ordinary versioned dependency now, so
+#    "is the pin intact" is `go mod verify` — it checks every dependency's contents
+#    against the recorded go.sum hashes. Replaces the old engine.lock SHA guard,
+#    which existed only because the engine was fetched by a hand-rolled clone.
+verify:
+	go mod verify
+	go vet ./mobile-shared/
+
+# 1. Bind mobile-shared/ -> XCFramework. The engine comes from go.mod.
+framework: verify
+	./scripts/bind.sh ios
+	@echo "==> Built $(FRAMEWORK)"
+
+# 2. Regenerate the Xcode project from ios/project.yml.
+project: verify
+	cd ios && xcodegen generate
+
+# 3. Build the app for the Simulator.
+app: framework project
+	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScan \
+		-sdk iphonesimulator -configuration Debug \
+		-destination '$(DEST)' \
+		-derivedDataPath ios/DerivedData build
+
+# Run the iOS unit tests (executes the Go engine inside the iOS runtime).
+test: framework project
+	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScan \
+		-sdk iphonesimulator -configuration Debug \
+		-destination '$(DEST)' \
+		-derivedDataPath ios/DerivedData test
+
+# 4. Boot the Simulator, install, launch, and bring the GUI to the front.
+run: app open
+	xcrun simctl boot "$(SIMULATOR)" 2>/dev/null || true
+	xcrun simctl install booted "$(APP)"
+	xcrun simctl launch booted $(BUNDLE_ID)
+	@echo "==> Launched Ferret Scan in the $(SIMULATOR) Simulator."
+
+# Open the Simulator app window so you can see/tap the UI.
+open:
+	open -a Simulator
+
+clean:
+	rm -rf $(FRAMEWORK) ios/DerivedData ios/FerretScan.xcodeproj

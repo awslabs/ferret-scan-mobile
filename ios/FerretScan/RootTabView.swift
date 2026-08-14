@@ -1,0 +1,107 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+
+/// The app's navigation shell: a 3-tab bar (Home / Scan / Insights) with Settings
+/// reachable from Home. Owns the shared scan + insights state so every tab sees
+/// the same data — no more isolated sheet-islands that can't reach each other.
+enum AppTab: Hashable {
+    case home, scan, insights
+}
+
+/// A pending action handed to the Scan tab (from Home's launch tiles or a
+/// home-screen Quick Action).
+enum ScanIntent: Equatable {
+    case pickFolder, pickPhotos, openDashboard, rescanLastFolder
+}
+
+struct RootTabView: View {
+    @ObservedObject var settings: ScanSettings
+
+    // Shared state, owned here so Home, Scan, and Insights all observe the same
+    // scan results and history.
+    @StateObject private var vm = ScanViewModel()
+    @StateObject private var insightsStore = InsightsStore()
+
+    @State private var selectedTab: AppTab = .home
+    /// A one-shot intent set by Home's launch tiles; ContentView consumes it when
+    /// the Scan tab appears (robust even if the Scan tab was never rendered yet).
+    @State private var scanIntent: ScanIntent?
+    @ObservedObject private var shortcuts = ShortcutRouter.shared
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            HomeView(settings: settings, vm: vm, insightsStore: insightsStore,
+                     selectedTab: $selectedTab, scanIntent: $scanIntent)
+                .tabItem { Label("Home", systemImage: "house.fill") }
+                .tag(AppTab.home)
+
+            ContentView(settings: settings, vm: vm, insightsStore: insightsStore,
+                        scanIntent: $scanIntent)
+                .tabItem { Label("Scan", systemImage: "magnifyingglass") }
+                .tag(AppTab.scan)
+
+            InsightsView(store: insightsStore, embedInNavigationStack: true)
+                .tabItem { Label("Insights", systemImage: "chart.line.uptrend.xyaxis") }
+                .tag(AppTab.insights)
+        }
+        .onAppear {
+            // Let the folder VM keep Insights in sync when AI adjusts confidence.
+            vm.insightsStore = insightsStore
+            // Seed a demo folder for previews/UI tests (DEBUG only), else restore
+            // a remembered folder (opt-in, default off). Done here — not in a tab —
+            // so it runs regardless of which tab renders first.
+            if !vm.hasFolder, let demo = LaunchOptions.seedDemoFolder ?? LaunchOptions.demoFolder {
+                vm.applySettings(recursive: settings.recursive,
+                                 includeHidden: settings.includeHidden,
+                                 checks: settings.enabledChecks,
+                                 hideLowConfidence: settings.hideLowConfidence,
+                                     allDetectorsDisabled: settings.allDetectorsDisabled)
+                vm.selectFolder(demo)
+            } else if !vm.hasFolder, let restored = settings.resolveBookmark() {
+                vm.applySettings(recursive: settings.recursive,
+                                 includeHidden: settings.includeHidden,
+                                 checks: settings.enabledChecks,
+                                 hideLowConfidence: settings.hideLowConfidence,
+                                     allDetectorsDisabled: settings.allDetectorsDisabled)
+                vm.selectFolder(restored)
+            }
+            consumeShortcut()
+            // DEBUG launch hooks: jump straight to a tab for screenshots/UI tests.
+            if LaunchOptions.openInsights { selectedTab = .insights }
+            else if LaunchOptions.openDashboard { selectedTab = .scan; scanIntent = .openDashboard }
+            // -seedPhotos: land on Scan and present the Photo Scan sheet, which
+            // seeds itself (the picker is out-of-process, so this is the only way
+            // to UI-test the photo flow). Uses the same .pickPhotos intent that
+            // presents the sheet; PhotoScanView injects the synthetic results.
+            else if LaunchOptions.seedPhotos { selectedTab = .scan; scanIntent = .pickPhotos }
+            else if LaunchOptions.startOnScanTab { selectedTab = .scan }
+        }
+        .onChange(of: shortcuts.pending) { _ in consumeShortcut() }
+    }
+
+    /// Route a pending home-screen Quick Action to the right tab + intent.
+    private func consumeShortcut() {
+        guard let type = shortcuts.pending else { return }
+        switch type {
+        case "com.awslabs.ferretscan.scanFolder":
+            selectedTab = .scan
+            scanIntent = .pickFolder
+        case "com.awslabs.ferretscan.scanPhotos":
+            selectedTab = .scan
+            scanIntent = .pickPhotos
+        case "com.awslabs.ferretscan.openDashboard":
+            selectedTab = .scan
+            scanIntent = .openDashboard
+        case "com.awslabs.ferretscan.scanLastFolder":
+            selectedTab = .scan
+            scanIntent = .rescanLastFolder
+        case "com.awslabs.ferretscan.openInsights":
+            selectedTab = .insights
+        default:
+            break
+        }
+        shortcuts.pending = nil
+    }
+}

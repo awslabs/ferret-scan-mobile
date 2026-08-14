@@ -1,0 +1,280 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package mobile
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+
+	"github.com/awslabs/ferret-scan/v2/pkg/scan"
+)
+
+// scanRequest is the JSON payload accepted by ScanDocuments.
+type scanRequest struct {
+	// Paths is the list of file paths to scan (typically the paths returned
+	// by FindDocuments). Each is scanned independently.
+	Paths []string `json:"paths"`
+	// Checks selects validators; empty or ["all"] runs every validator.
+	Checks []string `json:"checks"`
+	// ShowMatch, when true, includes the raw matched substring in each finding.
+	// Default false: findings carry only a masked, shape-preserving preview so
+	// the results are safe to display/share without leaking the sensitive value.
+	ShowMatch bool `json:"showMatch"`
+}
+
+// finding is one detection surfaced to the UI. By default it carries no raw
+// sensitive bytes — only a masked preview plus classification metadata.
+type finding struct {
+	Type            string `json:"type"`            // e.g. "SSN", "VISA", "EMAIL"
+	Validator       string `json:"validator"`       // validator that produced it
+	Confidence      string `json:"confidence"`      // "HIGH" | "MEDIUM" | "LOW"
+	ConfidenceScore int    `json:"confidenceScore"` // 0-100
+	Line            int    `json:"line"`            // 1-based line number
+	Masked          string `json:"masked"`          // shape-preserving mask, always safe
+	MatchText       string `json:"matchText"`       // raw value; empty unless showMatch
+	Rationale       string `json:"rationale"`       // plain-language "why flagged"
+	Verdict         string `json:"verdict"`         // likely_real | likely_test | uncertain
+	// Surrounding context (raw file text near the match), included ONLY when
+	// showMatch is true — same sensitivity as MatchText. Lets an on-device
+	// consumer judge the match in context. Empty when showMatch is false.
+	ContextBefore string `json:"contextBefore"`
+	ContextAfter  string `json:"contextAfter"`
+}
+
+// fileResult groups the findings for a single scanned file.
+type fileResult struct {
+	Path         string    `json:"path"`
+	Name         string    `json:"name"`
+	FindingCount int       `json:"findingCount"`
+	High         int       `json:"high"`
+	Medium       int       `json:"medium"`
+	Low          int       `json:"low"`
+	Incomplete   bool      `json:"incomplete"` // scan did not fully complete
+	Error        string    `json:"error"`      // per-file error; empty on success
+	Findings     []finding `json:"findings"`
+}
+
+// scanResponse is the JSON returned by ScanDocuments.
+type scanResponse struct {
+	Results       []fileResult `json:"results"`
+	TotalFindings int          `json:"totalFindings"`
+	FilesWithHits int          `json:"filesWithHits"`
+	Error         string       `json:"error"` // fatal error; empty on success
+}
+
+// ScanDocuments runs ferret-scan's detection engine over each path in the
+// request and returns, as a JSON string, what was detected in each file. This
+// is the "what's inside" companion to FindDocuments.
+//
+// Safety: matched values are masked by default (ShowMatch=false). The masked
+// preview preserves shape (length + separators) but reveals no characters, so
+// results are safe to render and share. Set ShowMatch=true to include raw
+// values (e.g. behind an explicit "reveal" toggle in the UI).
+//
+// gomobile-exported: string in, string out. Never panics across the boundary.
+//
+// The result is a named return so the deferred recover can rewrite it: mutating
+// the local resp in a defer does NOT change an unnamed return value that was
+// never assigned (a recovered panic would otherwise return ""), so on panic we
+// re-marshal the error into `out` explicitly.
+func ScanDocuments(reqJSON string) (out string) {
+	resp := scanResponse{Results: []fileResult{}}
+
+	defer func() {
+		if r := recover(); r != nil {
+			resp.Error = fmt.Sprintf("panic: %v", r)
+			out = marshal(resp)
+		}
+	}()
+
+	if panicHookForTest != nil {
+		panicHookForTest()
+	}
+
+	var req scanRequest
+	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
+		resp.Error = fmt.Sprintf("invalid request JSON: %v", err)
+		return marshal(resp)
+	}
+	if len(req.Paths) == 0 {
+		resp.Error = "paths is required"
+		return marshal(resp)
+	}
+
+	// scan.ScanFile normalizes an empty list to "all" itself, but be explicit so
+	// the intent is readable at the call site.
+	checks := req.Checks
+	if len(checks) == 0 {
+		checks = []string{"all"}
+	}
+
+	// One context for the whole request. The engine's public API takes a
+	// context.Context but does not currently observe cancellation; the mobile
+	// clients cancel by abandoning the call, so Background is correct and honest
+	// here rather than a TODO.
+	ctx := context.Background()
+
+	for _, path := range req.Paths {
+		fr := fileResult{Path: path, Name: baseName(path), Findings: []finding{}}
+
+		// Public API. Preprocessors (PDF/DOCX/XLSX/image extraction) are enabled
+		// inside ScanFile, and the default config is loaded there too, so neither
+		// is passed. Explain attaches rationale + verdict.
+		result, err := scan.ScanFile(ctx, path, scan.FileOptions{
+			Checks:    checks,
+			Explain:   true,
+			LogWriter: io.Discard, // never emit progress/payload to logs
+		})
+		if err != nil {
+			fr.Error = err.Error()
+			resp.Results = append(resp.Results, fr)
+			continue
+		}
+
+		fr.Incomplete = result.Incomplete
+
+		// Emit findings in a DETERMINISTIC, content-derived order. The engine
+		// aggregates matches in concurrent-validator-goroutine completion order
+		// (and even launches validators in Go-map iteration order), so
+		// result.Findings is NOT stable across two scans of the same file. The
+		// mobile clients derive a finding's identity partly from its position
+		// (ordinal), and reveal re-scans the file with ShowMatch=true — so an
+		// unstable order made a finding's id change when a reveal landed, silently
+		// reverting the just-revealed row to masked (the "tap the eye twice" bug)
+		// and mis-keying the on-device AI verdict overlay. A stable sort by
+		// (line, type, validator, masked) — all ShowMatch-invariant — gives every
+		// scan of the same file the same order, so identities stay put.
+		//
+		// MUST SURVIVE any future engine migration: pkg/scan makes no ordering
+		// promise, so this sort is the only thing holding finding identity stable.
+		sort.SliceStable(result.Findings, func(i, j int) bool {
+			a, b := result.Findings[i], result.Findings[j]
+			if a.LineNumber != b.LineNumber {
+				return a.LineNumber < b.LineNumber
+			}
+			if a.Type != b.Type {
+				return a.Type < b.Type
+			}
+			if a.Validator != b.Validator {
+				return a.Validator < b.Validator
+			}
+			return maskValue(a.Text) < maskValue(b.Text)
+		})
+
+		for _, m := range result.Findings {
+			tier := confidenceTierName(m.Confidence)
+			f := finding{
+				Type:            m.Type,
+				Validator:       m.Validator,
+				Confidence:      tier,
+				ConfidenceScore: int(m.Confidence),
+				Line:            m.LineNumber,
+				Masked:          maskValue(m.Text),
+				// Rationale/Verdict come straight off the public Finding now
+				// (populated because FileOptions.Explain is set above), rather than
+				// via internal/explain.FromMatch.
+				Rationale: m.Rationale,
+				Verdict:   m.Verdict,
+			}
+			if req.ShowMatch {
+				f.MatchText = m.Text
+				// Surrounding context is raw file text — same sensitivity as the
+				// match, so only when showMatch is set. Either field may be empty:
+				// per pkg/scan's contract that means "not recorded" (METADATA gives
+				// FullLine only; multi-line SECRETS types give none), NOT that the
+				// value stood alone. Consumers treat empty as "no context to show".
+				f.ContextBefore = m.ContextBefore
+				f.ContextAfter = m.ContextAfter
+			}
+			switch tier {
+			case "HIGH":
+				fr.High++
+			case "MEDIUM":
+				fr.Medium++
+			default:
+				fr.Low++
+			}
+			fr.Findings = append(fr.Findings, f)
+		}
+		fr.FindingCount = len(fr.Findings)
+		resp.TotalFindings += fr.FindingCount
+		if fr.FindingCount > 0 {
+			resp.FilesWithHits++
+		}
+		resp.Results = append(resp.Results, fr)
+	}
+
+	return marshal(resp)
+}
+
+// CheckNames returns, as a JSON array of strings, the canonical validator IDs
+// the engine recognizes (e.g. "EMAIL", "SSN", "CREDIT_CARD"). The UI uses this
+// to offer a check filter instead of hardcoding a list that could drift.
+//
+// gomobile-exported: string out.
+func CheckNames() string {
+	return marshal(scan.CheckNames())
+}
+
+// confidenceTierName mirrors pkg/redact's banding: HIGH >=90, MEDIUM >=60, else LOW.
+func confidenceTierName(c float64) string {
+	switch {
+	case c >= 90:
+		return "HIGH"
+	case c >= 60:
+		return "MEDIUM"
+	default:
+		return "LOW"
+	}
+}
+
+// maskShapeSeparators is the small set of runes preserved verbatim by
+// maskValue: only the structural separators that let a reader recognize a
+// value's SHAPE (SSN "•••-••-••••", card groups, an email's @/. , a phone's
+// +()- spacing). Every other rune — letters, digits, AND any symbol not listed
+// here — is replaced with '•'. This matters for the SECRETS validator, whose
+// matches can be symbol-dense passwords/tokens (e.g. "p@$$w0rd!"): emitting
+// arbitrary symbols verbatim would leak real characters of the secret into the
+// "always safe" Masked field, so only these separators survive.
+var maskShapeSeparators = map[rune]bool{
+	'-': true, '.': true, '@': true, ' ': true,
+	'/': true, ':': true, '+': true, '(': true, ')': true,
+}
+
+// maskValue returns a shape-preserving mask of a matched value: every rune
+// becomes '•' EXCEPT the structural separators in maskShapeSeparators, which
+// are kept so the reader can recognize the shape (e.g. "•••-••-••••" for an
+// SSN) without seeing any real characters — including for symbol-dense secrets.
+// Long values are truncated to keep the UI tidy.
+func maskValue(s string) string {
+	const maxRunes = 40
+	out := make([]rune, 0, len(s))
+	n := 0
+	for _, r := range s {
+		if n >= maxRunes {
+			out = append(out, '…')
+			break
+		}
+		if maskShapeSeparators[r] {
+			out = append(out, r)
+		} else {
+			out = append(out, '•')
+		}
+		n++
+	}
+	return string(out)
+}
+
+// baseName returns the final path element without importing path/filepath twice.
+func baseName(p string) string {
+	for i := len(p) - 1; i >= 0; i-- {
+		if p[i] == '/' {
+			return p[i+1:]
+		}
+	}
+	return p
+}
