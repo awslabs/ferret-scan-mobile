@@ -57,8 +57,16 @@ case "$TARGET" in
     OUT="$REPO_ROOT/android/libs/mobile.aar"
     JAVA_PKG="${JAVA_PKG:-com.awslabs.ferretscan.gomobile}"
     API="${ANDROID_API:-24}"
+    # Which ABIs to build native code for. Defaults to gomobile's own `android`,
+    # meaning all four (arm, arm64, 386, amd64) — what a shippable APK needs.
+    # Overridable because the generated JAVA bindings are identical for every ABI,
+    # so a build that only has to COMPILE Kotlin (CodeQL analysis in CI) can bind
+    # one ABI and skip ~3/4 of the cgo work. See
+    # .github/actions/setup-android-build, which passes GOMOBILE_TARGET=android/arm64.
+    ANDROID_TARGET="${GOMOBILE_TARGET:-android}"
+    echo "==> Target ABIs: $ANDROID_TARGET"
     rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
-    ( cd "$REPO_ROOT" && gomobile bind -target=android -androidapi "$API" -javapkg="$JAVA_PKG" -o "$OUT" ./mobile-shared )
+    ( cd "$REPO_ROOT" && gomobile bind -target="$ANDROID_TARGET" -androidapi "$API" -javapkg="$JAVA_PKG" -o "$OUT" ./mobile-shared )
     echo "==> Built $OUT"
     ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;
