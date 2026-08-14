@@ -1,0 +1,154 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# CodeQL code scanning for the ANDROID app (advanced setup).
+#
+# WHY THIS FILE EXISTS — default setup cannot scan this repo's Kotlin.
+#
+# CodeQL's java-kotlin job failed here as a fatal error, so none of the app's 54
+# Kotlin files were scanned:
+#
+#   CodeQL detected code written in Java/Kotlin but could not process any of it
+#   using the 'none' build mode.
+#   Error: ... Exit code was 32
+#
+# That is correct behaviour, not a CodeQL bug. `build-mode: none` extracts JAVA and
+# only Java — GitHub's own docs: "if build-mode is set to none and Kotlin code is
+# found in the repository, the Kotlin code will not be analyzed". This app is 100%
+# Kotlin (54 .kt files, zero .java), so the extractor legitimately found nothing to
+# extract and `database finalize` aborted. Kotlin has no buildless extractor at all;
+# it is analyzed by watching a real compile, which is why this uses
+# `build-mode: manual` and runs Gradle.
+#
+# WHY A SEPARATE FILE FROM codeql.yml
+#
+# .github/workflows/codeql.yml is owned by the iOS side (swift + go). Android lives in
+# its own file on purpose: the two apps are developed independently by different
+# authors, so one file per platform means neither PR can conflict with the other and
+# neither author has to rebase on the other's CI work. GitHub supports any number of
+# CodeQL workflows per repo; the `category` below is what keeps each analysis's results
+# separate instead of overwriting each other.
+#
+# Ownership, so the categories never collide:
+#   codeql.yml          -> "/language:swift", "/language:go"
+#   codeql-android.yml  -> "/language:java-kotlin"   (this file)
+#
+# There is deliberately NO go job here even though the Android app links the Go engine:
+# mobile-shared/ is already analyzed by codeql.yml, and a second upload under
+# "/language:go" would contend with it.
+#
+# ⚠️ ADVANCED SETUP AND DEFAULT SETUP ARE MUTUALLY EXCLUSIVE. Default setup is still
+# enabled on this repo (narrowed to languages: ["go"] after the failures above), so it
+# must be turned off for this workflow's results to be accepted:
+# Settings ▸ Code security ▸ Code scanning ▸ CodeQL analysis ▸ Disable.
+#
+# Until that happens this workflow is NOT silently ignored — it runs to completion,
+# builds a valid database, interprets results, and then goes red on the final step:
+#
+#   Error: Code Scanning could not process the submitted SARIF file:
+#   CodeQL analyses from advanced configurations cannot be processed when the
+#   default setup is enabled
+#
+# Observed on run 31770917156, where every other step passed. Note the rejection is
+# REPO-WIDE, not per-language: default setup was configured for go alone, and a
+# java-kotlin upload was refused anyway. So the toggle is a prerequisite, not a
+# cleanup task — and flipping it affects every language at once, which is why it is
+# worth coordinating with whoever owns codeql.yml rather than doing it unilaterally.
+#
+# Note the cost: this job installs the JDK, Go, the Android SDK/NDK and gomobile, then
+# runs `gomobile bind` before it can compile a single line of Kotlin — the engine
+# binding is not in git and the app does not compile without it. Expect ~10-15 minutes
+# from a cold cache. Kotlin also already has SAST coverage from the semgrep `p/kotlin`
+# ruleset in .pre-commit-config.yaml, so dropping this and leaving Kotlin to semgrep is
+# a defensible alternative to paying the build cost.
+
+name: CodeQL (Android)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly, so a new query release is picked up on a repo that may sit idle.
+    # Offset from codeql.yml's 04:27 so the two don't contend for runners.
+    - cron: "31 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Literal group name rather than ${{ github.workflow }}: this must never share a
+# concurrency group with codeql.yml, or the two platforms' runs would cancel each
+# other. Superseded PR runs are cancelled; pushes to main are always allowed to
+# finish so main's analysis is never left missing.
+concurrency:
+  group: codeql-android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ── Kotlin: the Android app. Needs a real Gradle build (see header). ────────
+  analyze-java-kotlin:
+    name: Analyze (java-kotlin)
+    runs-on: ubuntu-latest
+    # gomobile bind plus a Gradle compile from a cold cache. Generous ceiling,
+    # not an expectation.
+    timeout-minutes: 45
+
+    permissions:
+      security-events: write   # upload the SARIF results
+      contents: read
+      actions: read
+
+    steps:
+      # node24. The first run of this workflow was annotated
+      # "Node.js 20 is deprecated ... actions/checkout@v4 ... being forced to run on
+      # Node.js 24", so the older major codeql.yml uses is already running on a
+      # runtime it does not declare. codeql.yml wants the same bump.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Installs the JDK/Go/Android toolchain and builds android/libs/mobile.aar.
+      # Placed BEFORE `codeql init` on purpose: the AAR step is a Go build, and
+      # tracing it as Java/Kotlin would be noise. Split into a composite action so
+      # the eventual release build reuses this exact setup — see
+      # .github/actions/setup-android-build.
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          # Matches codeql.yml, so both platforms are held to the same bar.
+          queries: security-and-quality
+
+      # The only step CodeQL traces. The flags matter more than the task list:
+      #
+      #   --no-daemon        CodeQL extracts Kotlin by observing the compiler. A
+      #                      daemon reused from an earlier step would sit outside
+      #                      the traced process tree, and the Kotlin compile runs in
+      #                      a child of that daemon.
+      #   --no-build-cache   A cache hit turns the compile into a no-op, and a
+      #                      compile that never runs is a compile CodeQL never sees
+      #                      — landing straight back on "could not process any of
+      #                      it". The build cache is off by default here; this is
+      #                      belt-and-braces against org.gradle.caching arriving later.
+      #
+      # compileDebugKotlin covers app/src/main (30 files); compileDebugUnitTestKotlin
+      # adds app/src/test (24 files). Both task names verified against
+      # `./gradlew :app:tasks --all` on AGP 9.3.1. Deliberately NOT assembleDebug:
+      # packaging an APK would spend minutes on R8, resource shrinking and the bundled
+      # ~4 MB/ABI OCR model for no analysis benefit.
+      - name: Build Kotlin for CodeQL
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon --no-build-cache \
+            :app:compileDebugKotlin \
+            :app:compileDebugUnitTestKotlin
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:java-kotlin"
