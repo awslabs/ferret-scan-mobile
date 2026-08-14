@@ -42,6 +42,19 @@
 # must be turned off for this workflow's results to be accepted:
 # Settings ▸ Code security ▸ Code scanning ▸ CodeQL analysis ▸ Disable.
 #
+# Until that happens this workflow is NOT silently ignored — it runs to completion,
+# builds a valid database, interprets results, and then goes red on the final step:
+#
+#   Error: Code Scanning could not process the submitted SARIF file:
+#   CodeQL analyses from advanced configurations cannot be processed when the
+#   default setup is enabled
+#
+# Observed on run 31770917156, where every other step passed. Note the rejection is
+# REPO-WIDE, not per-language: default setup was configured for go alone, and a
+# java-kotlin upload was refused anyway. So the toggle is a prerequisite, not a
+# cleanup task — and flipping it affects every language at once, which is why it is
+# worth coordinating with whoever owns codeql.yml rather than doing it unilaterally.
+#
 # Note the cost: this job installs the JDK, Go, the Android SDK/NDK and gomobile, then
 # runs `gomobile bind` before it can compile a single line of Kotlin — the engine
 # binding is not in git and the app does not compile without it. Expect ~10-15 minutes
