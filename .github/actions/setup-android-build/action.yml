@@ -1,0 +1,139 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Everything that has to happen before `./gradlew` can do anything in android/:
+# the JDK, Go, the Android SDK/NDK, and — the part that is easy to forget — the
+# gomobile-generated engine AAR.
+#
+# The AAR is not optional and not in git (android/libs/ is gitignored). Bridge.kt
+# does `import com.awslabs.ferretscan.gomobile.mobile.Mobile`, so without
+# android/libs/mobile.aar the Kotlin compile fails on a missing symbol. This is the
+# CI equivalent of `make -f Makefile.android aar`.
+#
+# Factored into a composite action rather than inlined into the CodeQL workflow so
+# that the eventual release build is the same setup with a different Gradle task:
+#
+#     - uses: ./.github/actions/setup-android-build
+#       with:
+#         gomobile-targets: android          # all four ABIs — real devices
+#     - run: ./gradlew assembleRelease -PtelemetryDeckAppId=${{ secrets.TELEMETRYDECK_APP_ID }}
+#       working-directory: android
+#
+# Keeping one definition means an analysis build and a shipping build can never
+# disagree about toolchain versions or how the engine binding was produced.
+
+name: Set up the Android build
+description: Installs the JDK/Go/Android toolchain and builds the gomobile engine AAR.
+
+inputs:
+  gomobile-targets:
+    description: >-
+      Value passed to `gomobile bind -target`. Defaults to arm64 only, which is all
+      a compile needs; pass `android` for an artifact that has to run on hardware.
+    required: false
+    default: android/arm64
+  java-version:
+    description: >-
+      Must satisfy android/gradle/gradle-daemon-jvm.properties (toolchainVersion=21)
+      or Gradle will stop to auto-provision its own JDK. The app still targets
+      bytecode 17 via compileOptions, so 21 here changes nothing about the output.
+    required: false
+    default: '21'
+  ndk-version:
+    description: >-
+      Only used when the runner has no NDK preinstalled (GitHub-hosted runners do).
+      Matches the NDK this project is developed against. Bump if it ages out.
+    required: false
+    default: 30.0.15729638
+
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK ${{ inputs.java-version }}
+      uses: actions/setup-java@v5
+      with:
+        distribution: corretto
+        java-version: ${{ inputs.java-version }}
+        # Caches ~/.gradle/caches/modules-2 (AGP, Compose, ML Kit — a few hundred MB
+        # of downloads). Deliberately NOT the Gradle build cache; see the note on
+        # --no-build-cache in .github/workflows/codeql-android.yml.
+        cache: gradle
+
+    # node24, for the same reason as checkout above.
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: true
+
+    - name: Set up the Android SDK
+      uses: android-actions/setup-android@v4
+      with:
+        # compileSdk/targetSdk = 36 (android/app/build.gradle.kts). Anything else AGP
+        # needs it downloads itself — setup-android accepts the SDK licenses, which is
+        # what AGP's auto-download requires.
+        packages: platforms;android-36 build-tools;36.0.0
+
+    - name: Locate the Android NDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        # gomobile cross-compiles Go to native code, so it needs an NDK. GitHub's
+        # hosted images ship one and export these; install only as a fallback so this
+        # action also works on a bare self-hosted runner.
+        ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}"
+        if [ -z "$ndk" ] || [ ! -d "$ndk" ]; then
+          echo "No preinstalled NDK found — installing ndk;${{ inputs.ndk-version }}"
+          sdkmanager "ndk;${{ inputs.ndk-version }}"
+          ndk="${ANDROID_HOME}/ndk/${{ inputs.ndk-version }}"
+        fi
+        echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+        echo "==> NDK: $ndk"
+
+    - name: Install the pinned gomobile/gobind
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Read the pin out of scripts/bind.sh instead of repeating it here. gomobile is
+        # a build-time code generator for a shipped binary, so which version ran is
+        # security-relevant (that is why bind.sh pins it at all) — and a second copy of
+        # the version string in CI is a copy that can silently drift from the one the
+        # Makefile uses locally.
+        pin_re='s/^X_MOBILE_REF="\$\{X_MOBILE_REF:-(.+)\}"$/\1/p'
+        ref="$(sed -nE "$pin_re" scripts/bind.sh | head -n1)"
+        if [ -z "$ref" ]; then
+          echo "::error file=scripts/bind.sh::cannot read the X_MOBILE_REF default"
+          exit 1
+        fi
+        echo "==> gomobile/gobind @ $ref"
+        go install "golang.org/x/mobile/cmd/gomobile@$ref"
+        go install "golang.org/x/mobile/cmd/gobind@$ref"
+        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+    - name: Build the engine AAR (gomobile bind)
+      shell: bash
+      env:
+        GOMOBILE_TARGET: ${{ inputs.gomobile-targets }}
+      run: |
+        set -euo pipefail
+        # Same reasoning as the gomobile pin: take JAVA_PKG and ANDROID_API from
+        # Makefile.android rather than restating them. JAVA_PKG especially — it must
+        # match Bridge.kt's import or the compile fails, and ANDROID_API must match
+        # minSdk (26) or the AAR won't load on the app's oldest supported release.
+        mk() { sed -nE "s/^$1[[:space:]]*:=[[:space:]]*(.+)\$/\\1/p" Makefile.android | head -n1; }
+        JAVA_PKG="$(mk JAVA_PKG)"
+        ANDROID_API="$(mk ANDROID_API)"
+        if [ -z "$JAVA_PKG" ] || [ -z "$ANDROID_API" ]; then
+          echo "::error file=Makefile.android::could not read JAVA_PKG / ANDROID_API"
+          exit 1
+        fi
+        export JAVA_PKG ANDROID_API
+        echo "==> JAVA_PKG=$JAVA_PKG ANDROID_API=$ANDROID_API GOMOBILE_TARGET=$GOMOBILE_TARGET"
+        # The same supply-chain check Makefile.android's `aar` target depends on:
+        # every dependency's contents against the recorded go.sum hashes.
+        go mod verify
+        ./scripts/bind.sh android
+        ls -l android/libs/mobile.aar
+        # NOTE: bind.sh runs `go get golang.org/x/mobile/bind@<pin>`, so go.mod/go.sum
+        # may be modified in the workspace after this step. That is fine on an
+        # ephemeral runner, but a job that checks for a clean tree must account for it.
