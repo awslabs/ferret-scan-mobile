@@ -1,0 +1,156 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+
+/// One expandable finding row. Shared by the folder-scan file detail, the photo
+/// results list, and the photo detail so all three present a finding identically:
+/// masked/revealed value, line, assessment, rationale, and — once the AI has
+/// reviewed it — the second-opinion card plus the compact status badge.
+struct FindingRow: View {
+    let finding: Finding
+    let reveal: Bool
+    /// The AI second opinion for this finding, if the user has double-checked it.
+    /// Advisory: it may adjust the DISPLAYED confidence; the engine's original
+    /// stays on `finding.confidence` and is shown as "Engine: …".
+    var aiVerdict: AIVerdict? = nil
+    /// True when this finding was sent to the AI but got no verdict back (the
+    /// model failed/abstained after retry). Drives the honest "Not checked by AI"
+    /// marker so a coverage gap is never a silent blank that reads as "cleared".
+    var aiUnchecked: Bool = false
+    /// Optional per-finding undo of the AI verdict.
+    var onUndoAI: (() -> Void)? = nil
+    var startExpanded: Bool = false
+    /// Optional: tap a masked value to reveal it (parent does the on-demand scan).
+    var onRequestReveal: (() -> Void)? = nil
+    /// Optional: tap a revealed value to hide it again (per-entry mask).
+    var onRequestHide: (() -> Void)? = nil
+    /// True when the user asked to reveal this finding but the file's raw value
+    /// hasn't materialized yet (async re-scan in flight) — shows a "revealing…"
+    /// placeholder so an in-flight reveal isn't invisible.
+    var isRevealing: Bool = false
+    /// Optional file caption (e.g. "contacts.csv") shown under the type. Used by the
+    /// All Findings list, whose rows span multiple files, so each row says which
+    /// file it came from; nil in single-file views where the file is implied.
+    var fileContext: String? = nil
+    /// Optional EXTERNALLY-owned expansion state. When provided, the row's
+    /// expand/collapse is driven by this binding instead of internal @State — so
+    /// expansion survives the parent List being restructured (e.g. All Findings
+    /// inserting/removing its "check with AI" section, which would otherwise wipe a
+    /// row's local @State and silently collapse it). nil = self-managed (default).
+    var externalExpanded: Binding<Bool>? = nil
+    @State private var localExpanded = false
+
+    /// The effective expansion binding: the caller's if given, else the local one.
+    private var expansion: Binding<Bool> {
+        externalExpanded ?? $localExpanded
+    }
+
+    private var showingRaw: Bool { reveal && !finding.matchText.isEmpty }
+    /// Confidence to display: the AI's adjusted value if present, else the engine's.
+    private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: expansion) {
+            VStack(alignment: .leading, spacing: 10) {
+                // The value. Tap to reveal (when hidden) or hide (when shown).
+                LabeledContent {
+                    let canToggle = onRequestReveal != nil || onRequestHide != nil
+                    Button {
+                        if showingRaw { onRequestHide?() } else { onRequestReveal?() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(showingRaw ? finding.matchText : finding.masked)
+                                .font(.system(.body, design: .monospaced))
+                                .textSelection(.enabled)
+                                .foregroundStyle(showingRaw ? .primary : .secondary)
+                            // Reveal asked but value not materialized yet: show a small
+                            // spinner so an in-flight reveal isn't invisible.
+                            if isRevealing && !showingRaw {
+                                ProgressView().controlSize(.mini)
+                            } else if canToggle {
+                                Image(systemName: showingRaw ? "eye.slash" : "eye")
+                                    .font(.caption)
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canToggle || (isRevealing && !showingRaw))
+                    .accessibilityLabel(showingRaw ? "Hide value" : "Reveal value")
+                    .contextMenu {
+                        // Copy the real value when it's available (revealed);
+                        // otherwise the mask is all we have in memory.
+                        let hasRaw = !finding.matchText.isEmpty
+                        Button {
+                            SecureClipboard.copy(hasRaw ? finding.matchText : finding.masked)
+                        } label: {
+                            Label(hasRaw ? "Copy Value" : "Copy Masked Value",
+                                  systemImage: "doc.on.doc")
+                        }
+                    }
+                } label: {
+                    Text(showingRaw ? "Value" : "Hidden")
+                }
+
+                LabeledContent("Line", value: "\(finding.line)")
+
+                if !finding.verdictLabel.isEmpty {
+                    // Label this as the SCANNER's assessment so it never reads as
+                    // contradicting the AI second-opinion card below (which is a
+                    // separate opinion that may raise or lower the displayed band).
+                    LabeledContent("Scanner assessment", value: finding.verdictLabel)
+                }
+
+                if !finding.rationale.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Why this was flagged")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        Text(finding.rationale)
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 2)
+                }
+
+                if let v = aiVerdict { AISecondOpinionView(verdict: v, engine: finding.confidence,
+                                                            engineVerdictLabel: finding.verdictLabel,
+                                                            onUndo: onUndoAI) }
+            }
+            .padding(.vertical, 6)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: finding.icon)
+                    .foregroundStyle(finding.confidence.color)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(finding.typeTitle).font(.body)
+                    // Show the value right in the row so toggling Reveal has an
+                    // immediate, visible effect without expanding each row.
+                    Text(showingRaw ? finding.matchText : finding.masked)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(showingRaw ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    // Multi-file lists (All Findings) note the source file + line.
+                    if let fileContext {
+                        Text(fileContext)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    ConfidenceBadge(confidence: effectiveConfidence)
+                    if let v = aiVerdict { AIStatusBadge(verdict: v) }
+                    else if aiUnchecked { AINotCheckedBadge() }
+                }
+            }
+        }
+        .onAppear { if startExpanded { expansion.wrappedValue = true } }
+    }
+}

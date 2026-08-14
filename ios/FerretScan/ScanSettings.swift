@@ -1,0 +1,275 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import SwiftUI
+
+/// User-configurable scan options, persisted across launches via UserDefaults.
+///
+/// The list of validators comes from the engine (Scanner.availableChecks) so it
+/// never drifts from what ferret-scan actually supports.
+@MainActor
+final class ScanSettings: ObservableObject {
+    /// Validator IDs the user has turned OFF. Empty = every validator runs.
+    /// Storing the *disabled* set means new validators added to the engine are
+    /// enabled by default (opt-out), which matches the CLI's "all" default.
+    @Published var disabledChecks: Set<String> {
+        didSet { defaults.set(Array(disabledChecks), forKey: Keys.disabled) }
+    }
+
+    /// Walk subfolders when finding documents.
+    @Published var recursive: Bool {
+        didSet { defaults.set(recursive, forKey: Keys.recursive) }
+    }
+
+    /// Include hidden (dot) files when finding documents.
+    @Published var includeHidden: Bool {
+        didSet { defaults.set(includeHidden, forKey: Keys.includeHidden) }
+    }
+
+    /// Hide LOW-confidence findings from the results (reduce noise).
+    @Published var hideLowConfidence: Bool {
+        didSet { defaults.set(hideLowConfidence, forKey: Keys.hideLow) }
+    }
+
+    /// Off by default (privacy-first): when false, the picked folder is forgotten
+    /// on each launch — no bookmark is persisted and the app opens on the "choose a
+    /// folder" screen. When true, a security-scoped bookmark is stored so the folder
+    /// can be re-opened on the next launch without a re-pick.
+    @Published var rememberLastFolder: Bool {
+        didSet { defaults.set(rememberLastFolder, forKey: Keys.rememberFolder) }
+    }
+
+    /// Scan reminder enabled.
+    @Published var reminderEnabled: Bool {
+        didSet { defaults.set(reminderEnabled, forKey: Keys.reminderEnabled) }
+    }
+
+    /// Reminder interval in days (7, 14, or 30).
+    @Published var reminderDays: Int {
+        didSet { defaults.set(reminderDays, forKey: Keys.reminderDays) }
+    }
+
+    /// Date of last completed scan (for reminder scheduling).
+    @Published var lastScanDate: Date? {
+        didSet { defaults.set(lastScanDate, forKey: Keys.lastScanDate) }
+    }
+
+    /// App appearance: System (default), Light, or Dark.
+    @Published var theme: AppTheme {
+        didSet { defaults.set(theme.rawValue, forKey: Keys.theme) }
+    }
+
+    /// How long a copied finding value lingers on the system clipboard before it
+    /// auto-expires, in seconds. 0 = keep until overwritten (no expiry). Default
+    /// 60s — copying a raw value is convenient but shouldn't sit on the pasteboard
+    /// (readable by other apps / Universal Clipboard) indefinitely.
+    @Published var clipboardClearSeconds: Int {
+        didSet { defaults.set(clipboardClearSeconds, forKey: Keys.clipboardClear) }
+    }
+
+    /// Whether the on-device AI second-opinion feature is offered (only meaningful
+    /// on devices that support it — see AIVerifier.capability). Defaults on.
+    /// When off, scans are NOT written to the persistent Insights history — a
+    /// privacy opt-out (default on). Enforced preventively at the recordScan call
+    /// sites, so nothing is persisted rather than persisted-then-deleted.
+    @Published var saveScanHistory: Bool {
+        didSet { defaults.set(saveScanHistory, forKey: Keys.saveScanHistory) }
+    }
+
+    @Published var aiSecondOpinionEnabled: Bool {
+        didSet { defaults.set(aiSecondOpinionEnabled, forKey: Keys.aiSecondOpinion) }
+    }
+
+    /// The full list of validator IDs the engine supports (sorted).
+    let allChecks: [String]
+
+    private let defaults: UserDefaults
+    /// UserDefaults keys. Internal (not private) so views that read a setting
+    /// directly (e.g. FindingViews, PhotoOCRScanner) reference the constant instead
+    /// of re-spelling the raw string — a typo there would silently fall back to the
+    /// default value.
+    enum Keys {
+        static let disabled = "disabledChecks"
+        static let recursive = "recursive"
+        static let includeHidden = "includeHidden"
+        static let hideLow = "hideLowConfidence"
+        static let rememberFolder = "rememberLastFolder"
+        static let reminderEnabled = "reminderEnabled"
+        static let reminderDays = "reminderDays"
+        static let lastScanDate = "lastScanDate"
+        static let theme = "appTheme"
+        static let clipboardClear = "clipboardClearSeconds"
+        static let aiSecondOpinion = "aiSecondOpinionEnabled"
+        static let saveScanHistory = "saveScanHistory"
+        static let folderBookmark = "lastFolderBookmark"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.allChecks = Scanner.availableChecks()
+        self.disabledChecks = Set(defaults.stringArray(forKey: Keys.disabled) ?? [])
+        // Default recursive = true; only override if the user set it before.
+        self.recursive = defaults.object(forKey: Keys.recursive) as? Bool ?? true
+        self.includeHidden = defaults.bool(forKey: Keys.includeHidden)
+        self.hideLowConfidence = defaults.bool(forKey: Keys.hideLow)
+        self.rememberLastFolder = defaults.bool(forKey: Keys.rememberFolder)
+        self.reminderEnabled = defaults.object(forKey: Keys.reminderEnabled) as? Bool ?? true
+        self.reminderDays = (defaults.object(forKey: Keys.reminderDays) as? Int) ?? 14
+        self.lastScanDate = defaults.object(forKey: Keys.lastScanDate) as? Date
+        self.theme = AppTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .system
+        self.clipboardClearSeconds = (defaults.object(forKey: Keys.clipboardClear) as? Int) ?? 60
+        self.aiSecondOpinionEnabled = defaults.object(forKey: Keys.aiSecondOpinion) as? Bool ?? true
+        self.saveScanHistory = defaults.object(forKey: Keys.saveScanHistory) as? Bool ?? true
+    }
+
+    /// The enabled validator IDs to pass to the engine. Empty array means the
+    /// engine default (all) — but if the user disabled some, we pass the
+    /// explicit enabled subset.
+    var enabledChecks: [String] {
+        if disabledChecks.isEmpty { return [] } // [] => engine runs all
+        return allChecks.filter { !disabledChecks.contains($0) }
+    }
+
+    var enabledCount: Int { allChecks.count - disabledChecks.count }
+
+    /// True when the user has turned OFF every detector. `enabledChecks` can't
+    /// express this — it returns [] for BOTH "nothing disabled" (engine runs all)
+    /// AND "everything disabled" — and the engine treats an empty checks list as
+    /// "run all". So without this flag, disabling every detector silently scans
+    /// with ALL of them and reports a misleading verdict. The scan flow guards on
+    /// this and refuses to scan instead. (`allChecks` non-empty avoids reading a
+    /// not-yet-loaded validator list as "all disabled".)
+    var allDetectorsDisabled: Bool { !allChecks.isEmpty && enabledCount == 0 }
+
+    /// A short disclosure of how the scan was NARROWED, shown under a verdict so a
+    /// partial scan never reads as a full one (e.g. "9 of N detectors · low-
+    /// confidence hidden", where N = allChecks.count, the live engine validator
+    /// count — never hardcoded). nil when the scan was full (all detectors on,
+    /// nothing hidden). Mirrors Android's CoverageInfo.caveat.
+    var coverageCaveat: String? {
+        var parts: [String] = []
+        if !allChecks.isEmpty && !disabledChecks.isEmpty {
+            parts.append("\(enabledCount) of \(allChecks.count) detectors")
+        }
+        if hideLowConfidence { parts.append("low-confidence hidden") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    func isEnabled(_ check: String) -> Bool { !disabledChecks.contains(check) }
+
+    func setEnabled(_ check: String, _ enabled: Bool) {
+        if enabled { disabledChecks.remove(check) } else { disabledChecks.insert(check) }
+    }
+
+    func enableAll() { disabledChecks.removeAll() }
+    func disableAll() { disabledChecks = Set(allChecks) }
+
+    // MARK: - Folder bookmark (remember-last-folder)
+
+    /// Persist a security-scoped bookmark for `url` so the folder can be re-opened
+    /// on the next launch. Only called when `rememberLastFolder` is on.
+    func saveBookmark(for url: URL) {
+        guard let data = try? url.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) else { return }
+        defaults.set(data, forKey: Keys.folderBookmark)
+    }
+
+    /// Resolve the stored bookmark to a security-scoped URL. Returns nil if no
+    /// bookmark is stored, stale, or the setting is off.
+    func resolveBookmark() -> URL? {
+        guard rememberLastFolder,
+              let data = defaults.data(forKey: Keys.folderBookmark) else { return nil }
+        var isStale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: data,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) else { return nil }
+        if isStale { saveBookmark(for: url) }
+        return url
+    }
+
+    /// Delete the stored bookmark and forget the folder.
+    func forgetBookmark() {
+        defaults.removeObject(forKey: Keys.folderBookmark)
+    }
+}
+
+/// Friendly display metadata for a validator ID.
+enum CheckInfo {
+    static func title(_ id: String) -> String {
+        friendly[id]?.0 ?? id.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+    static func subtitle(_ id: String) -> String { friendly[id]?.1 ?? "" }
+
+    /// The detector description to ground the AI second opinion, resolved from a
+    /// finding's `validator` (the COARSE validator ID, e.g. "CREDIT_CARD",
+    /// "BANK_ACCOUNT", "METADATA") FIRST, then its fine-grained `type` as a
+    /// fallback. The `friendly` map is keyed by coarse validator IDs, but the
+    /// engine emits fine-grained `type`s (VISA/MASTERCARD, US_BANK_ACCOUNT,
+    /// AUTHOR_INFO…), so looking up by `type` alone returned "" for exactly the
+    /// card/metadata/bank findings — leaving the model ungrounded. Prefer the
+    /// validator so the description is populated.
+    static func detectorDescription(validator: String, type: String) -> String {
+        let byValidator = subtitle(validator)
+        if !byValidator.isEmpty { return byValidator }
+        return subtitle(type)
+    }
+    /// True when this validator ID has an explicit curated title/subtitle entry
+    /// (as opposed to falling back to an auto-generated title). Used by tests to
+    /// guarantee every engine validator is given real display metadata.
+    static func hasCuratedMetadata(_ id: String) -> Bool { friendly[id] != nil }
+    /// A unique SF Symbol per validator — each ID maps to a distinct, meaningful
+    /// glyph (no two validators share one, so the detector list reads at a glance).
+    static func icon(_ id: String) -> String {
+        switch id {
+        case "SSN": return "person.text.rectangle"   // government ID card
+        case "PASSPORT": return "airplane"            // international travel doc
+        case "PERSON_NAME": return "person.fill"      // a person
+        case "DRIVERS_LICENSE": return "menucard"     // license/ID card (distinct from VIN's car)
+        case "CREDIT_CARD": return "creditcard"
+        case "BANK_ACCOUNT": return "building.columns" // bank
+        case "EMAIL": return "envelope"
+        case "PHONE": return "phone"
+        case "IP_ADDRESS": return "network"           // renders as a globe/network
+        case "SECRETS": return "key"                  // keys/tokens
+        case "OTP": return "lock.rotation"            // rotating 2FA code
+        case "CLOUD_RESOURCES": return "cloud"
+        case "SOCIAL_MEDIA": return "at"
+        case "INTELLECTUAL_PROPERTY": return "c.circle" // copyright mark
+        case "VIN": return "car"                      // vehicle
+        case "METADATA": return "doc.text.magnifyingglass" // hidden doc info
+        case "DATE_OF_BIRTH": return "birthday.cake"  // birth date
+        case "MEDICAL_ID": return "cross.case"        // medical
+        case "PHYSICAL_ADDRESS": return "mappin.and.ellipse" // a location
+        default: return "shield"
+        }
+    }
+
+    private static let friendly: [String: (String, String)] = [
+        "SSN": ("Social Security Numbers", "US SSNs like 123-45-6789"),
+        "CREDIT_CARD": ("Credit Cards", "Visa, Mastercard, Amex, and more"),
+        "EMAIL": ("Email Addresses", "name@example.com"),
+        "PHONE": ("Phone Numbers", "US and international formats"),
+        "IP_ADDRESS": ("IP Addresses", "IPv4 and IPv6"),
+        "SECRETS": ("Secrets & API Keys", "AWS keys, tokens, passwords"),
+        "CLOUD_RESOURCES": ("Cloud Resources", "Cloud account identifiers and storage names"),
+        "PERSON_NAME": ("Person Names", "People’s first and last names"),
+        "SOCIAL_MEDIA": ("Social Media", "Handles and profile URLs"),
+        "INTELLECTUAL_PROPERTY": ("Intellectual Property", "Confidential / proprietary markers"),
+        "VIN": ("Vehicle IDs", "The 17-character ID stamped on a car"),
+        "PASSPORT": ("Passport Numbers", "International passport formats"),
+        "METADATA": ("File Metadata", "EXIF, author, and document metadata"),
+        "BANK_ACCOUNT": ("Bank Accounts", "IBAN, routing, SWIFT/BIC, account numbers"),
+        "DATE_OF_BIRTH": ("Dates of Birth", "Birth dates in documents and records"),
+        "DRIVERS_LICENSE": ("Driver’s Licenses", "US state license numbers"),
+        "MEDICAL_ID": ("Medical IDs", "Health insurance & medical record numbers"),
+        "OTP": ("One-Time Codes", "Two-factor (2FA) authenticator secrets and backup codes"),
+        "PHYSICAL_ADDRESS": ("Physical Addresses", "US street, PO box, rural/military"),
+    ]
+}

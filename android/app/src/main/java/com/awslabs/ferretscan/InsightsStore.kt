@@ -1,0 +1,603 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package com.awslabs.ferretscan
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Deduplication key for a finding across scans. Two findings are "the same" if they
+ * match on these fields — even across different scans of the same folder — so a
+ * rescan only surfaces genuinely new findings. Mirrors iOS `FindingSignature`.
+ *
+ * NOTE: the masked shape (never the raw value) is part of the key, so nothing
+ * sensitive is persisted — the on-device-only, masked-by-default invariant holds.
+ */
+data class FindingSignature(
+    val filePath: String,
+    val validator: String,
+    val type: String,
+    val line: Int,
+    val masked: String,
+    /**
+     * Which occurrence this is among findings sharing all the fields above, in the
+     * engine's deterministic order: 0 for the first, 1 for the second, and so on.
+     *
+     * Without it the identity is value-BLIND, because `masked` erases the value's
+     * characters: three different SSNs on one line all mask to `•••-••-••••`, so they
+     * collapsed into ONE signature. Two visible consequences, both reproduced against
+     * a real 6-file scan (128 findings, 87 signatures):
+     *
+     *  - **All-Time Total read LOWER than Active Findings** (90 vs 131). Active sums
+     *    raw `totalFindings`; all-time counts distinct signatures. A total below the
+     *    active count reads as broken no matter how it is explained.
+     *  - **"New (Last Scan)" missed a genuinely new value** landing on an
+     *    already-flagged line: the set difference saw no new signature, so the delta
+     *    stayed flat and the reminder never fired. (Found independently on iOS —
+     *    `InsightsDeltaTests.swift` pinned it as a defect there.)
+     *
+     * Why an occurrence index and NOT [Finding.ordinal], which solves the same
+     * collision for LazyColumn keys: `ordinal` is the finding's position in the whole
+     * FILE, so deleting one finding shifts every later ordinal, and a set difference
+     * would then report untouched findings as new. The occurrence index is scoped to
+     * the group, so it is stable under unrelated edits elsewhere in the file.
+     *
+     * Still value-blind by design — the raw value is never persisted (§7.2), and
+     * confidence stays out of identity so a band wobble is not a "new" finding.
+     *
+     * MIGRATION: records written before this field decode with `occurrence = 0`
+     * ([InsightsJson.decode] uses `optInt`), which is exactly their old identity, so
+     * history is preserved and nothing is double-counted. Those older records already
+     * collapsed their duplicates before persisting, so their counts cannot be repaired
+     * retroactively — the numbers become correct for scans recorded from here on.
+     */
+    val occurrence: Int = 0,
+)
+
+/**
+ * A persisted finding = its dedup [signature] plus its confidence band. Confidence
+ * is deliberately kept OUT of [FindingSignature] (identity) — a confidence wobble
+ * across scans must not count as a "new" finding — but IS stored here so the
+ * All-Time Breakdown can group by Risk. Mirrors iOS storing confidence on the
+ * record's finding while excluding it from the signature (SPEC §2.12).
+ */
+data class SignedFinding(
+    val signature: FindingSignature,
+    val confidence: Confidence,
+)
+
+/** One completed scan event, stored persistently. Mirrors iOS `ScanRecord`. */
+data class ScanRecord(
+    val id: String,               // stable unique id (UUID string)
+    val dateMillis: Long,         // epoch millis; stamped by the caller
+    val folderPath: String,
+    val folderName: String,
+    val totalFiles: Int,
+    val totalFindings: Int,
+    val highCount: Int,
+    val mediumCount: Int,
+    val lowCount: Int,
+    val findings: List<SignedFinding>,
+    val newFindingsCount: Int,
+) {
+    /** Just the dedup signatures (identity), for set math. */
+    val signatures: List<FindingSignature> get() = findings.map { it.signature }
+}
+
+/**
+ * Aggregated data point for the trend chart. [active] is the total findings across
+ * the latest scan of every location as of this point (rises AND falls — the honest
+ * risk-over-time signal); [newCount] is findings first seen in this scan. Mirrors
+ * iOS `TrendPoint.activeExposure`.
+ */
+data class TrendPoint(
+    val id: String,
+    val dateMillis: Long,
+    val active: Int,
+    val newCount: Int,
+    val folderName: String,
+)
+
+/** A dimension the All-Time Breakdown can group by. Mirrors iOS `BreakdownDimension`. */
+enum class BreakdownDimension(val label: String) { TYPE("Type"), RISK("Risk"), LOCATION("Location") }
+
+/** How the Scan History list is grouped. Mirrors iOS (flat / by week / by month). */
+enum class HistoryGrouping(val label: String) { FLAT("Flat"), WEEK("By week"), MONTH("By month") }
+
+/** A collapsible period section of scan history: a header label + its records (newest first). */
+data class HistoryGroup(val title: String, val records: List<ScanRecord>)
+
+/** One (type, count) row for the widget's top-types breakdown. */
+data class WidgetTypeCount(val type: String, val count: Int)
+
+/**
+ * The immutable snapshot the home-screen widget renders — current active exposure
+ * plus enough context for the medium/large layouts. Aggregates only (no folder
+ * names, no masked values, no paths). Built by [InsightsMath.widgetSnapshot].
+ */
+data class WidgetSnapshot(
+    val totalFindings: Int = 0,
+    val high: Int = 0,
+    val medium: Int = 0,
+    val low: Int = 0,
+    val locationCount: Int = 0,
+    val lastScanMillis: Long? = null,
+    val hasScanned: Boolean = false,
+    val topTypes: List<WidgetTypeCount> = emptyList(),
+)
+
+/**
+ * Pure, testable core of the insights history: given an immutable list of
+ * [ScanRecord]s it computes every stat the Insights screen shows, and derives the
+ * next list when a scan is appended (dedup + 200-cap). No Android dependency, so
+ * the subtle dedup/trend math is unit-testable exactly like the organizers.
+ *
+ * A direct port of the iOS `InsightsStore` computed properties and `recordScan`
+ * dedup logic.
+ */
+object InsightsMath {
+    /** Cap total stored records so history storage stays bounded (matches iOS: 1000). */
+    const val MAX_RECORDS = 1000
+
+    /**
+     * Append a scan to [records], computing its dedup-aware `newFindingsCount`
+     * against prior scans OF THE SAME FOLDER (by signature, confidence-independent),
+     * then trim to [MAX_RECORDS] oldest-first. Returns the new list (does not mutate
+     * the input). [id]/[dateMillis] are passed in so this stays pure.
+     */
+    fun appended(
+        records: List<ScanRecord>,
+        id: String,
+        dateMillis: Long,
+        folderPath: String,
+        folderName: String,
+        totalFiles: Int,
+        findingsByPath: Map<String, FileFindings>,
+    ): List<ScanRecord> {
+        val signed = extractSigned(findingsByPath)
+        val sigSet = signed.mapTo(HashSet()) { it.signature }
+        val knownForFolder = knownSignatures(records, folderPath)
+        val newSigs = sigSet - knownForFolder
+
+        val allFindings = findingsByPath.values.flatMap { it.findings }
+        val record = ScanRecord(
+            id = id,
+            dateMillis = dateMillis,
+            folderPath = folderPath,
+            folderName = folderName,
+            totalFiles = totalFiles,
+            totalFindings = allFindings.size,
+            highCount = allFindings.count { it.confidence == Confidence.HIGH },
+            mediumCount = allFindings.count { it.confidence == Confidence.MEDIUM },
+            lowCount = allFindings.count { it.confidence == Confidence.LOW },
+            findings = signed,
+            newFindingsCount = newSigs.size,
+        )
+
+        val next = records + record
+        return if (next.size > MAX_RECORDS) next.takeLast(MAX_RECORDS) else next
+    }
+
+    // --- computed stats (all pure over a records list) ---
+
+    fun allUniqueSignatures(records: List<ScanRecord>): Set<FindingSignature> =
+        records.flatMapTo(HashSet()) { it.signatures }
+
+    fun totalUniqueFindings(records: List<ScanRecord>): Int = allUniqueSignatures(records).size
+
+    fun totalScans(records: List<ScanRecord>): Int = records.size
+
+    fun foldersScanned(records: List<ScanRecord>): Int = records.mapTo(HashSet()) { it.folderPath }.size
+
+    fun lastScanNewFindings(records: List<ScanRecord>): Int = records.lastOrNull()?.newFindingsCount ?: 0
+
+    /**
+     * The latest [ScanRecord] for each location (folderPath), by date. The basis for
+     * "active" stats — each location counts only as of the last time it was scanned.
+     */
+    fun latestPerLocation(records: List<ScanRecord>): Map<String, ScanRecord> {
+        val latest = HashMap<String, ScanRecord>()
+        for (r in records) {
+            val prev = latest[r.folderPath]
+            if (prev == null || r.dateMillis >= prev.dateMillis) latest[r.folderPath] = r
+        }
+        return latest
+    }
+
+    /**
+     * Active findings = total findings across the latest scan of every location.
+     * The headline "N active" number (matches Home's Overall card + the badge).
+     * Rises when a new/worse location is scanned, FALLS when a location comes back
+     * cleaner — unlike the all-time unique total which only grows.
+     */
+    fun activeFindings(records: List<ScanRecord>): Int =
+        latestPerLocation(records).values.sumOf { it.totalFindings }
+
+    /**
+     * The home-screen widget's snapshot of current exposure, built from the latest
+     * scan of every location — the same "active" basis as [activeFindings], the Home
+     * Overall card, and the Insights Active-Findings tile, so all surfaces agree.
+     * Mirrors iOS `InsightsStore.makeWidgetData`.
+     *
+     * Aggregates ONLY: counts, a "N locations" label (never a real folder name), and
+     * the top finding TYPES (never masked values or paths) — nothing here can leak a
+     * file, folder, or raw value even though the widget renders in a separate process.
+     */
+    fun widgetSnapshot(records: List<ScanRecord>, topLimit: Int = 5): WidgetSnapshot {
+        val latest = latestPerLocation(records).values
+        val high = latest.sumOf { it.highCount }
+        val medium = latest.sumOf { it.mediumCount }
+        val low = latest.sumOf { it.lowCount }
+        val total = latest.sumOf { it.totalFindings }
+        // Top types across the active set (by occurrence), highest first.
+        val typeCounts = HashMap<String, Int>()
+        for (r in latest) for (s in r.signatures) typeCounts[s.type] = (typeCounts[s.type] ?: 0) + 1
+        val top = typeCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(topLimit)
+            .map { WidgetTypeCount(it.key, it.value) }
+        return WidgetSnapshot(
+            totalFindings = total,
+            high = high, medium = medium, low = low,
+            locationCount = latest.size,
+            lastScanMillis = records.maxOfOrNull { it.dateMillis },
+            hasScanned = records.isNotEmpty(),
+            topTypes = top,
+        )
+    }
+
+    /**
+     * Active-findings line + new-per-scan bars for the trend chart. Walks records in
+     * DATE order; at each point the line is the sum of the latest-so-far findings per
+     * location (so the last point equals [activeFindings]); `newCount` is signatures
+     * first seen in that scan. Mirrors iOS `trendData()` (active exposure).
+     */
+    fun trendData(records: List<ScanRecord>): List<TrendPoint> {
+        val ordered = records.sortedBy { it.dateMillis }
+        val seen = HashSet<FindingSignature>()
+        val latestByLocation = HashMap<String, Int>()  // folderPath -> that scan's totalFindings
+        return ordered.map { record ->
+            latestByLocation[record.folderPath] = record.totalFindings
+            val before = seen.size
+            seen.addAll(record.signatures)
+            TrendPoint(
+                id = record.id,
+                dateMillis = record.dateMillis,
+                active = latestByLocation.values.sum(),
+                newCount = seen.size - before,
+                folderName = record.folderName,
+            )
+        }
+    }
+
+    /**
+     * Evenly-spaced "nice" Y-axis ticks from 0 up to a rounded ceiling ≥ [rawMax],
+     * for the trend chart's gridlines/labels. Picks a step of 1/2/5×10ⁿ that yields
+     * roughly [target] divisions, so labels are whole numbers and the top gridline is
+     * a clean value — the Compose-Canvas equivalent of Swift Charts' automatic axis.
+     * Always returns at least `[0, 1]`.
+     */
+    fun axisTicks(rawMax: Int, target: Int = 4): List<Int> {
+        val max = rawMax.coerceAtLeast(1)
+        val rough = max.toDouble() / target.coerceAtLeast(1)
+        val mag = Math.pow(10.0, Math.floor(Math.log10(rough.coerceAtLeast(1.0))))
+        val norm = rough / mag
+        val step = (when {
+            norm <= 1.0 -> 1.0
+            norm <= 2.0 -> 2.0
+            norm <= 5.0 -> 5.0
+            else -> 10.0
+        } * mag).toInt().coerceAtLeast(1)
+        val top = ((max + step - 1) / step) * step
+        return (0..top step step).toList()
+    }
+
+    /**
+     * All-time findings grouped by the chosen [dimension], each as (label, count),
+     * ordered for display. TYPE/RISK dedup over the flat unique signature set;
+     * LOCATION dedups per-folder (unique signatures within each location).
+     */
+    fun uniqueFindings(records: List<ScanRecord>, dimension: BreakdownDimension): List<Pair<String, Int>> =
+        when (dimension) {
+            BreakdownDimension.TYPE -> {
+                val counts = HashMap<String, Int>()
+                for (sig in allUniqueSignatures(records)) counts[sig.type] = (counts[sig.type] ?: 0) + 1
+                counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+            }
+            BreakdownDimension.RISK -> {
+                // Dedup signatures, take each one's confidence from any record holding
+                // it (identity excludes confidence; use the highest band seen — the
+                // fail-safe, surfacing-more direction for a security tool).
+                val bandBySig = HashMap<FindingSignature, Confidence>()
+                for (r in records) for (sf in r.findings) {
+                    val cur = bandBySig[sf.signature]
+                    if (cur == null || sf.confidence.sortRank < cur.sortRank) bandBySig[sf.signature] = sf.confidence
+                }
+                val counts = HashMap<Confidence, Int>()
+                for (band in bandBySig.values) counts[band] = (counts[band] ?: 0) + 1
+                // High → Medium → Low order (not by count).
+                Confidence.entries.mapNotNull { c -> counts[c]?.let { c.label to it } }
+            }
+            BreakdownDimension.LOCATION -> {
+                // Unique signatures within each location (folderName as the stable label).
+                val byLocation = HashMap<String, HashSet<FindingSignature>>()
+                for (r in records) {
+                    val set = byLocation.getOrPut(r.folderName) { HashSet() }
+                    set.addAll(r.signatures)
+                }
+                byLocation.entries.sortedByDescending { it.value.size }.map { it.key to it.value.size }
+            }
+        }
+
+    /** Flat mode caps the list so it stays navigable (iOS caps flat at 50). */
+    const val FLAT_HISTORY_CAP = 50
+
+    /**
+     * Group scan history for display, newest-first within each group. FLAT is a
+     * single capped section; WEEK/MONTH bucket by calendar period using [zoneOffsetMillis]
+     * (the caller passes the device's current UTC offset so this stays pure/testable
+     * — no implicit clock access). Period headers are stable labels ("This week",
+     * "Week of <date>", month name/year).
+     */
+    fun groupedHistory(
+        records: List<ScanRecord>,
+        grouping: HistoryGrouping,
+        zoneOffsetMillis: Int,
+        nowMillis: Long,
+    ): List<HistoryGroup> {
+        val newestFirst = records.sortedByDescending { it.dateMillis }
+        if (grouping == HistoryGrouping.FLAT) {
+            val capped = newestFirst.take(FLAT_HISTORY_CAP)
+            return if (capped.isEmpty()) emptyList() else listOf(HistoryGroup("", capped))
+        }
+        val dayMs = 86_400_000L
+        fun localDayIndex(t: Long): Long = Math.floorDiv(t + zoneOffsetMillis, dayMs)
+        val nowDay = localDayIndex(nowMillis)
+        val out = LinkedHashMap<String, MutableList<ScanRecord>>()
+        for (r in newestFirst) {
+            val key = when (grouping) {
+                HistoryGrouping.WEEK -> {
+                    val weeksAgo = (nowDay - localDayIndex(r.dateMillis)) / 7
+                    when (weeksAgo) {
+                        0L -> "This week"
+                        1L -> "Last week"
+                        else -> "$weeksAgo weeks ago"
+                    }
+                }
+                HistoryGrouping.MONTH -> monthLabel(r.dateMillis, zoneOffsetMillis)
+                HistoryGrouping.FLAT -> ""  // unreachable
+            }
+            out.getOrPut(key) { mutableListOf() }.add(r)
+        }
+        return out.map { (title, recs) -> HistoryGroup(title, recs) }
+    }
+
+    /** "January 2026"-style label for a month bucket, in the device's local time. */
+    private fun monthLabel(millis: Long, zoneOffsetMillis: Int): String {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+        cal.timeInMillis = millis + zoneOffsetMillis
+        val month = arrayOf("January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December")[cal.get(java.util.Calendar.MONTH)]
+        return "$month ${cal.get(java.util.Calendar.YEAR)}"
+    }
+
+    private fun knownSignatures(records: List<ScanRecord>, folderPath: String): Set<FindingSignature> =
+        records.asSequence().filter { it.folderPath == folderPath }.flatMap { it.signatures }.toHashSet()
+
+    private fun extractSigned(findingsByPath: Map<String, FileFindings>): List<SignedFinding> {
+        // One SignedFinding per finding the engine reported, distinguished by a
+        // per-group occurrence index (see FindingSignature.occurrence): several
+        // different values of the same masked SHAPE on one line used to collapse into
+        // a single signature, which made All-Time Total read lower than Active
+        // Findings and hid genuinely new values from the "new since last scan" delta.
+        //
+        // Files are visited in a STABLE order (sorted by path) and findings within a
+        // file in the engine's own deterministic order, so the same scan of unchanged
+        // content always produces the same occurrence numbers — which is what lets the
+        // delta be a plain set difference.
+        val bandBySig = LinkedHashMap<FindingSignature, Confidence>()
+        val seenInGroup = HashMap<FindingSignature, Int>()
+        for ((path, file) in findingsByPath.entries.sortedBy { it.key }) {
+            for (f in file.findings) {
+                // The group key is the value-blind identity; occurrence 0 for the
+                // first finding in that group, 1 for the next, and so on.
+                val group = FindingSignature(path, f.validator, f.type, f.line, f.masked)
+                val n = seenInGroup.getOrDefault(group, 0)
+                seenInGroup[group] = n + 1
+                val sig = group.copy(occurrence = n)
+                // Distinct occurrences no longer merge, so this only resolves a true
+                // duplicate (identical group AND occurrence) — keep the strongest band
+                // so Risk grouping is never undercounted.
+                val cur = bandBySig[sig]
+                if (cur == null || f.confidence.sortRank < cur.sortRank) bandBySig[sig] = f.confidence
+            }
+        }
+        return bandBySig.map { (sig, band) -> SignedFinding(sig, band) }
+    }
+}
+
+/**
+ * JSON (de)serialization for the insights history. Kept separate from [InsightsMath]
+ * so the math stays dependency-free and this stays trivially reviewable. Uses
+ * `org.json` (already the app's JSON layer in Bridge.kt) rather than adding a
+ * serialization dependency.
+ */
+object InsightsJson {
+    fun encode(records: List<ScanRecord>): String {
+        val arr = JSONArray()
+        for (r in records) {
+            val sigs = JSONArray()
+            for (sf in r.findings) {
+                val s = sf.signature
+                sigs.put(JSONObject().apply {
+                    put("filePath", s.filePath)
+                    put("validator", s.validator)
+                    put("type", s.type)
+                    put("line", s.line)
+                    put("masked", s.masked)
+                    // Occurrence index within the same-shape group. Absent in records
+                    // written before this field; decode() defaults it to 0, which is
+                    // precisely their old identity, so history survives unchanged.
+                    put("occurrence", s.occurrence)
+                    put("confidence", sf.confidence.raw)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("dateMillis", r.dateMillis)
+                put("folderPath", r.folderPath)
+                put("folderName", r.folderName)
+                put("totalFiles", r.totalFiles)
+                put("totalFindings", r.totalFindings)
+                put("highCount", r.highCount)
+                put("mediumCount", r.mediumCount)
+                put("lowCount", r.lowCount)
+                put("newFindingsCount", r.newFindingsCount)
+                put("findings", sigs)
+            })
+        }
+        return arr.toString()
+    }
+
+    /**
+     * Decode the history. **Non-destructive**: a record that fails to parse is
+     * skipped rather than discarding the whole file, so a schema change never
+     * silently wipes history (SPEC §2.12). Records written before `confidence` was
+     * stored decode fine — the missing field defaults to LOW (safe) — and records
+     * written before `occurrence` default to 0, which is exactly the identity they
+     * were persisted with, so no old finding is re-counted as new.
+     */
+    fun decode(json: String): List<ScanRecord> {
+        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<ScanRecord>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            runCatching {
+                val sigsArr = o.optJSONArray("findings")
+                val sigs = ArrayList<SignedFinding>(sigsArr?.length() ?: 0)
+                if (sigsArr != null) {
+                    for (j in 0 until sigsArr.length()) {
+                        val s = sigsArr.optJSONObject(j) ?: continue
+                        sigs.add(SignedFinding(
+                            signature = FindingSignature(
+                                filePath = s.optString("filePath"),
+                                validator = s.optString("validator"),
+                                type = s.optString("type"),
+                                line = s.optInt("line"),
+                                masked = s.optString("masked"),
+                                // Absent in pre-occurrence records → 0, which is
+                                // exactly the identity they were written with, so old
+                                // history is preserved and nothing double-counts.
+                                occurrence = s.optInt("occurrence"),
+                            ),
+                            // Absent in pre-confidence records → LOW (from() default).
+                            confidence = Confidence.from(s.optString("confidence").ifEmpty { null }),
+                        ))
+                    }
+                }
+                out.add(ScanRecord(
+                    id = o.optString("id"),
+                    dateMillis = o.optLong("dateMillis"),
+                    folderPath = o.optString("folderPath"),
+                    folderName = o.optString("folderName"),
+                    totalFiles = o.optInt("totalFiles"),
+                    totalFindings = o.optInt("totalFindings"),
+                    highCount = o.optInt("highCount"),
+                    mediumCount = o.optInt("mediumCount"),
+                    lowCount = o.optInt("lowCount"),
+                    findings = sigs,
+                    newFindingsCount = o.optInt("newFindingsCount"),
+                ))
+            }  // a malformed record is skipped, not fatal
+        }
+        return out
+    }
+}
+
+/**
+ * Persists scan history across launches, deduplicating findings per folder so
+ * rescans only surface genuinely new findings. The Android counterpart to iOS
+ * `InsightsStore`; the stat math lives in the pure [InsightsMath] and this class
+ * adds file-backed persistence.
+ *
+ * History is stored as JSON under [Context.noBackupFilesDir] — app-private and
+ * excluded from Android backup/restore (and, with `data_extraction_rules.xml`,
+ * from device-to-device transfer), matching where the scratch scan mirror lives
+ * (SafImporter).
+ *
+ * What is persisted: masked shapes and counts only — never a raw matched value.
+ * The one nuance (A-6): the stored `filePath`/`folderPath`/`folderName` retain the
+ * user's original file and folder *names* (e.g. "invoices/john-doe-ssn.pdf"), which
+ * a filename alone could reveal something about. This is deliberate — the folder
+ * name is shown in Insights and on the Home landing, and folderPath is the dedup
+ * identity across rescans — and the exposure is bounded: the data is app-private,
+ * in noBackupFilesDir, and excluded from every backup/transfer channel. File and
+ * folder CONTENTS (the sensitive values) are never stored, only their shapes.
+ */
+class InsightsStore(context: Context) {
+
+    private val file = File(context.noBackupFilesDir, "scan_history.json")
+
+    /** Loaded once; callers mutate through [recordScan]/[reset], which persist. */
+    var records: List<ScanRecord> = load()
+        private set
+
+    /**
+     * Append a completed scan. [id] and [dateMillis] are supplied by the caller so
+     * the underlying math stays pure and testable; the ViewModel stamps them.
+     *
+     * Updates the in-memory list synchronously (instant) and returns the JSON to
+     * persist; the caller writes it off the main thread via [writeSnapshot]. Split
+     * this way so scan completion never blocks the UI on disk I/O.
+     */
+    fun recordScan(
+        id: String,
+        dateMillis: Long,
+        folderPath: String,
+        folderName: String,
+        totalFiles: Int,
+        findingsByPath: Map<String, FileFindings>,
+    ): String {
+        records = InsightsMath.appended(
+            records, id, dateMillis, folderPath, folderName, totalFiles, findingsByPath,
+        )
+        return InsightsJson.encode(records)
+    }
+
+    /** Clear the in-memory history; returns the (empty) JSON snapshot to persist. */
+    fun reset(): String {
+        records = emptyList()
+        return InsightsJson.encode(records)
+    }
+
+    /**
+     * Rewrite the LATEST record for [folderPath] with AI-adjusted (effective) H/M/L
+     * counts, so Insights history matches the dashboard after an on-device AI
+     * up-rank/undo (SPEC §2.13). Only the confidence SPLIT changes — the total count,
+     * the finding signatures, and the dedup identity are untouched (confidence is
+     * excluded from the signature; AI adjusts severity, not existence). Returns the
+     * JSON to persist, or null if there's no record for that folder (nothing to sync).
+     */
+    fun applyEffectiveConfidence(folderPath: String, high: Int, medium: Int, low: Int): String? {
+        // The latest record for this folder is the one the dashboard reflects.
+        val idx = records.indexOfLast { it.folderPath == folderPath }
+        if (idx < 0) return null
+        val r = records[idx]
+        if (r.highCount == high && r.mediumCount == medium && r.lowCount == low) return null // no change
+        val updated = r.copy(highCount = high, mediumCount = medium, lowCount = low)
+        records = records.toMutableList().also { it[idx] = updated }
+        return InsightsJson.encode(records)
+    }
+
+    /** Write a pre-encoded snapshot to disk. Call off the main thread (does I/O). */
+    fun writeSnapshot(json: String) {
+        runCatching { file.writeText(json) }
+    }
+
+    private fun load(): List<ScanRecord> =
+        runCatching { if (file.exists()) InsightsJson.decode(file.readText()) else emptyList() }
+            .getOrDefault(emptyList())
+}

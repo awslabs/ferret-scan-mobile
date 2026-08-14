@@ -1,0 +1,264 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+
+/// Detail screen: everything detected in one file, grouped by confidence.
+///
+/// The view observes the view model and looks its file up *live* by path, so a
+/// reveal (which updates the shared findings store) refreshes this screen in
+/// place instead of leaving it on a stale snapshot or churning navigation.
+struct FileFindingsView: View {
+    let path: String
+    @ObservedObject var vm: ScanViewModel
+    /// When set (e.g. arriving from All Findings by tapping a specific finding),
+    /// that finding is scrolled into view and auto-expanded on appear, so the user
+    /// lands on the exact finding they tapped rather than the top of the list.
+    var focusFindingID: String? = nil
+    /// Findings (by qualifiedID) the user has revealed — per ENTRY, not per file, so
+    /// one file can show some values and hide others. The file is materialized once
+    /// (vm.revealValues); each row displays raw only if its id is in this set.
+    @State private var revealedIDs: Set<String> = []
+    /// Row expansion owned HERE (not in FindingRow's @State) so it survives the List
+    /// restructuring when the AI section appears/disappears — otherwise revealing
+    /// would collapse an expanded row.
+    @State private var expandedIDs: Set<String> = []
+    /// True while the file is being materialized (async re-scan) after a reveal tap,
+    /// so rows can show a "revealing…" placeholder instead of looking unchanged.
+    @State private var isMaterializing = false
+    @State private var didMaterialize = false
+
+    /// On-device AI second opinion is offered only when the device supports it AND
+    /// the user has left it enabled in Settings (defaults on where available).
+    private var aiEnabled: Bool {
+        guard AIVerifier.isAvailable else { return false }
+        return UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
+    }
+
+    /// The current findings for this file, looked up live from the store.
+    private var file: FileFindings {
+        vm.findingsByPath[path]
+            ?? FileFindings(path: path, name: (path as NSString).lastPathComponent,
+                            findingCount: 0, high: 0, medium: 0, low: 0,
+                            incomplete: false, error: "", findings: [])
+    }
+
+    /// Photo findings use a synthetic `photo:<hash>` identity, not a real file on
+    /// disk — re-materializing it to reveal would spin forever and blank the row.
+    /// Reveal is offered only for real file paths (photo reveal lives in the
+    /// photo flow, which re-scans cached OCR text).
+    private var canReveal: Bool { !path.hasPrefix("photo:") }
+
+    /// True once the file's raw values are present in the store (materialize done).
+    private var hasRawValues: Bool { file.findings.contains { !$0.matchText.isEmpty } }
+    /// Whether every finding in this file is currently revealed (drives Reveal All /
+    /// Hide All).
+    private var allRevealed: Bool {
+        !file.findings.isEmpty && file.findings.allSatisfy { revealedIDs.contains($0.qualifiedID(inFileAt: path)) }
+    }
+    /// Any value currently shown → AI double-check is offered (reveal-first).
+    private var anyRevealed: Bool { !revealedIDs.isEmpty }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+        List {
+            if !file.error.isEmpty {
+                Section {
+                    Label(file.error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if file.incomplete {
+                Section {
+                    Label("Scan did not fully complete — results may be partial.",
+                          systemImage: "clock.badge.exclamationmark")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if file.findings.isEmpty && file.error.isEmpty {
+                Section {
+                    Label("No sensitive data detected in this file.",
+                          systemImage: "checkmark.seal")
+                        .foregroundStyle(.green)
+                }
+            } else {
+                if aiEnabled && anyRevealed {
+                    Section { aiDoubleCheckRow }
+                }
+                Section {
+                    ForEach(Array(file.findings.enumerated()), id: \.element.id) { idx, finding in
+                        let fid = finding.qualifiedID(inFileAt: path)
+                        let isShown = revealedIDs.contains(fid)
+                        // Undo is offered only where this view owns the AI state
+                        // (real file paths). For photo findings (canReveal == false)
+                        // the verdict is bridged in read-only from the photo
+                        // scanner; its durable undo lives on the photo detail screen,
+                        // so showing an undo here that reverts only this transient
+                        // dashboard overlay would diverge from the source of truth.
+                        FindingRow(finding: finding, reveal: isShown,
+                                   aiVerdict: vm.aiVerdict(for: finding, inFileAt: path),
+                                   aiUnchecked: vm.aiIsUnchecked(finding, inFileAt: path),
+                                   onUndoAI: canReveal && vm.aiVerdict(for: finding, inFileAt: path) != nil
+                                       ? { vm.clearAIVerdict(for: finding, inFileAt: path) } : nil,
+                                   startExpanded: (LaunchOptions.expandFirst && idx == 0)
+                                       || fid == focusFindingID,
+                                   onRequestReveal: canReveal ? { revealOne(finding) } : nil,
+                                   onRequestHide: canReveal ? { hideOne(finding) } : nil,
+                                   isRevealing: canReveal && isShown && !isShownRaw(finding),
+                                   externalExpanded: Binding(
+                                       get: { expandedIDs.contains(fid) },
+                                       set: { if $0 { expandedIDs.insert(fid) } else { expandedIDs.remove(fid) } }))
+                            // Tagged so we can scroll straight to the finding the
+                            // user tapped in All Findings.
+                            .id(fid)
+                    }
+                } header: {
+                    Text(pluralized(file.findingCount, "finding"))
+                } footer: {
+                    if !canReveal {
+                        Text("Values are hidden. Open this photo from the photo scan to reveal them.")
+                    } else {
+                        Text(anyRevealed
+                             ? "Showing the actual values — handle with care."
+                             : "Values are hidden. Tap the **eye** on a finding, or **Reveal All** above.")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(file.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !file.findings.isEmpty && canReveal {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if allRevealed { hideAllInFile() } else { revealAllInFile() }
+                    } label: {
+                        if isMaterializing && !hasRawValues {
+                            ProgressView()
+                        } else {
+                            Label(allRevealed ? "Hide All" : "Reveal All",
+                                  systemImage: allRevealed ? "eye.slash" : "eye")
+                        }
+                    }
+                    .accessibilityIdentifier("Reveal")
+                }
+            }
+        }
+        .onChange(of: hasRawValues) { has in
+            if has { isMaterializing = false }
+            // If the store dropped raw values out from under us (e.g. the app
+            // backgrounded and re-masked), forget our reveal tracking so the rows
+            // re-mask in the UI too.
+            else { revealedIDs.removeAll() }
+        }
+        .onAppear {
+            if LaunchOptions.reveal && canReveal { revealAllInFile() }
+            // Arriving from a specific finding (All Findings tap): scroll it into
+            // view. It's already auto-expanded via startExpanded. Defer a beat so
+            // the List has laid out its rows before we scroll.
+            if let focusFindingID {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    withAnimation { proxy.scrollTo(focusFindingID, anchor: .top) }
+                }
+            }
+        }
+        .onDisappear {
+            // Leaving the detail screen re-masks: raw values live only while this
+            // screen is on-screen, never lingering in the shared store afterward.
+            vm.maskValues(for: path)
+            revealedIDs.removeAll()
+        }
+        }
+    }
+
+    /// True when this finding's raw value is actually present in the store (the
+    /// async materialize landed) — distinct from "the user asked to reveal it".
+    private func isShownRaw(_ finding: Finding) -> Bool {
+        !finding.matchText.isEmpty
+    }
+
+    /// Materialize the file once (if needed) and mark this ONE finding revealed.
+    /// Keeps the row expanded so revealing never folds it shut.
+    private func revealOne(_ finding: Finding) {
+        let fid = finding.qualifiedID(inFileAt: path)
+        revealedIDs.insert(fid)
+        expandedIDs.insert(fid)
+        materializeIfNeeded()
+        failsafeUnstick(fid)
+    }
+
+    /// If a reveal never produces a value, drop the reveal flag after a timeout so
+    /// the row returns to a tappable masked state rather than a stuck spinner.
+    private func failsafeUnstick(_ fid: String) {
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            let landed = file.findings
+                .first { $0.qualifiedID(inFileAt: path) == fid }?
+                .matchText.isEmpty == false
+            if !landed { revealedIDs.remove(fid) }
+        }
+    }
+
+    /// Hide ONE finding. If it was the last one shown, re-mask the file so no raw
+    /// value lingers in the store.
+    private func hideOne(_ finding: Finding) {
+        revealedIDs.remove(finding.qualifiedID(inFileAt: path))
+        if revealedIDs.isEmpty {
+            didMaterialize = false
+            vm.maskValues(for: path)
+        }
+    }
+
+    private func revealAllInFile() {
+        for f in file.findings {
+            let fid = f.qualifiedID(inFileAt: path)
+            revealedIDs.insert(fid)
+            failsafeUnstick(fid)
+        }
+        materializeIfNeeded()
+    }
+
+    private func hideAllInFile() {
+        revealedIDs.removeAll()
+        didMaterialize = false
+        vm.maskValues(for: path)
+    }
+
+    /// Kick the async materialize (once), with a spinner + failsafe timeout.
+    private func materializeIfNeeded() {
+        guard !didMaterialize, !hasRawValues else { return }
+        didMaterialize = true
+        isMaterializing = true
+        vm.revealValues(for: path)
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !hasRawValues { isMaterializing = false }
+        }
+    }
+
+    /// The per-file "Double-check with AI" control (shared `AIDoubleCheckRow`). Runs
+    /// the on-device model over all of this file's revealed findings at once
+    /// (batched); each row then shows its AI second opinion. Only rendered when AI
+    /// is available + enabled + revealed.
+    @ViewBuilder
+    private var aiDoubleCheckRow: some View {
+        // Scope AI to the entries the user actually revealed (revealedIDs), so it
+        // never opines on findings that were merely materialized as a side effect
+        // of revealing a sibling in the same file.
+        let scope = revealedIDs
+        let coverage = vm.aiCoverage(for: path, onlyFindingIDs: scope)
+        AIDoubleCheckRow(
+            checkedCount: coverage.checked,
+            totalCount: coverage.total,
+            isVerifying: vm.isVerifyingAI,
+            undoNoun: "file",
+            onCheck: { Task { await vm.verifyWithAI(for: path, onlyFindingIDs: scope) } },
+            onUndo: { vm.clearAIVerdicts(for: path) },
+            progress: vm.aiProgress,
+            onRetryUnchecked: { Task { await vm.verifyWithAI(for: path, retryOnly: true, onlyFindingIDs: scope) } })
+    }
+}

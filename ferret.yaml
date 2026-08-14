@@ -1,0 +1,245 @@
+# Ferret Scanner Configuration File — ferret-scan-mobile
+# https://github.com/awslabs/ferret-scan
+#
+# Curated for THIS repo: a Go core (mobile-shared/) bound into a Swift/SwiftUI
+# iOS app (ios/) and a Kotlin/Compose Android app (android/).
+#
+# Run: ferret-scan --file . [--explain]
+#
+# Single-profile config: everything lives in "defaults" and applies to every
+# run. No --profile needed. Override per-invocation with CLI flags instead,
+# e.g. --format sarif for CI, --confidence all for a full audit.
+#
+# ── Exclusion strategy ───────────────────────────────────────────────────────
+# respect_gitignore does the heavy lifting. .gitignore already covers every
+# build artifact and secret-bearing local file in this repo:
+#   build-ios/, android/libs/, *.xcframework, *.aar, ios/DerivedData/,
+#   ios/build/, android/{.gradle,build,app/build}/, .kotlin/, local.properties,
+#   *.apk *.aab *.ipa *.dex, *.jks *.keystore *.p12, google-services.json,
+#   ios/Config/Local.xcconfig, android/telemetry.properties, .env, .DS_Store,
+#   node_modules/, dist/, .terraform/, .claude/
+#
+# So exclude_patterns below lists ONLY what .gitignore does not: committed test
+# fixtures, committed binaries, and ferret's own output. Nothing is duplicated.
+#
+# Available checks:
+#   CLOUD_RESOURCES, CREDIT_CARD, EMAIL, INTELLECTUAL_PROPERTY, IP_ADDRESS,
+#   METADATA, PASSPORT, PERSON_NAME, PHONE, SECRETS, SOCIAL_MEDIA, SSN, VIN
+# Output formats: text, json, csv, yaml, junit, gitlab-sast, sarif
+# Confidence levels: high, medium, low (or "all")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings — applied to every run
+# ─────────────────────────────────────────────────────────────────────────────
+defaults:
+  format: text
+  confidence_levels: high,medium
+  # Every validator stays on. Noise is handled by excluding test code below and
+  # suppressing the rest — never by narrowing detection coverage.
+  checks: all
+  verbose: false
+  debug: false
+  no_color: false
+  recursive: true
+  enable_preprocessors: true   # Text extraction from PDF/Office documents
+  show_match: false            # Display matched text in findings (redacted by default)
+  quiet: false
+  show_suppressed: false
+  generate_suppressions: false
+  fail_on_incomplete: false    # Exit 3 if a file's validator coverage was cut short
+  respect_gitignore: true      # Honor .gitignore, .git/info/exclude, global excludes
+
+  # --explain (CLI flag only; not a YAML option)
+  #   Adds a plain-language rationale, a verdict (likely real / test / uncertain),
+  #   and a drafted suppression reason per finding. Fully offline.
+  #   Especially useful here: this repo is deliberately full of fake PII, and
+  #   explain is what separates "seeded sample" from "actually leaked".
+
+  # Supplements .gitignore. Only entries .gitignore does NOT already cover.
+  exclude_patterns:
+    # ── Git internals (never self-listed in .gitignore) ──
+    # Slash-suffixed on purpose: bare ".git" hits the strings.Contains fallback
+    # and also excludes .gitignore and anything under .github/ — which is where
+    # CI secrets would live if a workflow is ever added here.
+    - .git/
+
+    # ── Test data, test code, and test-support scripts ──
+    # Every one of these exists to CARRY fake PII so the scanner has something
+    # to detect. Findings here are correct detections of deliberately synthetic
+    # values, so they are noise by construction and excluded wholesale.
+    #
+    # A note on trailing slashes: isExcluded() in the engine tries
+    # filepath.Match on the full path, then on the basename, then falls through
+    # to a raw strings.Contains(path, pattern). That fallback makes bare
+    # directory names dangerous — plain "testdata" also swallowed
+    # scripts/seed-sim-testdata.sh (44 findings silently dropped). A trailing
+    # slash routes the pattern to component-exact matching instead.
+    #
+    # Committed binary fixture: mobile-shared/testdata/legacy-report.doc is a
+    # real OLE2 container whose embedded metadata carries a fake author/title.
+    - testdata/
+    # Go table tests and fixtures (mobile-shared/*_test.go)
+    - "*_test.go"
+    # iOS unit + UI test targets
+    - FerretScanTests/
+    - FerretScanUITests/
+    # Android unit tests (android/app/src/test/...; there is no androidTest/)
+    - android/app/src/test/
+    # Simulator seed script — writes contacts.csv, secrets.json, employee
+    # records and OCR images full of AWS-documentation example keys and
+    # standard test card/SSN values.
+    - scripts/
+    # Verifier evaluation corpus: a synthetic SSN/card/email set with
+    # expectTest assertions, used to grade test-vs-real classification.
+    - tools/ai-experiment/
+
+    # ── Vendored Gradle wrapper — third-party, tracked on purpose ──
+    # gradle-wrapper.jar is a binary; gradlew/gradlew.bat are upstream Gradle
+    # scripts whose own copyright header is this repo's only HIGH-confidence
+    # INTELLECTUAL_PROPERTY hit. Not our code, nothing actionable.
+    - "*.jar"
+    - gradlew
+    - gradlew.bat
+
+    # ── Ferret's own config and output — self-referential, never signal ──
+    # This config file carries the detection regexes themselves, so scanning it
+    # flags its own trade_secret pattern as a high-entropy secret. Worse, the
+    # suppression hash encodes line position, so any edit here shifted the
+    # match and resurfaced it — the config could not be edited without
+    # breaking its own suppression. Excluding it removes that whole class of
+    # churn. Same rationale as the suppression file, which quotes findings, and
+    # the redaction output, which is a copy of scanned content.
+    - ferret.yaml
+    - redacted/
+    - .ferret-scan-suppressions.yaml
+
+    # ── Scratch/log output ──
+    # Directory patterns keep the trailing slash; bare "tmp"/"temp" would match
+    # any path containing those letters (tmpl_helper.go, template.md).
+    - "*.log"
+    - tmp/
+    - temp/
+
+    # ── Optional: uncomment if these prove noisy ──
+    # THIRD-PARTY is the single largest noise source in this repo: 14 of the 16
+    # INTELLECTUAL_PROPERTY findings are its third-party "Copyright <year>
+    # <author>" attributions. Expected, non-actionable, and legally required
+    # content — so exclude or suppress it, never edit it. NOTICE is the same
+    # category. (Per-file SPDX headers here read "Copyright Amazon.com, Inc."
+    # with no year, so they do NOT match the copyright pattern — verified.)
+    - THIRD-PARTY
+    - NOTICE
+    #
+    # docs/screenshots/*.png are app UI captures. Left IN scope on purpose:
+    # METADATA still checks EXIF, and a screenshot is a plausible accidental
+    # leak vector for a scanner app. Uncomment only if the noise isn't worth it.
+    # - docs/screenshots
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Preprocessor configurations
+# ─────────────────────────────────────────────────────────────────────────────
+preprocessors:
+  text_extraction:
+    enabled: true   # Needed for PDF/Office; the .doc fixture is excluded above
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Redaction (off unless --enable-redaction is passed)
+# ─────────────────────────────────────────────────────────────────────────────
+redaction:
+  enabled: false
+  output_dir: ./redacted
+  strategy: format_preserving   # simple | format_preserving | synthetic
+  audit_log_file: ""
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Validator configurations
+# ─────────────────────────────────────────────────────────────────────────────
+validators:
+  intellectual_property:
+    # Note on `copyright`: this repo's SPDX header is "Copyright Amazon.com, Inc.
+    # or its affiliates" — no year — and the pattern below requires \d{4} right
+    # after "Copyright", so per-file headers do NOT match. Left enabled.
+    # disabled_types:
+    #   - copyright
+
+    # Internal URL patterns — intentionally GENERIC.
+    #
+    # An earlier revision listed specific corporate hostnames here as a
+    # leak guard. That is self-defeating in a repo published to public GitHub:
+    # the pattern list is itself a directory of internal infrastructure, so
+    # shipping it discloses exactly what it was meant to protect. The generic
+    # wildcards below catch the same class of URL without naming any host.
+    #
+    # If you need host-specific rules, keep them in an untracked local override
+    # rather than in this committed file.
+    internal_urls:
+      - "http[s]?:\\/\\/.*\\.internal\\..*"
+      - "http[s]?:\\/\\/.*\\.corp\\..*"
+      - "http[s]?:\\/\\/.*-internal\\..*"
+      - "http[s]?:\\/\\/.*internal-.*"
+      # AWS S3 bucket URLs (public service endpoints, not internal hosts)
+      - "http[s]?:\\/\\/.*\\.s3\\.amazonaws\\.com"
+      - "http[s]?:\\/\\/.*\\.s3-.*\\.amazonaws\\.com"
+
+    intellectual_property_patterns:
+      patent: "\\b(US|EP|JP|CN|WO)[ -]?(\\d{1,3}[,.]?\\d{3}[,.]?\\d{3}|\\d{1,3}[,.]?\\d{3}[,.]?\\d{2}[A-Z]\\d?)\\b"
+      trademark: "\\b(\\w+\\s*[™®]|\\w+\\s*\\(TM\\)|\\w+\\s*\\(R\\)|\\w+\\s+Trademark|\\w+\\s+Registered\\s+Trademark)\\b"
+      copyright: "(©|\\(c\\)|\\(C\\)|Copyright|\\bCopyright\\b)\\s*\\d{4}[-,]?(\\d{4})?\\s+[A-Za-z0-9\\s\\.,]+"
+      trade_secret: "\\b(Trade\\s+Secret|Company\\s+Confidential|Internal\\s+Use\\s+Only|CONFIDENTIAL\\s*[-–—:]\\s*(DO\\s+NOT|NOT\\s+FOR)|RESTRICTED\\s*[-–—:]\\s*(DO\\s+NOT|NOT\\s+FOR)|PROPRIETARY\\s+AND\\s+CONFIDENTIAL)\\b"
+
+  social_media:
+    platform_patterns:
+      linkedin:
+        - "(?i)https?://(?:www\\.)?linkedin\\.com/in/[a-zA-Z0-9_-]+"
+        - "(?i)https?://(?:www\\.)?linkedin\\.com/company/[a-zA-Z0-9_-]+"
+      twitter:
+        - "(?i)https?://(?:www\\.)?(twitter|x)\\.com/[a-zA-Z0-9_]+"
+      facebook:
+        - "(?i)https?://(?:www\\.)?(facebook|fb)\\.com/[a-zA-Z0-9._-]+"
+      instagram:
+        - "(?i)https?://(?:www\\.)?instagram\\.com/[a-zA-Z0-9_.]+/"
+      youtube:
+        - "(?i)https?://(?:www\\.)?youtube\\.com/(?:user|c|channel)/[a-zA-Z0-9_-]+"
+        - "(?i)https?://(?:www\\.)?youtube\\.com/@[a-zA-Z0-9_-]+"
+      # The bare "@handle" Twitter pattern from the upstream sample is omitted:
+      # it matches Swift/Kotlin annotations (@State, @Composable, @Test) and
+      # KDoc/Javadoc tags on nearly every file in this repo.
+
+    positive_keywords:
+      - profile
+      - follow me
+      - connect with me
+      - find me on
+      - contact
+    negative_keywords:
+      - example
+      - test
+      - placeholder
+      - demo
+      - sample
+      - mock
+      - template
+      - seed
+      - fixture
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Suppression configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# This repo intentionally embeds fake PII in committed SOURCE (not just
+# fixtures) so the scanner has something to detect:
+#   scripts/seed-sim-testdata.sh          seeds sim files + photo-library images
+#   ios/FerretScan/FerretScanApp.swift    demo-mode sample files
+#   ios/FerretScan/PhotoOCRScanner.swift  canned OCR text for the sim
+#   ios/FerretScan{Tests,UITests}/        assertions on seeded values
+#   android/.../SampleData.kt             Compose preview data
+#   tools/ai-experiment/main.swift        verifier eval corpus
+#
+# Suppress those individually rather than adding them to exclude_patterns —
+# excluding whole source files would blind the scan to a real leak landing in
+# them later. Bootstrap the file with:
+#   ferret-scan --file . --generate-suppressions > .ferret-scan-suppressions.yaml
+# then prune it to just the seeded values and commit it with reasons.
+suppressions:
+  file: .ferret-scan-suppressions.yaml
+  generate_on_scan: false
+  show_suppressed: false

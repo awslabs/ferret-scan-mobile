@@ -1,0 +1,15 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+// LOCAL telemetry config — TEMPLATE. Copy this file to `Local.xcconfig` (same
+// directory) and paste your TelemetryDeck App ID below. `Local.xcconfig` is
+// gitignored, so your App ID stays on your machine and is never committed.
+//
+//   cp ios/Config/Local.xcconfig.example ios/Config/Local.xcconfig
+//   # then edit Local.xcconfig and set your App ID
+//
+// Get an App ID at https://dashboard.telemetrydeck.com (free tier). The App ID
+// is a write-only ingest identifier (not a secret), but we keep it local by
+// convention so dev/CI/fork builds stay dormant unless explicitly configured.
+
+TELEMETRY_DECK_APP_ID = 00000000-0000-0000-0000-000000000000

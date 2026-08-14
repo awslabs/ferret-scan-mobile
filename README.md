@@ -1,17 +1,288 @@
-## My Project
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
-TODO: Fill this README out!
+# Ferret Scan Mobile
 
-Be sure to:
+Native **iOS** and **Android** apps that find and review sensitive data (PII,
+secrets, credit cards, SSNs, document/image metadata) **on-device, no network**.
 
-* Change the title in this README
-* Edit your repository description on GitHub
+Both apps are thin UI over the same [ferret-scan](https://github.com/awslabs/ferret-scan)
+Go engine, bound with [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile):
+an `.xcframework` for iOS, an `.aar` for Android. Detection is never
+reimplemented per platform. **This is just the mobile app for now** — it runs
+entirely on-device (no accounts, no backend).
+
+> **New here? Read [`SPEC.md`](SPEC.md).** It is the source of truth for features,
+> architecture, the iOS↔Android parity contract, and future work.
+
+## Screenshots
+
+### iOS
+
+| Home                                                               | Scan results                                               | Dashboard                                            | All findings                                           |
+|--------------------------------------------------------------------|------------------------------------------------------------|------------------------------------------------------|--------------------------------------------------------|
+| ![iOS Home](docs/screenshots/ios-home.png)                         | ![iOS scan results](docs/screenshots/ios-scan-results.png) | ![iOS dashboard](docs/screenshots/ios-dashboard.png) | ![iOS all findings](docs/screenshots/ios-findings.png) |
+| Latest-scan and all-time risk rings, scan launch pad, recent scans | Per-file verdicts with severity counts and a risk banner   | Threat gauge, stat tiles, findings-by-type breakdown | Grouped by severity — **values masked by default**     |
+
+Note the masking in **All findings**: values render as dots with only the shape
+preserved (`@` in an email, group dashes in a card number). Raw values appear only
+after an explicit per-finding Reveal — see [Privacy](#privacy).
+
+### Android
+
+The same four screens, Material 3 and drawer-navigated — same feature surface,
+same masked-by-default safety, same engine underneath ([SPEC §5](SPEC.md#5-uifeature-parity--the-alignment-contract)).
+
+| Home                                                                | Scan results                                                       | Dashboard                                                    | All findings                                                   |
+|---------------------------------------------------------------------|--------------------------------------------------------------------|--------------------------------------------------------------|----------------------------------------------------------------|
+| ![Android Home](docs/screenshots/android-home.png)                  | ![Android scan results](docs/screenshots/android-scan-results.png) | ![Android dashboard](docs/screenshots/android-dashboard.png) | ![Android all findings](docs/screenshots/android-findings.png) |
+| Latest-scan and all-time risk rings, Quick Scan tiles, recent scans | Per-file verdicts with severity counts and a review-now footer     | Threat gauge, stat tiles, findings-by-type breakdown         | Grouped by confidence — **values masked by default**           |
+
+Android adds two things iOS doesn't have: **Quick Scan tiles** that scan a whole
+public folder in one tap (Downloads / Camera, via the opt-in Deep scan below), and
+a **home-screen widget**. Insights is a full page with a native Compose trend chart:
+
+| Insights                                                                                            |
+|-----------------------------------------------------------------------------------------------------|
+| ![Android insights](docs/screenshots/android-insights.png)                                          |
+| Active vs. all-time findings, risk trend across scans, all-time breakdown by type / risk / location |
+
+<!-- Screenshots are captured from a real debug build on an Android emulator against
+     synthetic fixture files (fake names, AWS-reserved example keys, test card numbers
+     — nothing real). The app sets FLAG_SECURE on every screen, which blanks
+     `adb screencap`, so capturing these requires temporarily disabling that flag in
+     a LOCAL, uncommitted build. Never commit such a change: FLAG_SECURE is what keeps
+     scan results out of screenshots and the recents thumbnail. -->
+
+## What it detects
+
+19 validators, all running on-device via the Go engine:
+
+`BANK_ACCOUNT` · `CLOUD_RESOURCES` · `CREDIT_CARD` · `DATE_OF_BIRTH` ·
+`DRIVERS_LICENSE` · `EMAIL` · `INTELLECTUAL_PROPERTY` · `IP_ADDRESS` ·
+`MEDICAL_ID` · `METADATA` · `OTP` · `PASSPORT` · `PERSON_NAME` · `PHONE` ·
+`PHYSICAL_ADDRESS` · `SECRETS` · `SOCIAL_MEDIA` · `SSN` · `VIN`
+
+Across text and structured files (`.txt` `.csv` `.tsv` `.json` `.yaml` `.xml`
+`.md`, source code), PDFs, images (`.jpg` `.png` `.heic` `.tiff` + RAW, with
+metadata extraction), audio/video metadata, and Office documents — both modern
+OOXML (`.docx` `.xlsx` `.pptx`) and **legacy OLE (`.doc` `.xls` `.ppt`)**. Office
+document properties are scanned in addition to body text.
+
+## Privacy
+
+The properties the app is built to hold, in one place:
+
+| Property | How |
+|---|---|
+| No network for scanning | Detection is a local Go call. The only sanctioned egress is anonymous usage telemetry ([SPEC §2.14](SPEC.md#214-anonymous-usage-telemetry-telemetrydeck--the-one-network-exception)), dormant unless an App ID is injected at build time. |
+| Masked by default | Findings carry a shape-preserving mask, never the raw value, until an explicit per-finding Reveal. |
+| Temp copies deleted | Scanned content is materialized, scanned, then deleted — the same lifecycle for files and photos. |
+| Screen-capture protection | Every value-revealing sheet gets an app-switcher privacy cover. |
+| Clipboard auto-clear | Copied values clear on a configurable timer (Never / 30s / 1m / 2m). |
+| No accounts, no backend | Nothing to sign into; results stay on the device. |
+
+See [`docs/threat-model.md`](docs/threat-model.md) for the STRIDE analysis and
+[`docs/telemetry.md`](docs/telemetry.md) for exactly what telemetry would send.
+
+The engine is **not committed here** — ferret-scan is an ordinary pinned Go module
+dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
+(see [SPEC §8](SPEC.md#8-engine-dependency-an-ordinary-pinned-go-module)):
+
+```text
+   ferret-scan (go.mod dependency)  +  mobile-shared/ facade
+                         │  gomobile bind ./mobile-shared
+             ┌───────────┴────────────┐
+             ▼                         ▼
+     Mobile.xcframework           mobile.aar
+        (SwiftUI, ios/)     (Compose, android/)
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `mobile-shared/` | gomobile facade: `FindDocuments`, `ScanDocuments`, `CheckNames` (JSON in/out). The only Go here. |
+| `scripts/bind.sh` | Runs `gomobile bind ./mobile-shared` for iOS/Android |
+| `ios/` | SwiftUI app (`FerretScan/`, `project.yml`) |
+| `android/` | Jetpack Compose app |
+| `Makefile.ios`, `Makefile.android` | build pipelines |
+| `go.mod` / `go.sum` | the pinned engine version every build resolves to (`go mod verify` checks it) |
+| `THIRD-PARTY` | attribution + license texts for the Go modules linked into the binding |
+
+### Docs
+
+| Doc | What |
+|---|---|
+| [`SPEC.md`](SPEC.md) | source of truth: features, architecture, parity contract |
+| [`FEATURES.md`](FEATURES.md) | feature tiers (Basic vs Enhanced) and implementation status |
+| [`UPSTREAM.md`](UPSTREAM.md) | history of the ask to ferret-scan for a public file-scan API — **landed; the inject step is gone** |
+| [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md) | open iOS parity issue: Insights signature collapses distinct values (fixed on Android) |
+| [`docs/upstream-request-pkg-scan-context.md`](docs/upstream-request-pkg-scan-context.md) | the match-context ask (**shipped** in engine `aed0678`), kept as the rationale |
+| [`docs/threat-model.md`](docs/threat-model.md) | STRIDE threat model |
+| [`docs/telemetry.md`](docs/telemetry.md) | what the opt-in telemetry sends |
+| [`docs/backlog.md`](docs/backlog.md) | shipped / in-flight / not-yet-built |
+| [`docs/iphone-data-surface.md`](docs/iphone-data-surface.md) | what is reachable on iOS and what is sandboxed away |
+| [`docs/ios-sensitive-data-lifecycle-parity.md`](docs/ios-sensitive-data-lifecycle-parity.md) | the materialize → scan → delete contract |
+| [`docs/android-design-guide.md`](docs/android-design-guide.md) | Android UI conventions |
+| [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) | notable changes · how to contribute |
+
+## Prerequisites
+
+**Shared (both platforms) — the Go → native bind toolchain:**
+
+| Need | Why | Install |
+|---|---|---|
+| **Go 1.26** | builds the engine + `mobile-shared/` facade | [go.dev/dl](https://go.dev/dl/) (matches the engine's pinned `.go-version`) |
+| **`gomobile` + `gobind`** | binds Go to `.xcframework` / `.aar` | `go install golang.org/x/mobile/cmd/gomobile@latest` and `…/gobind@latest`, then `gomobile init` |
+| `git` | Go module fetches | preinstalled on macOS |
+
+Ensure the Go bin dir is on `PATH`: `export PATH="$PATH:$(go env GOPATH)/bin"`.
+
+**iOS additionally needs:** full **Xcode** (not just Command Line Tools — the build
+runs `xcodebuild` and the Simulator) and **xcodegen** (`brew install xcodegen`,
+generates the `.xcodeproj` from `project.yml`).
+
+**Android additionally needs:** **JDK 17** (`brew install --cask corretto@17` — the
+version the Android Gradle Plugin requires; if a committed
+`gradle/gradle-daemon-jvm.properties` pins a different daemon JVM it will be
+auto-provisioned), the **Android SDK + NDK** (via Android Studio's SDK Manager:
+SDK Platform 36, Build-Tools, **NDK (Side by side)** — gomobile needs it — and
+CMake), and a **Gradle** wrapper (`android/gradlew`; generate the wrapper jar once
+with a system `gradle`, or open `android/` in Android Studio). Point gomobile at the
+NDK with `gomobile init`. Env: `ANDROID_HOME`, `ANDROID_NDK_HOME`. See
+[`android/README.md`](android/README.md) for the full one-time setup.
+
+## Build
+
+```bash
+# iOS
+make -f Makefile.ios all       # verify → bind → xcodegen → build → run in Simulator
+
+# Android
+make -f Makefile.android all   # verify → bind → assemble → install → launch
+
+# Verify the dependency graph (go mod verify + go vet), either platform:
+make -f Makefile.ios verify
+```
+
+> **The engine pin lives in [`go.mod`](go.mod)** — ferret-scan is an ordinary
+> versioned Go module dependency, so a fresh clone builds the exact same engine and
+> `go mod verify` (the `verify` target that gates every build) checks every
+> dependency's contents against the hashes in `go.sum`. The same version is parsed
+> out of `go.mod` for the About screen on both platforms, so what is displayed can
+> never disagree with what was linked. To build against a different engine:
+>
+> ```bash
+> go get github.com/awslabs/ferret-scan/v2@<tag-or-commit>
+> ```
+
+## Test
+
+```bash
+# Go facade — a normal module now, so just run them (no engine checkout needed):
+go test ./mobile-shared/
+
+# iOS — unit + UI tests. `make … test` binds the framework + regenerates the
+# .xcodeproj (via xcodegen) first, so it works on a fresh clone:
+make -f Makefile.ios test
+# (equivalent raw run, once the framework + project exist:
+#  xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScan \
+#    -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' test)
+
+# Android — JVM unit tests + instrumented tests (engine runs in the Android runtime)
+cd android && ./gradlew test            # unit (e.g. FindingKeyTest, RememberFolderTest)
+make -f Makefile.android test           # instrumented (needs a device/emulator)
+```
+
+## Security scanning (pre-commit)
+
+`.pre-commit-config.yaml` runs security SAST + secret scanning on commit. It is
+**fully auto-managed** — the only host requirement is
+[`pre-commit`](https://pre-commit.com) (`brew install pre-commit`); every scanner
+is fetched and pinned by pre-commit itself, no brew/Gradle/`go install` needed.
+
+| Hook | Covers | Rulesets |
+| --- | --- | --- |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | repo-wide secret scanning (API keys, tokens, credentials) | built-in |
+| [Semgrep](https://semgrep.dev) | SAST for Swift, Kotlin, Go | `p/swift`, `p/kotlin`, `p/golang`, `p/secrets` (free registry) |
+
+```bash
+pre-commit install            # activate the git hook (one time per clone)
+pre-commit run --all-files    # scan the whole repo on demand
+pre-commit autoupdate         # bump pinned tool versions
+```
+
+Notes: Semgrep's Swift support is beta (Kotlin/Go are solid). For a dedicated Go
+SAST tool, add [`gosec`](https://github.com/securego/gosec) as a local hook — it
+has no auto-managed pre-commit hook, so it needs `go install`.
+
+## Status
+
+- iOS and Android must stay at feature parity — see [SPEC §5](SPEC.md#5-uifeature-parity--the-alignment-contract).
+- Feature tiers (Basic vs Enhanced) and full implementation status are in
+  [`FEATURES.md`](FEATURES.md).
+- Future features (redaction / send / delete) are documented in
+  [SPEC §4](SPEC.md#4-future-features--how-to-re-implement-them) and preserved on
+  the internal `paid-features-wip` branch.
+
+### Recently shipped (iOS)
+
+- **Legacy MS Office support** (engine v2.3.0) — `.doc` / `.xls` / `.ppt` (OLE
+  Compound File) now scan, both body text and document properties. Before this the
+  engine rejected them outright, so nothing in such a file was examined at all.
+- **3-tab Home shell** — Home / Scan / Insights with a persistent Home landing
+  (risk cards, "Scan Something" launch pad, recent scans; Settings in the nav bar).
+  Cross-area moves are one tap; the post-scan dashboard auto-opens only for
+  user-initiated Scan-tab scans. (`RootTabView`, `HomeView`)
+- **Photo / OCR scan** — Pick images; text is extracted on-device with Vision and
+  run through the engine. Content-hash finding identity; same materialize → scan →
+  delete lifecycle as file scans. (`PhotoScanView`, `PhotoOCRScanner`)
+- **On-device AI second opinion** (iOS 26+, Apple Intelligence) — an optional
+  per-finding "Double-check with AI" that runs Apple's Foundation Models entirely
+  on-device (no network). It is **raise-only**: it can up-rank a finding to High when
+  a value looks genuinely high-risk, shows an advisory "AI suspects test" flag for
+  likely test/placeholder values _without changing the risk band_, and never lowers
+  confidence, hides, or creates findings. Judgment is per-item and scoped to revealed
+  findings. (`FindingVerifier.swift`, `AISecondOpinionView`)
+- **Dashboard** — AV-style threat gauge, stat tiles (with chevrons), findings-by-type
+  breakdown, file-health bar. Every element is a clickable, filterable drill-down.
+- **Insights** — Persistent deduplicated history (1000-record cap, non-destructive
+  load). **Active Findings** vs **All-Time Total** tiles; **Risk Trend** chart plots
+  active findings over time (rises/falls, not cumulative-only); **Scan History**
+  groupable flat / by week / by month.
+- **Appearance (System / Light / Dark)** — Applied at the window level so it
+  cascades to sheets and reverts to System correctly.
+- **Clipboard privacy** — Copy a finding's value (raw only after Reveal) with a
+  configurable auto-clear (Never / 30s / 1m / 2m); every value-revealing sheet has
+  an app-switcher privacy cover.
+- **Delta banner** — Non-blocking "3 new · 1 removed" capsule on file-list refresh.
+- **Export Report** — On-device PDF + CSV (never raw values), via the share sheet.
+- **App icon badge**, **scan reminder**, **home-screen widget** (WidgetKit, 3 sizes),
+  **Quick Actions**, **Remember last folder** (opt-in).
+- **Scan honesty / Android-parity guardrails** — refuses to scan when every detector
+  is disabled (with a clear message); a "Save scan history" opt-out; a coverage caveat
+  ("Scanned with N of M detectors · low-confidence hidden") on the risk banner and
+  dashboard; and fail-loud handling of files that can't be decoded (marked Skipped ·
+  "Could not be read", with a partial-results banner).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues and submit
+changes, and [CHANGELOG.md](CHANGELOG.md) for notable changes. This project has
+adopted the [Amazon Open Source Code of Conduct](https://aws.github.io/code-of-conduct).
 
 ## Security
 
-See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more information.
+If you discover a potential security issue, please notify AWS/Amazon Security
+via the [vulnerability reporting page](https://aws.amazon.com/security/vulnerability-reporting/)
+— do **not** create a public issue. See
+[CONTRIBUTING.md](CONTRIBUTING.md#security-issue-notifications).
 
 ## License
 
-This project is licensed under the Apache-2.0 License.
+Apache-2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
+The Go engine is statically linked into the native binding, so its dependencies are
+redistributed with the app. [`THIRD-PARTY`](THIRD-PARTY) carries their attributions
+and full license texts (all Apache-2.0 / MIT / BSD — no copyleft).

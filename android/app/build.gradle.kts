@@ -1,0 +1,239 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    // No org.jetbrains.kotlin.android — AGP 9's built-in Kotlin compiles our
+    // Kotlin sources (android.builtInKotlin defaults to true). The Compose
+    // compiler plugin is still required whenever Compose is enabled.
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The ferret-scan engine version this app builds against, read from the repo-root
+// go.mod — the engine is an ordinary Go module dependency now, so go.mod is the
+// single source of truth and the About screen can never disagree with what was
+// actually linked. (This used to read the retired engine.lock.)
+//
+// Falls back to "unknown" if go.mod or the requirement is missing, so a configure
+// never hard-fails on provenance display.
+val engineVersion: String = run {
+    val goMod = rootProject.projectDir.parentFile?.resolve("go.mod")
+    goMod?.takeIf { it.isFile }
+        ?.readLines()
+        ?.firstOrNull { it.contains("github.com/awslabs/ferret-scan/v2 v") }
+        ?.trim()
+        ?.substringAfterLast(' ')
+        ?: "unknown"
+}
+// Split the requirement into a HUMAN-READABLE version and a commit SHA, matching the
+// iOS "Inject Engine SHA" phase so both About screens name the engine identically.
+//
+// A Go pseudo-version (v2.3.1-0.20260812030445-aed06783cae7) is machine detail: 37
+// characters, and its v2.3.1 prefix is a version that was never released (Go's
+// convention is <next-patch>-0.<timestamp>-<sha>, so the released tag is one patch
+// BELOW the prefix). Displaying it raw would put an unreleased version number on the
+// About screen. So a pseudo-version becomes "<base release>+<short sha>"
+// (v2.3.0+aed0678 — "after v2.3.0, at this commit") and a real tag is shown verbatim.
+val engineSha: String = Regex("""[0-9a-f]{12}$""").find(engineVersion)?.value ?: engineVersion
+val engineShaShort: String = run {
+    val isPseudo = engineSha != engineVersion && engineSha.length >= 7
+    if (!isPseudo) return@run engineVersion   // a real tag: show it as-is
+    val short = engineSha.substring(0, 7)
+    // Decrement the patch to name the tag the pseudo-version actually builds on.
+    val base = Regex("""^(v\d+\.\d+)\.(\d+)-0\..*""").find(engineVersion)?.let { m ->
+        val majMin = m.groupValues[1]
+        val patch = m.groupValues[2].toIntOrNull() ?: 0
+        "$majMin.${(patch - 1).coerceAtLeast(0)}"
+    }
+    if (base != null) "$base+$short" else short
+}
+
+// TelemetryDeck App ID — the dormancy gate for anonymous usage telemetry
+// (SPEC §2.14). EMPTY by default, so a plain `./gradlew assemble*`, CI, and every
+// fork build produce an app whose telemetry never initializes and never opens a
+// connection. A real ID is never committed.
+//
+// Resolution order (first match wins):
+//   1. -PtelemetryDeckAppId=<uuid>            — one-off / CI
+//   2. ~/.gradle/gradle.properties            — user-global, outside the repo
+//   3. android/telemetry.properties           — gitignored; see the .example template
+//   4. nothing                                → dormant
+//
+// NOTE: deliberately NOT android/gradle.properties — that file IS tracked, so a key
+// placed there would be committed. telemetry.properties is gitignored for that reason
+// and is the Android counterpart of ios/Config/Local.xcconfig.
+//
+// The value reaches the app as a manifest meta-data entry that Telemetry.kt reads;
+// a blank value is treated as "absent" there. Deliberately NOT a buildConfigField:
+// meta-data keeps it inspectable in the built APK (`aapt2 dump xmltree`), so
+// "is telemetry live in this artifact?" is verifiable without decompiling.
+val telemetryDeckAppId: String = run {
+    // The template's placeholder means "not configured" — treat it as unset so a
+    // copied-but-unedited file leaves the build dormant instead of pointing the app
+    // at a TelemetryDeck app that doesn't exist.
+    val placeholder = "00000000-0000-0000-0000-000000000000"
+    val fromProperty = (project.findProperty("telemetryDeckAppId") as String?)?.trim()
+    val resolved = if (!fromProperty.isNullOrEmpty()) {
+        fromProperty
+    } else {
+        val local = rootProject.file("telemetry.properties")
+        if (local.isFile) {
+            val props = Properties()
+            local.inputStream().use { stream -> props.load(stream) }
+            props.getProperty("telemetryDeckAppId")?.trim().orEmpty()
+        } else {
+            ""
+        }
+    }
+    if (resolved == placeholder) "" else resolved
+}
+// Say out loud whether the artifact will phone home. Silence here would make an
+// accidental release-with-telemetry (or a config that quietly failed to load)
+// indistinguishable from a dormant build in the log.
+if (telemetryDeckAppId.isEmpty()) {
+    logger.lifecycle("Telemetry: DORMANT (no App ID configured — see android/telemetry.properties.example)")
+} else {
+    logger.lifecycle(
+        "Telemetry: ENABLED for RELEASE builds only (App ID ends …${telemetryDeckAppId.takeLast(4)}); " +
+            "debug builds stay dormant",
+    )
+}
+
+android {
+    namespace = "com.awslabs.ferretscan"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.awslabs.ferretscan"
+        minSdk = 26            // Android 8.0 — matches the "modern only" posture of iOS 16 target
+        targetSdk = 36
+        // Android versioning is independent of iOS (the two apps are developed
+        // separately; feature parity is a goal, not a shared version line).
+        versionCode = 2
+        versionName = "0.2.0"
+        // Engine provenance for the About screen: the pinned engine commit this
+        // binary was built against (short + full SHA from engine.lock).
+        buildConfigField("String", "ENGINE_SHA_SHORT", "\"$engineShaShort\"")
+        buildConfigField("String", "ENGINE_SHA", "\"$engineSha\"")
+        // Substituted into the manifest's telemetry meta-data. Empty here so the
+        // DEFAULT for every build type is dormant; only `release` opts in below.
+        manifestPlaceholders["telemetryDeckAppId"] = ""
+    }
+
+    buildTypes {
+        debug {
+            // Telemetry stays DORMANT in debug, even when an App ID is configured.
+            //
+            // The placeholder resolves per-build-type, and defaultConfig applies to
+            // all of them — so a configured ID previously landed in the debug APK
+            // too, meaning every local run, every emulator smoke test and every
+            // screenshot session emitted real signals into the production dataset.
+            // (Telemetry.configure sets TelemetryDeck's testMode in DEBUG, which
+            // segregates them in the dashboard but still transmits.)
+            //
+            // Explicitly empty: developing the app is not usage data, and a beta's
+            // numbers should not be diluted by whoever happened to be building it.
+            manifestPlaceholders["telemetryDeckAppId"] = ""
+        }
+        release {
+            // The only build type that may phone home. Empty unless this build
+            // injected an App ID (see the resolution order above), so an
+            // unconfigured release is still dormant.
+            manifestPlaceholders["telemetryDeckAppId"] = telemetryDeckAppId
+            // R8 code + resource shrinking. Keep rules for the JNI-reached gomobile
+            // engine live in proguard-rules.pro (R8 can't see native references, so
+            // without them the bridge classes would be stripped/renamed and crash).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    // No kotlinOptions {} block — AGP 9 removed it. With built-in Kotlin the
+    // jvmTarget defaults to compileOptions.targetCompatibility (17 above), so no
+    // explicit kotlin { compilerOptions { jvmTarget } } is needed.
+
+    buildFeatures {
+        compose = true
+        buildConfig = true   // exposes BuildConfig.DEBUG for the dev-only sample-data hook
+    }
+    // The Compose compiler is supplied by the org.jetbrains.kotlin.plugin.compose
+    // plugin (applied above), matched to the Kotlin version. No composeOptions
+    // version pin is needed with Kotlin 2.0+.
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+dependencies {
+    // The gomobile-generated AAR (built by ../Makefile.android -> libs/mobile.aar).
+    // gomobile bind emits mobile.aar; it needs go's support runtime too.
+    implementation(files("$rootDir/libs/mobile.aar"))
+
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // Home-screen widget (Jetpack Glance): a separate-process AppWidget that reads
+    // the app-private Insights snapshot and renders the current exposure. Glance
+    // brings its own Compose-for-widgets runtime (not the app's Material3 Compose).
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.glance:glance-material3:1.1.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    // Single-activity navigation: one real back stack so system/predictive back
+    // pops in-app hierarchy, and every destination keeps its own saved state.
+    implementation("androidx.navigation:navigation-compose:2.8.2")
+    implementation("androidx.documentfile:documentfile:1.0.1")
+    // Background scan reminder (WorkManager one-shot). Required by ScanReminder.kt,
+    // which imports androidx.work.*. This line was present on the reminder feature
+    // branch but got dropped from main during a later dependency-block merge (the
+    // widget/photo merges), leaving main unable to compile. Restored here.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Photo/OCR scan: ML Kit Text Recognition v2, BUNDLED Latin model — the model
+    // is linked into the APK, so OCR runs fully on-device with NO network and NO
+    // INTERNET permission (the unbundled play-services variant downloads the model
+    // at runtime, which would break the on-device-only invariant). ~4 MB/ABI.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // On-device AI second opinion (SPEC §2.13): ML Kit GenAI Prompt API → Gemini Nano
+    // via the AICore system service. INFERENCE is on-device/offline; the ONLY network
+    // event is a one-time, user-initiated model provisioning performed by AICore (not
+    // this app). Beta API, gated at runtime on checkStatus() — available on a small
+    // minority of 2024+ flagship devices; everywhere else the feature is hidden.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta2")
+    // Anonymous usage telemetry (SPEC §2.14) — the iOS app's TelemetryDeck SwiftSDK
+    // counterpart. This is the ONE sanctioned network exception, and it is dormant
+    // unless telemetryDeckAppId is injected at build time (see above). The AAR
+    // declares INTERNET and ships an auto-start ContentProvider; the provider is
+    // REMOVED in AndroidManifest.xml so the SDK can only ever start through
+    // Telemetry.configure(), i.e. only when an App ID exists.
+    implementation("com.telemetrydeck:kotlin-sdk:7.1.0")
+
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material3:material3")
+
+    testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests: the android.jar org.json is a non-functional
+    // stub under unit tests, so InsightsJson's encode/decode round-trip needs the
+    // actual implementation on the test classpath. (Matches the platform's org.json.)
+    testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}

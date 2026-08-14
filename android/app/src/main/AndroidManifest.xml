@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+
+  By default the app reads only what the user explicitly hands it through the
+  Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE / ACTION_OPEN_DOCUMENT):
+  scoped access, no broad READ_EXTERNAL_STORAGE.
+
+  MANAGE_EXTERNAL_STORAGE below powers the OPT-IN "Deep scan" mode only. It is
+  OFF by default; the app is fully functional (via SAF) without it. When the user
+  turns Deep scan on in Settings, we send them to the system All-files-access
+  screen to grant it, enabling Quick Scan to read whole public folders (e.g. the
+  Downloads root, which SAF cannot grant). Files are only ever READ, never modified
+  or deleted. Justification for Play review: on-device sensitive-data file scanner
+  whose core function is inspecting the user's document/media files for PII.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!--
+      Scan reminder (opt-in). POST_NOTIFICATIONS is runtime-requested on Android 13+
+      only when the user enables the reminder; on 26–32 the notification posts without
+      a runtime grant. No exact-alarm permission is needed — the reminder is a
+      WorkManager one-shot (inexact, battery-friendly), not an AlarmManager alarm.
+
+      This declaration was added on the reminder feature branch and then lost in the
+      merge into main (the same merge that dropped androidx.work-runtime). Without it
+      the runtime request is a silent no-op — requestPermissions returns DENIED
+      immediately for an undeclared permission — so an enabled reminder could never
+      fire on 13+. Restored; ManifestPermissionsTest asserts it stays declared.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+      NETWORK — read this before changing anything here.
+
+      INTERNET is declared for exactly ONE purpose: anonymous usage telemetry
+      (TelemetryDeck; SPEC §2.14), the single sanctioned exception to the
+      on-device-only invariant §7.1. Nothing a scan touches uses the network:
+      detection is a local Go call, OCR uses ML Kit's BUNDLED model, and AI
+      inference is on-device via AICore IPC.
+
+      The TelemetryDeck AAR declares INTERNET itself, so it would appear in the
+      merged manifest whether or not this line existed. It is written out here
+      explicitly so the app's own manifest states the decision rather than
+      inheriting a network permission invisibly from a dependency.
+
+      Telemetry is DORMANT unless a build injects an App ID (Gradle property
+      telemetryDeckAppId → the meta-data below). With no ID, Telemetry.configure()
+      returns before starting the SDK and no connection is ever attempted, so the
+      permission is present but unused.
+
+      ACCESS_NETWORK_STATE stays REMOVED: ML Kit declares it transitively and
+      nothing here needs to inspect connectivity. Removing it keeps the merged
+      manifest to the minimum that telemetry actually requires.
+
+      ⚠️ Adding any other network-using dependency is a §7.1 decision, not a
+      dependency bump. ManifestPermissionsTest pins these invariants.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Ferret Scan"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FerretScan">
+
+        <!--
+          TelemetryDeck App ID, substituted from the Gradle property
+          telemetryDeckAppId (EMPTY by default — see app/build.gradle.kts). Empty or
+          absent means telemetry stays dormant: Telemetry.configure() returns before
+          starting the SDK, so no connection is attempted. A real ID is injected only
+          at release-build time and never committed.
+
+          Whether a given artifact has telemetry live is therefore verifiable by
+          dumping this manifest out of the built APK with aapt2 and grepping for
+          TelemetryDeck — no decompiling needed.
+        -->
+        <meta-data
+            android:name="com.awslabs.ferretscan.TelemetryDeckAppID"
+            android:value="${telemetryDeckAppId}" />
+
+        <!--
+          The TelemetryDeck AAR ships a ContentProvider that STARTS THE SDK
+          AUTOMATICALLY at process creation, reading its own config from manifest
+          meta-data. That is incompatible with the dormancy guarantee: it would run
+          before (and regardless of) Telemetry.configure(), so "no App ID" would no
+          longer reliably mean "no SDK". Remove it — the SDK is started only by
+          Telemetry.configure(), which requires a non-blank App ID.
+        -->
+        <provider
+            android:name="com.telemetrydeck.sdk.TelemetryDeckInitProvider"
+            android:authorities="${applicationId}.TelemetryDeckInitProvider"
+            tools:node="remove" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="Ferret Scan"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.FerretScan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Home-screen widget (Jetpack Glance). Reads the app-private Insights
+          snapshot and shows current exposure at a glance; tapping it opens the app
+          (its start destination is the Home landing). On-device only, aggregates
+          only — the widget never renders a folder name, path, or masked value.
+        -->
+        <receiver
+            android:name=".ScanWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/scan_widget_info" />
+        </receiver>
+    </application>
+</manifest>

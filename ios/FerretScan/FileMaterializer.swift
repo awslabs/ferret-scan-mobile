@@ -1,0 +1,63 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+
+/// Ensures a file is fully present on local disk before the Go engine reads it.
+///
+/// Files picked from iCloud Drive, third-party File Providers, or "On My iPhone"
+/// may be **placeholders** that are not fully downloaded. Reading such a path
+/// raw yields partial/empty content — which is exactly why scanning the same
+/// document in place produced fewer findings than scanning a local copy.
+///
+/// We use NSFileCoordinator with `.forUploading`, which forces the provider to
+/// materialize (download) the item and hands us a fully-present URL. We copy
+/// that into an app-owned temp file and scan the copy, so the engine always
+/// sees complete bytes.
+enum FileMaterializer {
+
+    /// A materialized local copy plus a cleanup closure to remove it.
+    struct Materialized {
+        let localURL: URL
+        let cleanup: () -> Void
+    }
+
+    /// Materialize `source` (a security-scoped URL) into an app-owned temp copy.
+    /// The caller must already hold the folder's security scope. Returns nil on
+    /// failure (caller falls back to the raw path).
+    static func materialize(_ source: URL) -> Materialized? {
+        let coordinator = NSFileCoordinator()
+        var coordError: NSError?
+        var copied: URL?
+
+        // .forUploading triggers a download of non-materialized items and gives
+        // us a snapshot URL guaranteed to have the full contents.
+        coordinator.coordinate(readingItemAt: source, options: [.forUploading], error: &coordError) { readURL in
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("scan-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent(source.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(
+                    at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: readURL, to: dest)
+                copied = dest
+            } catch {
+                copied = nil
+            }
+        }
+
+        if coordError != nil { return nil }
+        guard let localURL = copied else { return nil }
+
+        let dir = localURL.deletingLastPathComponent()
+        // Encrypt at rest + exclude from backups (shared with the OCR scratch path).
+        FileProtection.harden(directory: dir, file: localURL)
+
+        return Materialized(localURL: localURL, cleanup: {
+            try? FileManager.default.removeItem(at: dir)
+        })
+    }
+}

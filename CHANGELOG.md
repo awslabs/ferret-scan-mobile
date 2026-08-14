@@ -1,0 +1,252 @@
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- **Android: anonymous usage telemetry (TelemetryDeck)** — the Android half of
+  §2.14, matching iOS event-for-event (same events, parameter keys and bucket
+  boundaries, ported test-for-test) so one dashboard compares platforms.
+  Content leakage is a type error rather than a policy: events are a closed
+  enum, parameters are bucketed counts / booleans / closed-enum choices, and
+  there is deliberately **no String-typed parameter**, so file names, paths,
+  masked shapes, OCR text and engine errors cannot be expressed. **Dormant
+  unless a build injects an App ID** (gitignored `android/telemetry.properties`,
+  or `-PtelemetryDeckAppId=`), and **release builds only** — debug builds never
+  transmit, so local development does not pollute the dataset. The AAR's
+  auto-start `ContentProvider` is removed so `Telemetry.configure()` is the only
+  thing that can start the SDK. `INTERNET` is now declared (the AAR adds it
+  transitively regardless, so the manifest states the decision explicitly);
+  `ACCESS_NETWORK_STATE` stays removed and a test guards that the network
+  surface cannot grow.
+- **Android: masked value in the aggregated findings row** — the All Results
+  findings list now shows each finding's shape-preserving mask, matching iOS, so
+  masked-by-default is visible at the top level instead of only after drilling
+  into a file.
+- **Android screenshots in the README** — the same four screens as the iOS set
+  plus Insights, captured from a real debug build against synthetic fixtures.
+
+### Changed
+
+- **The engine is now an ordinary pinned Go module dependency.** This repo is
+  its own Go module and `mobile-shared/` imports ferret-scan's **public**
+  `pkg/scan`, so `gomobile bind` runs directly on it. The build no longer clones
+  a pinned engine commit into `.engine/` and copies our facade in as that
+  module's `mobile` package; `.engine/`, `engine.lock` and
+  `scripts/check-engine-lock.sh` are deleted, and the integrity gate is
+  `go mod verify`. Upstream exposing `pkg/scan` — and then adding a match's
+  surrounding text on `Finding.ContextBefore`/`ContextAfter` at our request
+  (see `docs/upstream-request-pkg-scan-context.md`) — is what made this
+  possible. The bound API is unchanged, so both apps were untouched.
+- **Privacy Policy (both platforms) now describes the shipped build.** It
+  previously said "your data never leaves your device" and "there is no personal
+  data for us to access" — true before telemetry existed, false for a build with
+  an App ID. It now states the scanning promise precisely (nothing a scan
+  touches leaves: contents, photos, file names, folder paths, findings) and
+  discloses the anonymous-statistics exception.
+
+### Fixed
+
+- **Insights: All-Time Total could read LOWER than Active Findings** (measured 131 vs
+  90 on a real 6-file scan). `FindingSignature`'s identity is value-blind — `masked`
+  erases a value's characters — so several *different* values of the same shape on the
+  same line collapsed into one signature. Active sums raw per-scan totals while
+  all-time counts distinct signatures, so the two contradicted each other on adjacent
+  tiles. The same root cause also made **"New (Last Scan)" miss a genuinely new value**
+  landing on an already-flagged line, so the delta stayed flat and the reminder never
+  fired. Fixed with a per-group `occurrence` index in the signature; legacy history
+  decodes as occurrence 0 (its original identity), so nothing is lost or re-counted,
+  though records written earlier keep their understated counts. **iOS has the identical
+  structure and is not yet fixed** — see
+  `docs/ios-issue-insights-signature-occurrence.md`.
+- **Android: the minified release build crashed on launch.** R8 stripped the
+  no-arg constructor of Room's generated `WorkDatabase_Impl`, which WorkManager
+  instantiates reflectively from a `ContentProvider`, so the process died before
+  rendering a frame. Invisible to debug builds (not minified), unit tests, and
+  `lintVitalRelease` — the artifact builds correctly, it just cannot start.
+- **Android: Deep-scan grant was read once and cached.** `All files access` is
+  granted in the *system Settings app*, so returning to the app triggered no
+  recomposition and the stale pre-grant value stuck: Quick Scan kept falling
+  back to the SAF picker and Settings kept reading "not granted". The grant is
+  now live state refreshed on resume.
+- **Android: the Downloads tile was a dead end.** Android 11+ refuses a SAF tree
+  grant on the Downloads root, so the tile opened a picker the OS would always
+  reject. It now explains the limit and offers Deep scan or a subfolder pick.
+- **Android: `POST_NOTIFICATIONS` was missing from the manifest**, so the scan
+  reminder could never fire on Android 13+ (requesting an undeclared permission
+  returns DENIED with no dialog). Lost in an earlier merge; a test now guards it.
+
+### Added (earlier in this cycle)
+
+- **iOS: About / More section in Settings** — Terms & Conditions and Privacy
+  Policy (in-app text, no hosted URLs), an open-source Licenses/acknowledgements
+  screen, the app Version, and a "Share the app" action, plus a "Made with"
+  footer. Privacy/Terms/Licenses ship in the binary and work offline, matching
+  the on-device model; Share sends a text blurb (no App Store link yet).
+- **iOS: display support for 6 new engine validators** — Bank Accounts
+  (IBAN / routing / SWIFT-BIC / account numbers), Dates of Birth, Driver's
+  Licenses, Medical IDs (insurance member / MRN / Medicare / NPI / DEA),
+  One-Time Codes (2FA / OTP secrets / otpauth URIs / recovery codes), and
+  Physical Addresses (street / PO box / rural / military). The upstream
+  ferret-scan engine grew from 13 to 19 validators; the app learns the set at
+  runtime from the engine, so these scan automatically once built against the
+  new engine — this adds their friendly Settings labels, icons, and
+  finding-type names, plus a test guaranteeing every engine validator has
+  curated metadata.
+- **iOS: on-device AI second opinion over engine findings (iOS 26+).**
+  "Double-check with AI" asks Apple's on-device Foundation Models for a second
+  opinion on flagged values (folder scans and photo scans). Advisory and
+  **raise-only**: it may only _raise_ a finding's _displayed_ confidence for a
+  clearly high-risk value (never lower it); when it suspects test/placeholder
+  data it shows an advisory "AI suspects test" flag without changing the band.
+  It never creates or hides findings, and the engine's original result is always
+  kept and shown. Each value is judged in its own model call (per-item, not a
+  batch); a call that fails or abstains is shown honestly as "not checked"
+  (never silently cleared) with a Retry. Up-ranks flow into the dashboard and
+  persisted Insights, with per-finding and per-scan/photo Undo. Capability-gated
+  at runtime (OS + device + setting); untrusted values are sanitized and fenced
+  against prompt injection; everything stays on-device.
+- **iOS: photo / screenshot OCR scan.** Pick photos, extract text on-device
+  (Vision), and scan it with the engine — same masked-by-default, reveal,
+  dashboard, and Insights treatment as folder scans.
+- **iOS: 3-tab Home shell** (Home / Scan / Insights) with threat status,
+  quick actions, and recent-scan history.
+- **iOS: AV-style Dashboard** — threat gauge, drillable stat tiles, breakdown
+  by type, filtered file lists — and **persistent Insights** with deduplicated
+  cross-scan history, current-exposure summary, risk trend chart, selectable
+  All-Time Breakdown (Type / Risk / Location), and grouped scan history.
+- **Android: Dashboard + persistent Insights** at feature parity with iOS,
+  including auto-open Dashboard after scan and a deep-linked, filterable
+  All Results screen.
+- **iOS: scan report export (PDF/CSV, no raw values), app-icon badge,
+  scan reminders, home-screen widget, delta banner on re-scan,
+  pull-to-refresh, quick actions, last-scanned timestamp.**
+- **"Remember last folder" opt-in setting** on both platforms (privacy-first:
+  off by default, security-scoped bookmark / persisted grant).
+- **Clipboard privacy:** copied values honor a configurable auto-clear
+  interval (pasteboard expiry on iOS).
+- **Pre-commit scanning** (secret detection + mobile SAST) for the repo itself.
+- **engine.lock integrity guard** (`scripts/check-engine-lock.sh`, both platforms).
+  The engine pin now carries a human-readable `# Engine version: vN.N.N` comment
+  alongside the 40-hex SHA, and the guard enforces they can't drift: it validates
+  the SHA is well-formed, requires the version comment, and (online, best-effort)
+  cross-checks that the upstream tag resolves to exactly the pinned SHA. Wired into
+  `bind.sh` (when building the committed pin), a new `verify` target on both
+  `Makefile.ios`/`Makefile.android` (gating `framework`/`project`/`aar`), and the
+  iOS Xcode "Inject Engine SHA" preBuildScript. Set `SKIP_ENGINE_REMOTE_CHECK=1`
+  for hermetic/offline builds.
+- **iOS: `-seedPhotos` DEBUG launch hook** — presents the Photo Scan sheet and
+  injects genuine scanned results (real engine over canned OCR text) so the photo
+  flow can be UI-tested despite the out-of-process system PhotosPicker
+  (`PhotoScanUITests`). DEBUG-only; compiled out of Release.
+
+- **iOS: scan session caching.** Re-scanning the same photos skips the OCR
+  pass (cached per image-bytes hash), and already-judged findings skip the
+  on-device AI model on every scan surface — folder and photo alike — via a
+  content-keyed cache built into the verify pipeline (identical content ⇒
+  cached verdict; changed content ⇒ fresh run; an explicit Re-check always
+  re-runs). Caches are in-memory only, never persisted, wiped on backgrounding
+  and memory pressure.
+
+- **iOS: anonymous usage telemetry (TelemetryDeck).** Event names and coarse
+  bucketed counts only, routed through a typed choke point that cannot carry
+  content (no free-form strings — file names, paths, values, and error
+  messages are inexpressible). Counts use two bucket tiers — a fine
+  behavioral tier (files/photos, exact 0–5 up through large-folder ranges) and
+  a conservative sensitive tier (findings/high-risk), both with an unbounded
+  catch-all so no exact count escapes. The per-install user identifier is
+  salted (app-specific, stable, never transmitted). Metrics: activation
+  (first-launch/first-scan), finding-band mix (high/medium/low), AI impact
+  (up/down/unchanged rank counts + why AI is/isn't available), scan duration,
+  strongest confidence band, coarse file-type presence (image/pdf/doc/
+  spreadsheet/code — presence only, never per-type counts), detection breadth
+  (a bucketed count of how many distinct validators fired — never which, so the
+  set of sensitive-data categories a device holds is never disclosed), and a
+  coarse detectors-enabled fraction (config posture, never the exact toggle
+  combination). Dormant
+  unless a build injects an App ID — which is kept out of version control via a
+  gitignored local xcconfig; DEBUG builds use test mode; tests never send. No IP
+  storage, no cross-app tracking. Settings shows a disclosure row.
+
+- **Scan-honesty guards (both platforms; Android parity).** A scan never
+  misrepresents its own coverage: (a) if every detector is disabled the scan is
+  refused with a clear "No detectors enabled" prompt to Settings, instead of
+  silently running all detectors (the engine treats an empty detector list as
+  "run all"); (b) a **"Save scan history" opt-out** (default on) that, when off,
+  writes nothing to Insights/history — independent of anonymous usage stats;
+  (c) a **coverage caveat** ("Scanned with N of M detectors · low-confidence
+  hidden", N/M from the live engine list) shown under the verdict on the results
+  banner and dashboard so a narrowed scan never reads as full; (d) **fail-loud
+  partial results** — a file that can't be read/decoded is surfaced as skipped
+  ("Could not be read") with a "results are partial" banner, never silently
+  counted as clean.
+
+### Changed
+
+- **iOS: internal reuse/modularization refactor** — shared correctness-critical
+  key helpers (`FindingSignature.bandKey`, `Finding.qualifiedID`), one at-rest
+  hardening helper for scratch files, shared UI components
+  (`AIDoubleCheckRow`, `StatTile`, badges, `FindingRow`), a `Components/` +
+  `Utilities/` file structure, and cross-target types (`ThreatLevel`,
+  finding-type names) consolidated into `Shared/` so the widget can no longer
+  drift from the app.
+- **Android: navigation migrated to navigation-compose**; Material 3 feedback
+  and component polish; accessibility sweep (contrast, semantics, touch
+  targets, announcements); trust-communication improvements.
+- **Standalone repo layout:** the ferret-scan Go engine is a compile-time
+  pinned upstream dependency — no vendored engine sources.
+- **Engine pin bumped to ferret-scan v2.1.2** (`engine.lock`) — brings the
+  consumer-PII validators (bank account, DOB, driver's license, medical ID,
+  OTP, physical address) upstream instead of as local asks.
+- **iOS: reveal is per-entry, and All Findings acts inline.** Reveal (and the
+  AI second opinion) is now per-finding rather than per-file, on both the
+  file-detail screen and the All Findings browser — which now expands a finding
+  in place (with Reveal All / Hide All) instead of drilling into a near-identical
+  per-file screen. The AI check is scoped to the findings you actually revealed.
+
+### Fixed
+
+- **iOS: AI/Insights consistency** — AI adjustments on one file no longer
+  overwrite a whole folder's Insights record; masking/backgrounding no longer
+  silently reverts AI-adjusted history (only an explicit Undo does); stale AI
+  verdicts are cleared when scan results are replaced.
+- **iOS: reveal race** — a reveal that completes after the app backgrounds no
+  longer retains raw values in memory while suspended.
+- **iOS: "tap the eye twice" reveal bug** — a finding's identity embedded the
+  engine's non-deterministic match-emission order, so an async reveal re-scan
+  could change a revealed row's id and revert it to masked. Fixed at the Go
+  boundary (`mobile-shared/scan.go` now stable-sorts matches by
+  line/type/validator/masked), so identities are stable across a reveal — which
+  also keeps AI-verdict overlays correctly matched.
+- **iOS: widget data sharing and badge lifecycle**; widget visuals.
+- **iOS: privacy-hardening parity with Android** (screen-capture covers,
+  re-mask on background, scratch-file cleanup).
+- **Android: remember-last-folder permission-grant leak** (with matching iOS
+  lifecycle fix); verdict copy no longer overstates what a scan knows.
+- **Build tooling: silent abort on a corrupt `engine.lock`** (both platforms) —
+  with an empty or comments-only lock, the SHA parse in `bind.sh` /
+  `check-engine-lock.sh` matched nothing and, under `set -euo pipefail`, aborted
+  the script at the assignment with **zero output** before the actionable
+  "must be a 40-hex SHA" error could print. The build still failed safely, but
+  message-less; a trailing `|| true` on the command substitution now lets the
+  well-formedness check emit the real diagnostic.
+
+### Security
+
+- Security-data lifecycle hardening on both platforms: materialized scratch
+  copies are encrypted at rest (complete file protection), excluded from
+  backups, and deleted immediately after scanning; revealed values live in
+  memory only and are wiped on mask/background/leave.
+- Values sent to the on-device AI model are treated as untrusted: sanitized
+  (control characters stripped, length-capped) and fenced in the prompt
+  against prompt injection; the engine's result is always preserved so an
+  injection can never fabricate or hide a finding.

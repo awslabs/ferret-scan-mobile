@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="app_name">Ferret Scan</string>
+    <string name="scan_widget_description">See your sensitive-data scan status at a glance.</string>
+</resources>

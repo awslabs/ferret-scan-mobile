@@ -1,0 +1,87 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Android build pipeline for ferret-scan. Mirrors Makefile.ios.
+#
+#   make -f Makefile.android all       # aar + app, install & launch on a device/emulator
+#   make -f Makefile.android aar       # just gomobile bind -> android/libs/mobile.aar
+#   make -f Makefile.android app       # assemble the debug APK
+#   make -f Makefile.android test      # run the instrumented tests on a device/emulator
+#   make -f Makefile.android run       # install + launch on the connected device/emulator
+#   make -f Makefile.android emulator  # boot the first configured AVD
+#   make -f Makefile.android clean
+#
+# Prerequisites (one-time):
+#   - JDK 17            (brew install --cask corretto@17)  # Amazon Corretto 17
+#   - Android Studio    (brew install --cask android-studio) — provides SDK + NDK + emulator
+#       In SDK Manager, install: SDK Platform 36, Build-Tools, NDK (Side by side), CMake.
+#   Install gomobile/gobind PINNED to the x/mobile pseudo-version bind.sh pins
+#   the library to (not @latest — the CLI generates the AAR; an unpinned tool
+#   could trojan the shipped binary):
+#     V=v0.0.0-20260709172247-6129f5bee9d5
+#     go install golang.org/x/mobile/cmd/gomobile@$V
+#     go install golang.org/x/mobile/cmd/gobind@$V
+#   - export ANDROID_HOME=$HOME/Library/Android/sdk
+#   - export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/<version>
+#   - gomobile init
+
+# Java package the gomobile AAR exposes (Go `mobile` package -> `mobile.Mobile`).
+JAVA_PKG   := com.awslabs.ferretscan.gomobile
+# Minimum Android API the AAR is built for. Must match the app's minSdk and be in
+# the range the NDK supports (NDK r23+ dropped everything below 21; gomobile
+# otherwise defaults to API 16, which fails on modern NDKs).
+ANDROID_API := 26
+AAR        := android/libs/mobile.aar
+APK        := android/app/build/outputs/apk/debug/app-debug.apk
+APP_ID     := com.awslabs.ferretscan
+ACTIVITY   := $(APP_ID)/.MainActivity
+GOBIN      := $(shell go env GOPATH)/bin
+GRADLE     := ./gradlew
+
+.PHONY: all verify aar app test run emulator clean
+
+all: run
+
+# 0. Verify the Go module: the engine is an ordinary versioned dependency now
+#    (go.mod), so "is the pin intact" is `go mod verify` — it checks every
+#    dependency's contents against the recorded go.sum hashes. This replaces the
+#    old engine.lock SHA guard, which existed only because the engine was fetched
+#    by a hand-rolled clone rather than by the module system.
+verify:
+	go mod verify
+	go vet ./mobile-shared/
+
+# 1. Bind mobile-shared/ into an AAR. Same shared Go facade the iOS xcframework is
+#    built from — only the target differs. gomobile binds THIS module directly; the
+#    engine comes from go.mod, so there is no engine checkout to inject into.
+#    JAVA_PKG/ANDROID_API are read by the script via env.
+aar: verify
+	JAVA_PKG=$(JAVA_PKG) ANDROID_API=$(ANDROID_API) ./scripts/bind.sh android
+	@echo "==> Built $(AAR)"
+
+# 2. Assemble the debug APK (depends on the AAR being present).
+app: aar
+	cd android && $(GRADLE) assembleDebug
+	@echo "==> Built $(APK)"
+
+# Run the instrumented (on-device) tests — executes the Go engine in the Android runtime.
+test: aar
+	cd android && $(GRADLE) connectedDebugAndroidTest
+
+# 3. Install and launch on the connected device / running emulator.
+run: app
+	adb install -r $(APK)
+	adb shell am start -n $(ACTIVITY)
+	@echo "==> Launched Ferret Scan on the connected device/emulator."
+
+# Boot the first configured AVD (create one in Android Studio's Device Manager first).
+emulator:
+	@AVD=$$($(ANDROID_HOME)/emulator/emulator -list-avds | head -n1); \
+	if [ -z "$$AVD" ]; then \
+		echo "No AVD found. Create one in Android Studio > Device Manager."; exit 1; \
+	fi; \
+	echo "Booting $$AVD..."; \
+	$(ANDROID_HOME)/emulator/emulator -avd $$AVD >/dev/null 2>&1 &
+
+clean:
+	rm -rf $(AAR) android/app/build android/build android/.gradle
