@@ -114,20 +114,63 @@ jobs:
       - name: Generate the Xcode project
         run: cd ios && xcodegen generate
 
-      # THE INJECTION. Passed on the xcodebuild command line, which overrides the
-      # empty default in Base.xcconfig. Referenced as an env var rather than
-      # interpolated into the run script, so the value never appears in the
-      # rendered command line in the log.
-      - name: Build (Release)
+      # THE INJECTION — via a gitignored xcconfig, NOT an xcodebuild command-line
+      # override, and this distinction is the whole point.
+      #
+      # xcodebuild ECHOES every setting it receives on the command line, under a
+      # "Build settings from command line:" header. So `xcodebuild ...
+      # TELEMETRY_DECK_APP_ID=<uuid>` puts the value straight into the build log.
+      # Actions would mask a registered secret to ***, but masking is a backstop:
+      # it only catches exact string matches, and anything that transforms the
+      # value (case, wrapping, partial echo) slips past it. Better not to emit it.
+      #
+      # xcodebuild does NOT echo xcconfig contents. Base.xcconfig already ends with
+      # `#include? "Local.xcconfig"` for exactly this purpose, and that path is
+      # gitignored (.gitignore:68), so the file cannot be committed even by an
+      # accidental `git add -A`. Writing the secret there keeps it out of the log
+      # entirely while using the repo's existing, documented mechanism.
+      - name: Configure telemetry
         env:
           TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
         run: |
           set -euo pipefail
           if [ -z "${TELEMETRY_DECK_APP_ID:-}" ]; then
             echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
-            TELEMETRY_DECK_APP_ID=""
+            exit 0
+          fi
+          # printf, not echo, and quoted — no interpretation of the value.
+          printf 'TELEMETRY_DECK_APP_ID = %s\n' "$TELEMETRY_DECK_APP_ID" \
+            > ios/Config/Local.xcconfig
+          # Length only. Never the value.
+          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID} chars) — telemetry active in this build."
+
+      - name: Build (Release)
+        env:
+          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+        run: |
+          set -euo pipefail
+          # No TELEMETRY_DECK_APP_ID on the command line on purpose: it arrives via
+          # Base.xcconfig's #include? of the Local.xcconfig written above, so it does
+          # NOT appear in "Build settings from command line:" (verified: 0 hits).
+          #
+          # ONE leak point remains and it is not avoidable from here: Xcode dumps the
+          # ENTIRE build environment as `export VAR=value` lines whenever it runs a
+          # shell script phase, and this project has one ("Inject Engine SHA", which
+          # writes EngineVersion.swift). That dump includes every build setting, so
+          # the ID lands in the raw xcodebuild output regardless of how it was
+          # supplied. Measured: exactly 1 occurrence, on the `export
+          # TELEMETRY_DECK_APP_ID=` line of that phase.
+          #
+          # Two independent controls cover it:
+          #   1. Actions masks a registered secret to *** anywhere in the log. This
+          #      is the primary control and is sufficient on its own.
+          #   2. The sed below redacts the value before it is ever written, so the
+          #      raw stream does not contain it even if masking were to miss (it
+          #      only matches exact strings). pipefail keeps xcodebuild's exit status.
+          if [ -n "${TELEMETRY_DECK_APP_ID:-}" ]; then
+            REDACT="s|${TELEMETRY_DECK_APP_ID}|***REDACTED***|g"
           else
-            echo "TELEMETRY_DECK_APP_ID is set (${#TELEMETRY_DECK_APP_ID} chars) — telemetry will be active in this build."
+            REDACT="s|__no_secret_configured__|&|"   # no-op
           fi
           xcodebuild \
             -project ios/FerretScan.xcodeproj \
@@ -139,8 +182,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            TELEMETRY_DECK_APP_ID="$TELEMETRY_DECK_APP_ID" \
-            build
+            build 2>&1 | sed -E "$REDACT"
 
       # Proves the value actually reached the built Info.plist rather than silently
       # falling back to the empty default. Deliberately prints only whether it is
@@ -180,6 +222,19 @@ jobs:
           fi
           echo "OK: injection verified (${#BAKED} chars, matches the secret)."
 
+      # Runs even on failure, so a build that dies mid-way cannot leave the ID
+      # sitting on the runner for a later step (or a rerun) to pick up. The runner
+      # is ephemeral, so this is hygiene rather than a fix for a real exposure —
+      # but the file has no reason to outlive the compile.
+      - name: Remove the local telemetry config
+        if: always()
+        run: rm -f ios/Config/Local.xcconfig
+
+      # NOTE ON THE ARTIFACT: the built .app necessarily CONTAINS the App ID in its
+      # Info.plist — that is what shipping telemetry means, and it is extractable
+      # from any release IPA with `strings`. Anyone who can read this repo can
+      # download the artifact, so this is not a new exposure beyond the shipped
+      # app, but it is worth knowing before widening artifact access.
       - name: Upload the unsigned app
         uses: actions/upload-artifact@v4
         with:
