@@ -239,7 +239,12 @@ enum Scanner {
     /// missing `results`), so callers can distinguish "couldn't read" from a valid
     /// empty scan. A parseable response — even with zero results — returns a
     /// (possibly empty) array, never nil.
-    private static func decodeStrict(_ json: String) -> [FileFindings]? {
+    ///
+    /// Internal rather than private ONLY so DisplaySafeTextTests can assert on the
+    /// sanitizing that happens here — this is the boundary where untrusted engine
+    /// output enters the app, so it is the thing worth testing directly. Not part of
+    /// the intended API; call `scan`/`scanStrict`.
+    static func decodeStrict(_ json: String) -> [FileFindings]? {
         guard let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = obj["results"] as? [[String: Any]] else {
@@ -257,6 +262,17 @@ enum Scanner {
             // finding's id would shift when a reveal lands and the just-revealed row
             // would revert to masked (the historical "tap the eye twice" bug); the
             // Go-side determinism test guards it.
+            // Every string below that originates in the SCANNED FILE'S CONTENTS is
+            // `.displaySafe`d here, at the one boundary it crosses into the app:
+            // masked/matchText are the value itself, rationale can quote it, and
+            // context* is raw surrounding file text fed to the on-device AI
+            // verifier. Left raw on purpose: type/validator/verdict/confidence are
+            // engine enum keys, not file content.
+            //
+            // Sanitizing `masked` here does NOT destabilize `Finding.id` (which
+            // embeds it): the masked scan and the reveal re-scan both come through
+            // this decode, so both sides of the comparison are sanitized. Doing it
+            // in a view layer instead WOULD have broken that.
             let findings: [Finding] = rawFindings.enumerated().map { idx, f in
                 Finding(
                     type: f["type"] as? String ?? "",
@@ -264,26 +280,26 @@ enum Scanner {
                     confidence: Confidence(rawValue: f["confidence"] as? String ?? "LOW") ?? .low,
                     confidenceScore: f["confidenceScore"] as? Int ?? 0,
                     line: f["line"] as? Int ?? 0,
-                    masked: f["masked"] as? String ?? "",
-                    matchText: f["matchText"] as? String ?? "",
-                    rationale: f["rationale"] as? String ?? "",
+                    masked: (f["masked"] as? String ?? "").displaySafe,
+                    matchText: (f["matchText"] as? String ?? "").displaySafe,
+                    rationale: (f["rationale"] as? String ?? "").displaySafe,
                     verdict: f["verdict"] as? String ?? "",
-                    contextBefore: f["contextBefore"] as? String ?? "",
-                    contextAfter: f["contextAfter"] as? String ?? "",
+                    contextBefore: (f["contextBefore"] as? String ?? "").displaySafe,
+                    contextAfter: (f["contextAfter"] as? String ?? "").displaySafe,
                     ordinal: idx // stable: Go boundary emits deterministic order
                 )
             }
             .sorted { ($0.confidence.sortRank, -$0.confidenceScore) < ($1.confidence.sortRank, -$1.confidenceScore) }
 
             return FileFindings(
-                path: r["path"] as? String ?? "",
-                name: r["name"] as? String ?? "",
+                path: r["path"] as? String ?? "",   // filesystem key, kept raw
+                name: (r["name"] as? String ?? "").displaySafe,
                 findingCount: r["findingCount"] as? Int ?? 0,
                 high: r["high"] as? Int ?? 0,
                 medium: r["medium"] as? Int ?? 0,
                 low: r["low"] as? Int ?? 0,
                 incomplete: r["incomplete"] as? Bool ?? false,
-                error: r["error"] as? String ?? "",
+                error: (r["error"] as? String ?? "").displaySafe,   // may quote a file name
                 findings: findings
             )
         }

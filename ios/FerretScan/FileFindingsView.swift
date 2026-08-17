@@ -38,7 +38,7 @@ struct FileFindingsView: View {
     /// The current findings for this file, looked up live from the store.
     private var file: FileFindings {
         vm.findingsByPath[path]
-            ?? FileFindings(path: path, name: (path as NSString).lastPathComponent,
+            ?? FileFindings(path: path, name: path.displaySafeFileName,
                             findingCount: 0, high: 0, medium: 0, low: 0,
                             incomplete: false, error: "", findings: [])
     }
