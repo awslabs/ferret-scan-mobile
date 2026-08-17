@@ -504,7 +504,7 @@ struct ScanRecordDetailView: View {
             if let n = photoOrdinals[path], photoOrdinals.count > 1 { return "Photo \(n)" }
             return "Photo"
         }
-        return (path as NSString).lastPathComponent
+        return path.displaySafeFileName
     }
 
     var body: some View {
