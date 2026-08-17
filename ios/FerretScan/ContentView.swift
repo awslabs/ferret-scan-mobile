@@ -58,7 +58,7 @@ struct ContentView: View {
                 if vm.findingsByPath[docPath] != nil {
                     FileFindingsView(path: docPath, vm: vm)
                 } else {
-                    NotYetScannedView(name: (docPath as NSString).lastPathComponent, vm: vm) {
+                    NotYetScannedView(name: docPath.displaySafeFileName, vm: vm) {
                         // Scan in place: don't pop the dashboard over this pushed
                         // detail. The live findings lookup swaps this screen to the
                         // populated results as soon as the scan reaches this file.

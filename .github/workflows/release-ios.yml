@@ -1,0 +1,265 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# iOS release build — the one place TELEMETRY_DECK_APP_ID is injected.
+#
+# WHY THIS EXISTS
+#
+# ios/Config/Base.xcconfig commits TELEMETRY_DECK_APP_ID as EMPTY, so every clone,
+# fork and CI job builds with telemetry fully dormant (Telemetry.configure() returns
+# early on an empty ID — Utilities/Telemetry.swift:268). Its comment says "CI /
+# release builds inject the ID via xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>",
+# but until now nothing did — the mechanism was documented and never exercised.
+# This workflow is that injection point.
+#
+# THE APP ID IS NOT A SECRET, AND CANNOT BE
+#
+# It ships inside the binary; anyone can pull it out of an IPA with `strings`. It is
+# a write-only ingest identifier, as Local.xcconfig.example already states. Holding
+# it in an Actions secret is not confidentiality — it buys three specific things:
+#
+#   1. it stays out of git history, which on a public repo is permanent;
+#   2. gitleaks/semgrep do not trip over a committed UUID;
+#   3. secrets are NOT exposed to workflows triggered from forked PRs, so fork
+#      builds stay dormant automatically rather than reporting into our project.
+#
+# The realistic threat is someone spamming junk into the TelemetryDeck project,
+# which pollutes data. That is an annoyance, not a breach — so this deliberately
+# does not reach for heavier machinery (OIDC, a vault) that would imply otherwise.
+#
+# ABSENT SECRET IS NOT AN ERROR
+#
+# If TELEMETRY_DECK_APP_ID is unset the build still succeeds, dormant, and says so.
+# Failing would block release builds for anyone without dashboard access and would
+# punish exactly the fork case the design wants to keep quiet.
+#
+# NOT DONE HERE: code signing, archiving to IPA, and upload to TestFlight. Those
+# need a distribution certificate and provisioning profile in secrets, which this
+# repo does not have yet. This builds Release UNSIGNED, which is enough to prove
+# the injection works and to catch Release-only compile breakage. Wire signing in
+# when there is an account to sign against.
+
+name: iOS Release Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why this manual run (recorded in the log)"
+        required: false
+        default: "manual verification"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer tag/dispatch supersedes an in-flight run; these are expensive.
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (Release, telemetry injected)
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      # The `reason` input above promised "(recorded in the log)" and nothing read
+      # it — a dispatch input that existed only as documentation. This records it,
+      # in the run summary as well as the log, so a manual release build carries
+      # its own justification. GitHub already records WHO dispatched a run; this is
+      # the WHY, which it does not.
+      #
+      # The value arrives through `env:` and is expanded quoted. It is NOT spliced
+      # into the script body as `${{ inputs.reason }}`, which would let the text be
+      # parsed as shell (CWE-94). Dispatching needs write access, so that is
+      # hygiene rather than a live hole today — but it is the form that stays
+      # correct if this workflow ever gains a trigger that untrusted input reaches,
+      # and there is no reason to write the fragile version.
+      - name: Record why this run happened
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          printf 'Manual run reason: %s\n' "$REASON"
+          printf 'Manual run reason: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache gomobile binaries
+        id: cache-gomobile
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/go/bin
+          # x/mobile is pinned in go.mod, so this key only moves on a real bump.
+          key: gomobile-${{ runner.os }}-${{ hashFiles('go.mod') }}
+
+      - name: Install gomobile
+        if: steps.cache-gomobile.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          MOBILE_VER=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          echo "x/mobile version: $MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gomobile@${MOBILE_VER}"
+          go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VER}"
+
+      - name: Put Go bin on PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Deterministic given go.sum + the facade, so it caches cleanly. This is the
+      # single most expensive step (gomobile bind compiles the engine for 2 arches).
+      - name: Cache Mobile.xcframework
+        id: cache-framework
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build-ios
+          key: xcframework-${{ runner.os }}-${{ hashFiles('go.sum', 'mobile-shared/**/*.go') }}
+
+      - name: Build the gomobile framework
+        if: steps.cache-framework.outputs.cache-hit != 'true'
+        run: ./scripts/bind.sh ios
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      # THE INJECTION — via a gitignored xcconfig, NOT an xcodebuild command-line
+      # override, and this distinction is the whole point.
+      #
+      # xcodebuild ECHOES every setting it receives on the command line, under a
+      # "Build settings from command line:" header. So `xcodebuild ...
+      # TELEMETRY_DECK_APP_ID=<uuid>` puts the value straight into the build log.
+      # Actions would mask a registered secret to ***, but masking is a backstop:
+      # it only catches exact string matches, and anything that transforms the
+      # value (case, wrapping, partial echo) slips past it. Better not to emit it.
+      #
+      # xcodebuild does NOT echo xcconfig contents. Base.xcconfig already ends with
+      # `#include? "Local.xcconfig"` for exactly this purpose, and that path is
+      # gitignored (.gitignore:68), so the file cannot be committed even by an
+      # accidental `git add -A`. Writing the secret there keeps it out of the log
+      # entirely while using the repo's existing, documented mechanism.
+      - name: Configure telemetry
+        env:
+          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEMETRY_DECK_APP_ID:-}" ]; then
+            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
+            exit 0
+          fi
+          # printf, not echo, and quoted — no interpretation of the value.
+          printf 'TELEMETRY_DECK_APP_ID = %s\n' "$TELEMETRY_DECK_APP_ID" \
+            > ios/Config/Local.xcconfig
+          # Length only. Never the value.
+          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID} chars) — telemetry active in this build."
+
+      - name: Build (Release)
+        env:
+          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+        run: |
+          set -euo pipefail
+          # No TELEMETRY_DECK_APP_ID on the command line on purpose: it arrives via
+          # Base.xcconfig's #include? of the Local.xcconfig written above, so it does
+          # NOT appear in "Build settings from command line:" (verified: 0 hits).
+          #
+          # ONE leak point remains and it is not avoidable from here: Xcode dumps the
+          # ENTIRE build environment as `export VAR=value` lines whenever it runs a
+          # shell script phase, and this project has one ("Inject Engine SHA", which
+          # writes EngineVersion.swift). That dump includes every build setting, so
+          # the ID lands in the raw xcodebuild output regardless of how it was
+          # supplied. Measured: exactly 1 occurrence, on the `export
+          # TELEMETRY_DECK_APP_ID=` line of that phase.
+          #
+          # Two independent controls cover it:
+          #   1. Actions masks a registered secret to *** anywhere in the log. This
+          #      is the primary control and is sufficient on its own.
+          #   2. The sed below redacts the value before it is ever written, so the
+          #      raw stream does not contain it even if masking were to miss (it
+          #      only matches exact strings). pipefail keeps xcodebuild's exit status.
+          if [ -n "${TELEMETRY_DECK_APP_ID:-}" ]; then
+            REDACT="s|${TELEMETRY_DECK_APP_ID}|***REDACTED***|g"
+          else
+            REDACT="s|__no_secret_configured__|&|"   # no-op
+          fi
+          xcodebuild \
+            -project ios/FerretScan.xcodeproj \
+            -scheme FerretScan \
+            -sdk iphoneos \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | sed -E "$REDACT"
+
+      # Proves the value actually reached the built Info.plist rather than silently
+      # falling back to the empty default. Deliberately prints only whether it is
+      # set and how long it is — never the value, and never the placeholder check
+      # result in a form that reveals it.
+      - name: Verify the injection landed
+        env:
+          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+          BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
+                    "$APP/Info.plist" 2>/dev/null || echo "")
+
+          if [ -z "${TELEMETRY_DECK_APP_ID:-}" ]; then
+            if [ -n "$BAKED" ]; then
+              echo "::error title=Unexpected ID::No secret was provided, but the built app carries a non-empty TelemetryDeckAppID. Something is injecting an ID outside this workflow."
+              exit 1
+            fi
+            echo "OK: no secret set, and the app is dormant (empty TelemetryDeckAppID)."
+            exit 0
+          fi
+
+          if [ -z "$BAKED" ]; then
+            echo "::error title=Injection failed::A secret was provided but the built app's TelemetryDeckAppID is empty — the xcodebuild override did not take."
+            exit 1
+          fi
+          if [ "$BAKED" = "00000000-0000-0000-0000-000000000000" ]; then
+            echo "::error title=Placeholder ID::The built app carries the all-zeros placeholder from Local.xcconfig.example, not a real App ID."
+            exit 1
+          fi
+          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID" ]; then
+            echo "::error title=Mismatch::The built app's TelemetryDeckAppID does not match the secret."
+            exit 1
+          fi
+          echo "OK: injection verified (${#BAKED} chars, matches the secret)."
+
+      # Runs even on failure, so a build that dies mid-way cannot leave the ID
+      # sitting on the runner for a later step (or a rerun) to pick up. The runner
+      # is ephemeral, so this is hygiene rather than a fix for a real exposure —
+      # but the file has no reason to outlive the compile.
+      - name: Remove the local telemetry config
+        if: always()
+        run: rm -f ios/Config/Local.xcconfig
+
+      # NOTE ON THE ARTIFACT: the built .app necessarily CONTAINS the App ID in its
+      # Info.plist — that is what shipping telemetry means, and it is extractable
+      # from any release IPA with `strings`. Anyone who can read this repo can
+      # download the artifact, so this is not a new exposure beyond the shipped
+      # app, but it is worth knowing before widening artifact access.
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: FerretScan-Release-unsigned
+          path: ios/DerivedData/Build/Products/Release-iphoneos/FerretScan.app
+          retention-days: 14
+          if-no-files-found: error

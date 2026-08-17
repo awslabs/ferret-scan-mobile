@@ -1,0 +1,36 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Keeps the SHA-pinned GitHub Actions current.
+#
+# WHY THIS IS NOT OPTIONAL
+#
+# Every `uses:` in .github/ is pinned to a full commit SHA rather than a floating
+# major tag, because a tag is mutable: whoever controls the action's repo can
+# repoint `v4` at new code, and that code runs in a job holding this repo's
+# contents and secrets (CWE-1395). A SHA cannot be repointed.
+#
+# The cost of pinning is that a pin never moves on its own — including past a
+# security fix in the action itself. Pinning WITHOUT an updater is a worse posture
+# than floating tags, just on a slower clock: it looks locked down while quietly
+# aging. This file is the other half of that trade. Do not remove it while the
+# pins remain.
+#
+# Reviewing a bump: the diff shows a SHA change and a version comment. Confirm the
+# new SHA actually belongs to the tag in the comment
+# (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`) before merging — the comment
+# is a convenience, not a guarantee, and it is the only human-readable part.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/" # covers .github/workflows/** AND .github/actions/**
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      # One PR for all of them: these move together in practice and each bump is a
+      # SHA swap with nothing to review in isolation. Separate PRs for a routine
+      # actions/checkout patch is how this gets switched off.
+      actions:
+        patterns: ["*"]

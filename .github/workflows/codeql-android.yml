@@ -106,7 +106,7 @@ jobs:
       # Node.js 24", so the older major codeql.yml uses is already running on a
       # runtime it does not declare. codeql.yml wants the same bump.
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installs the JDK/Go/Android toolchain and builds android/libs/mobile.aar.
       # Placed BEFORE `codeql init` on purpose: the AAR step is a Go build, and
@@ -117,7 +117,7 @@ jobs:
         uses: ./.github/actions/setup-android-build
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           languages: java-kotlin
           build-mode: manual
@@ -149,6 +149,6 @@ jobs:
             :app:compileDebugUnitTestKotlin
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           category: "/language:java-kotlin"

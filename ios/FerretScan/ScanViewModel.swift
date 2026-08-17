@@ -121,7 +121,12 @@ final class ScanViewModel: ObservableObject {
         .from(hasScanned: hasScanned, high: totalHigh, medium: totalMedium, low: totalLow)
     }
 
-    var folderName: String { folder?.lastPathComponent ?? "No folder selected" }
+    /// The picked folder's name, neutralized for display. This one property is the
+    /// source for the whole folder-name fan-out — the scan header, the empty-state
+    /// copy, the PDF report's "Folder:" line, and (via InsightsStore.recordScan)
+    /// every PERSISTED scan record shown in Home and Insights. Sanitizing here
+    /// covers all of them, including the records already on their way to disk.
+    var folderName: String { folder?.lastPathComponent.displaySafe ?? "No folder selected" }
     var hasFolder: Bool { folder != nil }
 
     /// Remove every scratch copy this app has materialized (the `scan-<UUID>`
@@ -406,7 +411,7 @@ final class ScanViewModel: ObservableObject {
                 }.value
                 switch outcome {
                 case .scanned(let r0):
-                    let r = FileFindings(path: path, name: (path as NSString).lastPathComponent,
+                    let r = FileFindings(path: path, name: path.displaySafeFileName,
                                          findingCount: r0.findingCount, high: r0.high, medium: r0.medium,
                                          low: r0.low, incomplete: r0.incomplete, error: r0.error,
                                          findings: r0.findings)
@@ -417,7 +422,7 @@ final class ScanViewModel: ObservableObject {
                     // so it surfaces in the Skipped list + the partial-results state.
                     let ext = "." + (path as NSString).pathExtension
                     unreadable.append(SkippedFile(
-                        path: path, name: (path as NSString).lastPathComponent,
+                        path: path, name: path.displaySafeFileName,
                         ext: ext, size: 0, sizeHuman: "", reason: "Could not be read"))
                 }
                 done += 1

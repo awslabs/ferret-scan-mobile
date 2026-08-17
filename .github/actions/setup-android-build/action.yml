@@ -50,7 +50,7 @@ runs:
   using: composite
   steps:
     - name: Set up JDK ${{ inputs.java-version }}
-      uses: actions/setup-java@v5
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
         distribution: corretto
         java-version: ${{ inputs.java-version }}
@@ -61,13 +61,13 @@ runs:
 
     # node24, for the same reason as checkout above.
     - name: Set up Go
-      uses: actions/setup-go@v7
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: go.mod
         cache: true
 
     - name: Set up the Android SDK
-      uses: android-actions/setup-android@v4
+      uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
       with:
         # compileSdk/targetSdk = 36 (android/app/build.gradle.kts). Anything else AGP
         # needs it downloads itself — setup-android accepts the SDK licenses, which is
