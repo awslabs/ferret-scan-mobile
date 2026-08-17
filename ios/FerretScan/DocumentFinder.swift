@@ -107,11 +107,16 @@ enum DocumentFinder {
         result.skipped = obj["skipped"] as? Int ?? 0
         if let e = obj["error"] as? String, !e.isEmpty { result.fatalError = e }
 
+        // `name` is the ONE untrusted string here — it comes from whoever wrote the
+        // file, and every screen renders it. `.displaySafe` strips bidi/zero-width
+        // spoofing at this boundary so no downstream view has to remember to.
+        // `path` is deliberately left raw: it is a filesystem key (dictionary
+        // lookups, scan targets), not display text.
         if let docs = obj["documents"] as? [[String: Any]] {
             result.documents = docs.map { d in
                 FoundDocument(
                     path: d["path"] as? String ?? "",
-                    name: d["name"] as? String ?? "",
+                    name: (d["name"] as? String ?? "").displaySafe,
                     ext: d["ext"] as? String ?? "",
                     size: (d["size"] as? NSNumber)?.int64Value ?? 0,
                     sizeHuman: d["sizeHuman"] as? String ?? ""
@@ -122,7 +127,7 @@ enum DocumentFinder {
             result.skippedFiles = skipped.map { s in
                 SkippedFile(
                     path: s["path"] as? String ?? "",
-                    name: s["name"] as? String ?? "",
+                    name: (s["name"] as? String ?? "").displaySafe,
                     ext: s["ext"] as? String ?? "",
                     size: (s["size"] as? NSNumber)?.int64Value ?? 0,
                     sizeHuman: s["sizeHuman"] as? String ?? "",
