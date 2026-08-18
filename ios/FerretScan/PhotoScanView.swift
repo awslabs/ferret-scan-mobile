@@ -104,45 +104,28 @@ struct PhotoScanContent: View {
         }
     }
 
-    /// Scan-wide AI second opinion. Three states, none of them invisible:
-    /// values revealed -> the real control; nothing revealed yet -> the control
-    /// plus its prerequisite (revealing is the explicit step that lets the model
-    /// see a value at all); capability missing -> the reason why.
+    /// Scan-wide AI second opinion, shown ONLY while values are revealed.
+    ///
+    /// The reveal gate is the rule the whole app follows (iOS included): the model
+    /// may only ever see values the user has explicitly revealed, so the control
+    /// appears on reveal and disappears again when values are hidden. An earlier
+    /// attempt at making this discoverable put a always-visible row here whose
+    /// action performed the reveal — that inverted the gate, unmasking values as a
+    /// side effect of asking for an AI check. Discoverability comes from the
+    /// toolbar's Reveal All instead, which is the explicit, honest step.
     @ViewBuilder
     private var aiSection: some View {
-        if totalFindings > 0 {
+        if totalFindings > 0 && revealedFindingCount > 0 {
             Section {
                 if scanner.capabilityAvailable {
-                    if revealedFindingCount > 0 {
-                        AIDoubleCheckRow(
-                            checkedCount: aiCheckedCount,
-                            totalCount: revealedFindingCount,
-                            isVerifying: scanner.isVerifyingAI,
-                            undoNoun: "scan",
-                            onCheck: verifyEverythingWithAI,
-                            onUndo: undoAllAIVerdicts,
-                            progress: scanner.aiProgress)
-                    } else {
-                        Button(action: revealEverything) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "sparkles")
-                                    .foregroundStyle(.tint)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Double-check with AI")
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(.primary)
-                                    Text("The AI only sees values you have revealed. Reveal them to run the on-device check.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer()
-                                if isRevealingAll { ProgressView() }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("AINeedsReveal")
-                    }
+                    AIDoubleCheckRow(
+                        checkedCount: aiCheckedCount,
+                        totalCount: revealedFindingCount,
+                        isVerifying: scanner.isVerifyingAI,
+                        undoNoun: "scan",
+                        onCheck: verifyEverythingWithAI,
+                        onUndo: undoAllAIVerdicts,
+                        progress: scanner.aiProgress)
                 } else if scanner.aiEnabledInSettings {
                     AIUnavailableNote(capability: scanner.aiCapability)
                 }
@@ -332,6 +315,23 @@ struct PhotoScanContent: View {
                 // Only surface the dashboard when there's something to show; a clean
                 // scan stays on the results list ("No sensitive data found").
                 #if os(iOS)
+                #if DEBUG
+                // -openFirstPhoto (+ -revealPhotos) on iOS as well, so a PARITY test
+                // can reach the photo detail deterministically on both platforms.
+                // This hook existed only in the macOS branch, which made the shared
+                // suite fail on iOS for a reason unrelated to the rule under test.
+                if LaunchOptions.openFirstPhoto, let first = scanner.results.first {
+                    if LaunchOptions.revealPhotos {
+                        Task {
+                            await scanner.revealAll(first)
+                            viewingPhoto = first
+                        }
+                    } else {
+                        viewingPhoto = first
+                    }
+                    return   // don't also auto-present the dashboard over it
+                }
+                #endif
                 // iOS: present as a full-screen cover (not a nested sheet — those
                 // conflict with this view's own sheet presentation). Its Done
                 // returns here to the photo results so the user can scan more.
@@ -672,6 +672,16 @@ private struct PhotoResultSection: View {
     var onOpen: () -> Void
 
     @State private var isRevealing = false
+    /// Which findings are expanded, owned HERE rather than inside each row: a
+    /// row's own @State is discarded whenever the enclosing List restructures
+    /// (the AI section appearing, a reveal landing), which is what made an
+    /// expansion jump to the neighbouring entry.
+    @State private var expandedIDs: Set<String> = []
+
+    private func expansionBinding(_ photo: PhotoResult, _ finding: Finding) -> Binding<Bool> {
+        Binding(get: { expandedIDs.contains(finding.id) },
+                set: { if $0 { expandedIDs.insert(finding.id) } else { expandedIDs.remove(finding.id) } })
+    }
 
     private var allShown: Bool {
         (scanner.shownByPhoto[photo.id]?.count ?? 0) == photo.findings.findings.count
@@ -743,7 +753,12 @@ private struct PhotoResultSection: View {
             }
             #endif
 
-            ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
+            // Identity is the FINDING, not its position: with `id: \.offset` the
+            // rows were identified by index, so any restructuring of the list (the
+            // AI section appearing, a reveal, a low-confidence filter change)
+            // re-attached a row's state to its NEIGHBOUR — expanding one entry
+            // visibly expanded the one below it. Matches FileFindingsView.
+            ForEach(Array(photo.findings.findings.enumerated()), id: \.element.id) { index, masked in
                 // Show the revealed value for this row only if it's toggled on.
                 let shown = scanner.shownFinding(photo, index: index)
                 let verdict = scanner.aiVerdict(photo, index: index)
@@ -752,7 +767,12 @@ private struct PhotoResultSection: View {
                            aiUnchecked: scanner.aiIsUnchecked(photo, index: index),
                            onUndoAI: verdict != nil ? { scanner.clearAIVerdict(photo, index: index) } : nil,
                            onRequestReveal: { revealOne(index) },
-                           onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil)
+                           onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil,
+                           // Expansion owned by the PARENT (same reason as
+                           // AllFindingsView): row-local @State is wiped when the
+                           // List restructures, which silently moved/collapsed it.
+                           externalExpanded: expansionBinding(photo, masked))
+                    .accessibilityIdentifier("PhotoFinding_\(photo.label)_\(index)")
             }
         } header: {
             // Top-level reveal/hide ALL for this photo.
@@ -803,6 +823,8 @@ private struct PhotoDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scale: CGFloat = 1
     @State private var isRevealing = false
+    /// Expansion owned here, not per row — see PhotoResultSection.expandedIDs.
+    @State private var expandedIDs: Set<String> = []
 
     private var reveal: Bool { scanner.anyShown(photo) }
 
@@ -898,7 +920,7 @@ private struct PhotoDetailView: View {
                 // expandable Value / Line / Assessment / "Why this was flagged"
                 // detail — and the AI second-opinion card with Undo — are identical.
                 Section {
-                    ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
+                    ForEach(Array(photo.findings.findings.enumerated()), id: \.element.id) { index, masked in
                         let shown = scanner.shownFinding(photo, index: index)
                         let verdict = scanner.aiVerdict(photo, index: index)
                         FindingRow(finding: shown ?? masked, reveal: shown != nil,
@@ -906,7 +928,11 @@ private struct PhotoDetailView: View {
                                    aiUnchecked: scanner.aiIsUnchecked(photo, index: index),
                                    onUndoAI: verdict != nil ? { scanner.clearAIVerdict(photo, index: index) } : nil,
                                    onRequestReveal: { revealOne(index) },
-                                   onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil)
+                                   onRequestHide: shown != nil ? { scanner.hideOne(photo, index: index) } : nil,
+                                   externalExpanded: Binding(
+                                       get: { expandedIDs.contains(masked.id) },
+                                       set: { if $0 { expandedIDs.insert(masked.id) }
+                                              else { expandedIDs.remove(masked.id) } }))
                     }
                 } header: {
                     Text(pluralized(photo.findings.findingCount, "finding"))
@@ -917,6 +943,7 @@ private struct PhotoDetailView: View {
                 }
             }
             .ferretListStyle()
+            .accessibilityIdentifier("PhotoDetail")
             .navigationTitle(photo.label)
             .ferretInlineTitle()
             .toolbar {

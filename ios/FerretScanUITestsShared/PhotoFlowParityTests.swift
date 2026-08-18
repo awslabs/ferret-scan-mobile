@@ -1,0 +1,133 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import XCTest
+
+/// Behavioural invariants for the photo flow that MUST hold identically on iOS and
+/// macOS. This file is compiled into both UI-test targets, so each assertion runs
+/// twice — once per app — from a single definition.
+///
+/// Each test names the rule it protects, because these were all learned from a
+/// divergence that shipped: a control that existed on one platform only, a privacy
+/// gate honoured in one place and not the other.
+final class PhotoFlowParityTests: FerretParityUITestCase {
+
+    // MARK: - The reveal gate
+
+    /// RULE: the on-device AI may only ever see values the user has explicitly
+    /// revealed. So the AI control appears on reveal and is ABSENT before it —
+    /// never a control whose own action performs the reveal, which would unmask
+    /// values as a side effect of asking for an AI check.
+    func testAIControlIsAbsentUntilValuesAreRevealed() {
+        let app = launchSeededPhotos(["-aiStub"])
+        XCTAssertTrue(reachPhotoResults(app), "photo results should be reachable")
+        XCTAssertFalse(app.descendants(matching: .any)["AIDoubleCheck"].exists,
+                       "the AI control must not be offered while every value is masked")
+    }
+
+    /// RULE (the other half): revealing exposes the AI control, and hiding again
+    /// removes it. "Only shows on reveal, disappears if we do not reveal."
+    func testAIControlFollowsTheRevealState() {
+        let app = launchSeededPhotos(["-aiStub"])
+        XCTAssertTrue(reachPhotoResults(app), "photo results should be reachable")
+
+        let reveal = app.buttons["Reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20), "Reveal control missing")
+        reveal.activateElement()
+
+        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 30), "revealing must expose the AI control")
+
+        // Toggle back to hidden — the same button is now Hide All.
+        app.buttons["Reveal"].firstMatch.activateElement()
+        var vanished = false
+        for _ in 0..<20 where !vanished {
+            if !app.descendants(matching: .any)["AIDoubleCheck"].exists { vanished = true; break }
+            usleep(300_000)
+        }
+        XCTAssertTrue(vanished, "hiding values again must withdraw the AI control")
+    }
+
+    /// RULE: the source photo is a picture OF the sensitive text, so it is withheld
+    /// until values are revealed — on every platform.
+    func testSourcePhotoIsWithheldUntilRevealed() {
+        // -openFirstPhoto is implemented on BOTH platforms, so the detail is reached
+        // deterministically. Driving it by clicking the row proved flaky under
+        // full-suite load (a swallowed click is indistinguishable from a broken
+        // rule), and the click path is covered by the per-platform suites.
+        let app = launchSeededPhotos(["-openFirstPhoto"])
+        let detail = app.descendants(matching: .any)["PhotoDetail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 40),
+                      "the photo detail should open")
+        let hidden = app.descendants(matching: .any)["PhotoHidden"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 30),
+                      "the photo must be withheld while its values are masked")
+    }
+
+    // MARK: - Row behaviour
+
+    /// RULE: expanding one finding must expand THAT finding. Positional row
+    /// identity plus row-local expansion state meant any list restructuring
+    /// re-attached the state to the neighbouring row, so expanding an entry
+    /// visibly expanded the one below it (reported against the phone ending 0143).
+    ///
+    /// The discriminating signal is the NEIGHBOUR's position, not the clicked
+    /// row's: expanding row 0 must push row 1 DOWN. If the expansion lands on row 1
+    /// instead, row 1 stays exactly where it was (and row 2 moves) — and the
+    /// clicked row is unmoved in BOTH cases, which is why asserting on it proves
+    /// nothing.
+    func testExpandingAFindingDoesNotExpandItsNeighbour() throws {
+        let app = launchSeededPhotos()
+        XCTAssertTrue(reachPhotoResults(app), "photo results should be reachable")
+
+        // Address rows by identifier so the test does not depend on WHICH detectors
+        // fired — a low-confidence filter can remove any given finding, and an
+        // earlier version of this test silently SKIPPED because of exactly that.
+        let rows = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "PhotoFinding_"))
+        XCTAssertTrue(rows.element(boundBy: 0).waitForExistence(timeout: 30),
+                      "the seeded scan should list finding rows")
+        XCTAssertGreaterThanOrEqual(rows.count, 2,
+                                    "this test needs two adjacent finding rows to compare")
+
+        let first = rows.element(boundBy: 0)
+        let second = rows.element(boundBy: 1)
+        let secondYBefore = second.frame.minY
+        XCTAssertGreaterThan(secondYBefore, 0, "the neighbour row should be laid out")
+
+        // A DisclosureGroup toggles from its disclosure control, not from the row
+        // body — clicking the row does nothing, which is why an earlier version of
+        // this test proved nothing in either direction.
+        #if os(macOS)
+        let toggle = app.disclosureTriangles.element(boundBy: 0)
+        #else
+        let toggle = first
+        #endif
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20), "no disclosure control found")
+        toggle.activateElement()
+
+        // Did anything expand at all? "Line" appears only inside expanded content.
+        // Distinguishing "nothing toggled" from "the wrong row toggled" matters:
+        // otherwise a click that misses the disclosure control looks identical to
+        // the bug this test exists for.
+        let expandedMarker = app.staticTexts["Line"].firstMatch
+        let didExpand = expandedMarker.waitForExistence(timeout: 10)
+        XCTAssertTrue(didExpand,
+                      "clicking the finding row did not expand anything — the test could not exercise the rule")
+
+        // Wait for the layout to settle, then require the NEIGHBOUR to have moved
+        // down — proof the clicked row is the one that grew.
+        var secondYAfter = secondYBefore
+        for _ in 0..<25 {
+            secondYAfter = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "PhotoFinding_")
+            ).element(boundBy: 1).frame.minY
+            if secondYAfter > secondYBefore + 1 { break }
+            usleep(200_000)
+        }
+        XCTAssertGreaterThan(secondYAfter, secondYBefore + 1,
+                             """
+                             Expanding the first finding must push its neighbour down.                              The neighbour did not move (before=\(secondYBefore)                              after=\(secondYAfter)), which means the expansion landed                              on the wrong row.
+                             """)
+    }
+}

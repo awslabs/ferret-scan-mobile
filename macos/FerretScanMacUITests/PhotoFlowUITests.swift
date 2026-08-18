@@ -22,8 +22,9 @@ final class PhotoFlowUITests: XCTestCase {
     /// out-of-process and can't be driven), landing on the Photos section.
     private func launch(_ extraArgs: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedPhotos", "-centerWindow"] + extraArgs
+        app.launchArguments = ["-seedPhotos"] + extraArgs
         app.launch()
+        app.activate()   // see FerretParityUITestCase: reveals require an active app
         return app
     }
 
@@ -121,18 +122,6 @@ final class PhotoFlowUITests: XCTestCase {
         attachWindow(app, "10_photo_shown_when_revealed")
     }
 
-    /// DISCOVERABILITY REGRESSION: the AI second opinion used to live only inside
-    /// a photo's detail, and only after revealing — so on the results list, where
-    /// the user actually lands, nothing mentioned AI at all and the feature read
-    /// as missing. It must be present on the LIST, stating its prerequisite.
-    func testResultsListShowsAIEntryPointBeforeRevealing() {
-        let app = launch(["-aiStub"])          // nothing revealed yet
-        let needsReveal = app.descendants(matching: .any)["AINeedsReveal"]
-        XCTAssertTrue(needsReveal.waitForExistence(timeout: 20),
-                      "the results list must offer the AI check and explain that values must be revealed")
-        attachWindow(app, "11_list_ai_needs_reveal")
-    }
-
     /// Once values are revealed, the list's AI entry point becomes the real
     /// scan-wide control.
     func testResultsListOffersAIOnceRevealed() {
@@ -149,9 +138,14 @@ final class PhotoFlowUITests: XCTestCase {
     /// With the capability missing, the list explains why rather than hiding it.
     func testResultsListExplainsUnavailableAI() {
         let app = launch(["-aiStubUnavailable"])
+        // The AI area is reveal-gated, so reveal before asserting on it — the
+        // explanation replaces the control, it does not bypass the gate.
+        let reveal = app.buttons["Reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 30), "Reveal control missing")
+        reveal.click()
         let note = app.descendants(matching: .any)["AIUnavailable"]
-        XCTAssertTrue(note.waitForExistence(timeout: 20),
-                      "an unavailable capability must be explained on the results list")
+        XCTAssertTrue(note.waitForExistence(timeout: 30),
+                      "an unavailable capability must be explained where the control would be")
         attachWindow(app, "13_list_ai_unavailable")
     }
 
