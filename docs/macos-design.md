@@ -310,12 +310,18 @@ replicate defect #1:** the green "No sensitive data" section is gated on
 the pinned engine — a `mobile-shared/scan.go` change, no engine bump; fixing
 it in shared code heals iOS in the same commit). Copy: the context-menu
 Copy Value / Copy Masked Value routes through `SecureClipboard` as on iOS —
-**and so must ⌘C**: `FindingRow`'s value text uses `.textSelection(.enabled)`,
-which on macOS makes a revealed value freely copyable via Edit ▸ Copy,
-silently bypassing the expiry guarantee (judge-verified against
-`Components/FindingRow.swift`). Fix: disable free-selection copy on the value
-row on macOS and intercept the responder-chain `copy(_:)` to route through
-`SecureClipboard`. The dormant `focusFindingID` deep-link gets wired
+**and so must ⌘C** — CLOSED. `FindingRow`'s value text used
+`.textSelection(.enabled)` unconditionally, so a revealed value was freely
+copyable via ⌘C / Edit ▸ Copy straight to `NSPasteboard`, with no expiry timer,
+no `changeCount` check and no terminate/launch reaper: the expiry guarantee was
+silently bypassed. Fixed by gating selectability on whether the raw value is
+showing (`ferretTextSelection(enabled: !showingRaw)`) — a MASKED value stays
+selectable, a revealed one is not, leaving the context-menu Copy as the only
+path for a secret. Chosen over intercepting the responder-chain `copy(_:)`
+because it removes the bypass entirely rather than racing it, and it applies to
+iOS too (selection there offers the same Copy callout). Pinned by
+`RevealedValueCopyPathTests`, which fails if a second unconditional
+`.textSelection(.enabled)` reappears. The dormant `focusFindingID` deep-link gets wired
 (All Findings / Dashboard drill-ins land on the exact finding, expanded) —
 convergence with shipped Android behavior, mechanism already complete.
 
@@ -604,7 +610,8 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
   `SecureClipboardMac` (changeCount race, terminate clear, launch reaper);
   `FileProtectionMac` perms; `EngineStdoutGuard` (corrupt-EXIF fixture ⇒ empty
   fd 1); occurrence invariant (`totalUniqueFindings >= currentExposure.total`);
-  bookmark round-trip across relaunch; ⌘C-interception test.
+  bookmark round-trip across relaunch; ⌘C-bypass test
+  (`RevealedValueCopyPathTests`, shipped).
 - **UI tests:** XCUITest works for macOS targets; port
   Navigation/Reveal/Grouping/AllFindings suites against the new chrome reusing
   the same `LaunchOptions` hooks and accessibility identifiers ('Reveal',

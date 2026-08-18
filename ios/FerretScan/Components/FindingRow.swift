@@ -62,7 +62,17 @@ struct FindingRow: View {
                         HStack(spacing: 6) {
                             Text(showingRaw ? finding.matchText : finding.masked)
                                 .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
+                                // Selection is allowed for a MASKED value but not a
+                                // revealed one. Selectable text is copyable with
+                                // Cmd-C / Edit > Copy, which goes straight to the
+                                // system pasteboard and bypasses SecureClipboard —
+                                // so a real secret would be copied with no expiry
+                                // timer, no changeCount check, and no terminate or
+                                // launch reaper to clear it. The context-menu Copy
+                                // below is the only path for a revealed value, and
+                                // it enforces all of that (docs/macos-design.md
+                                // §2.4 lists this interception as must-fix).
+                                .ferretTextSelection(enabled: !showingRaw)
                                 .foregroundStyle(showingRaw ? .primary : .secondary)
                             // Reveal asked but value not materialized yet: show a small
                             // spinner so an in-flight reveal isn't invisible.
@@ -89,7 +99,15 @@ struct FindingRow: View {
                             Label(hasRaw ? "Copy Value" : "Copy Masked Value",
                                   systemImage: "doc.on.doc")
                         }
+                        .accessibilityIdentifier("CopyValue")
                     }
+                    #if os(macOS)
+                    // Selection is off for a revealed value (see above), so say where
+                    // Copy lives instead of leaving it looking uncopyable.
+                    .help(showingRaw
+                          ? "Right-click to copy this value — it is cleared from the clipboard automatically"
+                          : "Click to reveal the value")
+                    #endif
                 } label: {
                     Text(showingRaw ? "Value" : "Hidden")
                 }
@@ -152,5 +170,18 @@ struct FindingRow: View {
             }
         }
         .onAppear { if startExpanded { expansion.wrappedValue = true } }
+    }
+}
+
+private extension View {
+    /// `.textSelection(.enabled)` and `.textSelection(.disabled)` have DIFFERENT
+    /// types, so they cannot be chosen with a ternary — branch on the view.
+    @ViewBuilder
+    func ferretTextSelection(enabled: Bool) -> some View {
+        if enabled {
+            self.textSelection(.enabled)
+        } else {
+            self.textSelection(.disabled)
+        }
     }
 }

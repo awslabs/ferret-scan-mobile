@@ -394,6 +394,15 @@ struct PhotoScanContent: View {
                 PhotoDetailView(photo: photo, scanner: scanner)
             }
             #else
+            // Accept dropped images ANYWHERE on the photo surface, not only on the
+            // pre-scan empty state: the folder scan accepts a drop across its whole
+            // surface, and after the first scan this was the only door that closed.
+            .dropDestination(for: URL.self) { urls, _ in
+                let images = urls.filter { isImageFile($0) }
+                guard !images.isEmpty else { return false }
+                configureAndScan(fileURLs: images)
+                return true
+            }
             // macOS: a photo's findings + source image are a PUSHED destination
             // (in-window, back button) — the same navigation model the folder scan
             // uses for FileFindingsView, instead of a nested sheet.
