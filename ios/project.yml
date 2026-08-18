@@ -182,6 +182,9 @@ targets:
     platform: iOS
     sources:
       - path: FerretScanUITests
+      # Parity suite: one definition, asserted against BOTH apps (see
+      # FerretParityUITestCase). Keep this in sync with FerretScanMacUITests.
+      - path: FerretScanUITestsShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.uitests
@@ -298,6 +301,9 @@ targets:
     platform: macOS
     sources:
       - path: ../macos/FerretScanMacUITests
+      # The SAME parity suite the iOS UI target compiles — a shared invariant
+      # fails on whichever platform breaks it.
+      - path: FerretScanUITestsShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.mac.uitests

@@ -154,14 +154,4 @@ final class PhotoScanUITests: XCTestCase {
                       "the photo must be withheld until values are revealed on iOS too")
     }
 
-    /// DISCOVERABILITY (shared with macOS): the AI second opinion is offered on the
-    /// results list and states its prerequisite, instead of existing only inside a
-    /// photo detail. Uses -aiStub so it does not depend on Apple Intelligence.
-    func testResultsListOffersAIEntryPointOnIOS() {
-        let app = launchSeeded(["-aiStub"])
-        dismissAutoDashboard(app)
-        let needsReveal = app.descendants(matching: .any)["AINeedsReveal"].firstMatch
-        XCTAssertTrue(needsReveal.waitForExistence(timeout: 30),
-                      "the iOS results list must offer the AI check and explain the reveal prerequisite")
-    }
 }

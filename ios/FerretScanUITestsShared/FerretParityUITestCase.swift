@@ -1,0 +1,78 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import XCTest
+
+/// Base class for PARITY UI tests: one source file, compiled into BOTH the iOS
+/// and macOS UI-test targets, so a behavioural invariant is asserted against both
+/// apps from a single definition.
+///
+/// Why this exists: the SwiftUI views are shared, but the two shells are not, so
+/// the app kept diverging in ways only manual testing caught — a control that
+/// silently disappears on macOS (a sheet renders no toolbar), a rule that holds on
+/// iOS but was never written down anywhere executable. Per-platform UI suites
+/// don't help, because the divergence is exactly what nobody remembered to write
+/// twice. An invariant added here fails on whichever platform breaks it.
+///
+/// Only PLATFORM-NEUTRAL behaviour belongs in a subclass of this. Deliberate
+/// divergences (iOS auto-presents the photo Dashboard; macOS does not, because
+/// stacked windows were the complaint) are absorbed by the hooks below rather
+/// than asserted, so a justified difference doesn't masquerade as a failure.
+///
+/// A parity test must reach its state through the REAL user path, never a
+/// platform-specific debug hook. The first run of this suite failed on iOS purely
+/// because `-openFirstPhoto` was implemented in the macOS branch alone — which
+/// said nothing about the invariant under test. `-seedPhotos` is the one allowed
+/// exception: it exists on both platforms and stands in for the out-of-process
+/// system photo picker, which XCUITest cannot drive.
+class FerretParityUITestCase: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    /// Launch with the seeded photo results.
+    ///
+    /// Deliberately NOT passing `-centerWindow`: it repositions the window shortly
+    /// after launch, which destabilises the automation session under full-suite
+    /// load (tests that pass individually then fail in the suite). It exists for
+    /// manual screenshot work, not for the test path.
+    func launchSeededPhotos(_ extraArgs: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedPhotos"] + extraArgs
+        app.launch()
+        // The app MUST be frontmost: `ensureRevealed` deliberately discards a reveal
+        // that resolves while the scene is inactive (so a backgrounded app never
+        // caches raw values), and clicks on a non-active window may be ignored.
+        // Without this, reveal-dependent tests fail intermittently in a full suite
+        // purely because focus moved — a test artefact, not a product fault.
+        app.activate()
+        return app
+    }
+
+    /// Reach the photo RESULTS list, absorbing the one justified divergence: iOS
+    /// auto-presents the photo Dashboard when a scan completes, macOS deliberately
+    /// does not (it lands on the results, like the file scan does).
+    @discardableResult
+    func reachPhotoResults(_ app: XCUIApplication) -> Bool {
+        #if os(iOS)
+        let dashboard = app.navigationBars["Dashboard"]
+        if dashboard.waitForExistence(timeout: 30) {
+            app.buttons["Done"].firstMatch.tap()
+        }
+        #endif
+        return app.buttons["Reveal"].waitForExistence(timeout: 30)
+    }
+}
+
+extension XCUIElement {
+    /// Pointer-neutral activation: click on a Mac, tap on a phone.
+    func activateElement() {
+        #if os(macOS)
+        click()
+        #else
+        tap()
+        #endif
+    }
+}
