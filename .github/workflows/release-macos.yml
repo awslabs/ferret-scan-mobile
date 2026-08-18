@@ -25,8 +25,23 @@
 # point, and it VERIFIES the App ID actually reached the built app.
 #
 # Absent secret is not an error (dormant build + a warning), exactly like iOS.
+#
 # NOT DONE HERE: Developer ID signing + notarization (needs a certificate in
 # secrets). This builds Release to prove injection and catch Release-only breakage.
+#
+# WHAT THAT MEANS FOR A TESTER, measured rather than assumed. The artifact is
+# ad-hoc signed (CODE_SIGN_IDENTITY "-", TeamIdentifier not set), so a download
+# carries com.apple.quarantine and Gatekeeper REJECTS it:
+#     spctl -a -t exec FerretScanMac.app   ->  rejected
+#     xcrun stapler validate ...           ->  no ticket stapled
+# It runs fine once the quarantine flag is removed, which is the documented step
+# for internal testing (verified end to end):
+#     xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+#     open /path/to/FerretScanMac.app
+# Sandbox, entitlements and telemetry all work under ad-hoc signing — only
+# Gatekeeper's download check is at stake. Do NOT hand this build to anyone outside
+# the testing group: asking a user to strip quarantine is exactly the habit
+# notarization exists to prevent.
 
 name: macOS Release Build
 

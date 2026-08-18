@@ -1,0 +1,228 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# iOS + macOS unit tests, and the Go facade tests.
+#
+# WHY THIS EXISTS
+#
+# Nothing ran them. `tests-android.yml` covers the Android suite, `codeql.yml`
+# only analyses, and both release lanes stop at `xcodebuild build` — so ~300
+# Swift tests and the mobile-shared Go tests executed only when a human
+# remembered to, on one machine. That is how the two defects this lane was added
+# alongside reached the branch: an engine bump moved a PII-bearing log line from
+# stdout to stderr and out from under its mitigation, and a shared view claimed a
+# file was clean when the scan had not finished. Both were caught by tests that
+# existed and were not being run.
+#
+# WHAT RUNS, AND WHAT DELIBERATELY DOES NOT
+#
+# Unit tests only: `FerretScanTests` (iOS) and `FerretScanMacTests` (macOS, which
+# also compiles the shared iOS suite — that is the GOOS=ios build-tag canary), plus
+# `go test ./mobile-shared/`.
+#
+# The UI suites (`FerretScanUITests`, `FerretScanMacUITests`, and the shared parity
+# suite) are EXCLUDED, on purpose:
+#   - macOS UI tests need the TCC/Accessibility grant this repo's design doc files
+#     under P5 ("CI TCC for macOS UI tests"), which a hosted runner does not have.
+#   - They need an idle GUI. Locally they fail when a human is using the app at the
+#     same time — clicks stop landing and AX snapshots go stale — so on a shared
+#     runner they would be a flaky gate, and a flaky gate teaches people to ignore
+#     red. Add them behind the TCC work, not before it.
+# The reveal-dependent tests are the sharpest case: the app DISCARDS a reveal that
+# resolves while it is inactive (so a backgrounded app never caches raw values), so
+# losing focus alone fails them. That is correct product behaviour, not a bug to
+# work around in CI.
+#
+# COST
+#
+# The setup dominates: `gomobile bind` compiles the engine per platform. Both are
+# cached on `go.sum` + `mobile-shared/**/*.go`, the same keys the release lanes
+# use, so a normal PR restores them and spends its time on the tests. The two
+# platforms are separate jobs so they run concurrently and either can fail alone.
+#
+# The RealOnDeviceAITests exercise Apple Foundation Models and self-skip via
+# XCTSkipUnless when Apple Intelligence is unavailable, which is the case on a
+# hosted runner — they skip rather than fail. Same for anything gated on macOS 26.
+
+name: Apple Unit Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Superseded PR runs are cancelled; pushes to main always finish so main's test
+  # result is never left missing. Same shape as tests-android.yml, distinct group.
+  group: apple-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go-tests:
+    name: Go facade tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # No gomobile needed: these are ordinary Go tests against mobile-shared,
+      # including the I-9 leak-surface tripwire that says whether the engine still
+      # writes a file path to a log fd, and on which one.
+      - name: go test
+        run: |
+          set -euo pipefail
+          go vet ./mobile-shared/
+          go test ./mobile-shared/ -count=1
+
+  apple-tests:
+    name: Unit tests (${{ matrix.platform }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: iOS
+            bind: ios
+            framework_dir: build-ios
+            scheme: FerretScan
+            only_testing: FerretScanTests
+            destination: ""   # resolved at runtime; see "Pick a simulator"
+          - platform: macOS
+            bind: macos
+            framework_dir: build-macos
+            scheme: FerretScanMac
+            only_testing: FerretScanMacTests
+            destination: platform=macOS
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache gomobile binaries
+        id: cache-gomobile
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: gomobile-${{ runner.os }}-${{ hashFiles('go.mod') }}
+
+      - name: Install gomobile
+        if: steps.cache-gomobile.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          MOBILE_VER=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          echo "x/mobile version: $MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gomobile@${MOBILE_VER}"
+          go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VER}"
+
+      - name: Put Go bin on PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Same cache key shape as the release lanes, so a PR that has already built a
+      # release artifact for this commit reuses that framework instead of rebuilding.
+      - name: Cache Mobile.xcframework (${{ matrix.platform }})
+        id: cache-framework
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.framework_dir }}
+          key: xcframework-${{ matrix.bind }}-${{ runner.os }}-${{ hashFiles('go.sum', 'mobile-shared/**/*.go') }}
+
+      - name: Build the gomobile framework (${{ matrix.platform }})
+        if: steps.cache-framework.outputs.cache-hit != 'true'
+        run: ./scripts/bind.sh ${{ matrix.bind }}
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      # The project is generated, not committed, so a new test file only joins its
+      # target after this runs — a real trap: a build can "succeed" while silently
+      # omitting a file that was never added.
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      # A hardcoded simulator NAME is a time bomb: the runner image's Xcode decides
+      # which devices exist, and the name that works today disappears on the next
+      # image bump (this already failed locally — "iPhone 16 Pro" was not installed).
+      # Resolve the first available iPhone by UDID instead.
+      - name: Pick a simulator
+        if: matrix.platform == 'iOS'
+        run: |
+          set -euo pipefail
+          LINE=$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPhone" | head -1)
+          if [ -z "$LINE" ]; then
+            echo "::error::no iPhone simulator available on this runner"
+            xcrun simctl list devices available | head -40
+            exit 1
+          fi
+          UDID=$(printf '%s' "$LINE" | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/')
+          NAME=$(printf '%s' "$LINE" | sed -E 's/^[[:space:]]*//; s/ \(.*//')
+          echo "Using simulator: $NAME ($UDID)"
+          echo "TEST_DESTINATION=platform=iOS Simulator,id=$UDID" >> "$GITHUB_ENV"
+
+      - name: Set the macOS destination
+        if: matrix.platform == 'macOS'
+        run: echo "TEST_DESTINATION=platform=macOS" >> "$GITHUB_ENV"
+
+      # Telemetry stays DORMANT here: no App ID is injected, so the SDK is never
+      # initialized and no connection is attempted. Deliberate — a test run must not
+      # emit events, and injecting a secret into a PR-triggered job would expose it
+      # to forks anyway.
+      - name: Run unit tests (${{ matrix.only_testing }})
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild \
+            -project FerretScan.xcodeproj \
+            -scheme "${{ matrix.scheme }}" \
+            -configuration Debug \
+            -destination "$TEST_DESTINATION" \
+            -derivedDataPath DerivedDataCI \
+            -only-testing:"${{ matrix.only_testing }}" \
+            -resultBundlePath TestResults.xcresult \
+            test 2>&1 | tee xcodebuild-test.log | \
+            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:" || true
+          # `tee` through a pipeline hides xcodebuild's status, so read the log
+          # instead of trusting the exit code of the last command in the pipe.
+          if ! grep -q "TEST SUCCEEDED" xcodebuild-test.log; then
+            echo "::error::xcodebuild reported failure for ${{ matrix.only_testing }}"
+            grep -E " error: |XCTAssert.* failed|Test Case .* failed" xcodebuild-test.log | head -40
+            exit 1
+          fi
+
+      - name: Summarise
+        if: always()
+        run: |
+          set -euo pipefail
+          cd ios
+          PASSED=$(grep -cE "Test Case .* passed" xcodebuild-test.log || true)
+          FAILED=$(grep -cE "Test Case .* failed" xcodebuild-test.log || true)
+          SKIPPED=$(grep -cE "was skipped|skipped \(" xcodebuild-test.log || true)
+          printf '### %s unit tests\n\n- passed: %s\n- failed: %s\n- skipped: %s\n' \
+            "${{ matrix.platform }}" "$PASSED" "$FAILED" "$SKIPPED" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the result bundle on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: TestResults-${{ matrix.platform }}
+          path: ios/TestResults.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
