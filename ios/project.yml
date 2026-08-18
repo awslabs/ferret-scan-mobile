@@ -226,7 +226,14 @@ targets:
         GENERATE_INFOPLIST_FILE: "NO"
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Default/Debug entitlements ship WITHOUT network.client (dev builds can't
+        # send off-device); Release adds it for the anonymous-telemetry lane
+        # (docs/macos-design.md §6). Telemetry stays dormant either way until an
+        # App ID is injected (same gate as iOS).
         CODE_SIGN_ENTITLEMENTS: ../macos/FerretScanMac/FerretScanMac.entitlements
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: ../macos/FerretScanMac/FerretScanMac.Release.entitlements
     preBuildScripts:
       - name: "Inject Engine SHA"
         script: |
