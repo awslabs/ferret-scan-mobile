@@ -578,6 +578,20 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 
 ## 9. Phased plan (1 engineer, ~11–13 weeks)
 
+> **Implementation status (2026-08-18).** P0–P4 are **built, tested, and
+> running** on branch `feature/macos-app`: the macOS app compiles, launches,
+> and scans end-to-end; the iOS suite stays green (129 unit + UI) and the macOS
+> bundle runs 138 tests green (the shared pure-logic parity suite + new
+> `MacLifecycleTests`, `SecureClipboardMacTests`, `MacHardeningTests` incl. the
+> I-9 stdout canary). The P0 golden canary fired as designed and is resolved
+> (image-metadata divergence, above). **Remaining (P5):** the macOS **widget
+> extension target** (the app already writes the snapshot + calls
+> `reloadAllTimelines`; the extension needs the App Group ID / signing-team
+> decision), the **telemetry-enabled release lane** (adds `network.client` +
+> injects the App ID; the dormant build correctly ships without either), a
+> **macOS XCUITest** suite, and the **notarization pipeline**. These need the
+> distribution-channel decision the design defers to a human.
+
 | Phase | Work | Exit criteria | Size |
 |---|---|---|---|
 | **P0 — De-risk spike** | `bind.sh macos`; golden corpus + facade tests through the macOS slice (GOOS audit); `EngineStdoutGuard` + fixture test; **App Group ID decision**; Table 50k–100k perf spike; capture/notification/screenIsLocked empirical checks; FoundationModels smoke (ai-experiment already passes) | Goldens match iOS; stdout test green; verification matrix answered | 1–1.5 wk |
