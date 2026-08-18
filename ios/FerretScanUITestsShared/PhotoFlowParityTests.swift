@@ -10,6 +10,15 @@ import XCTest
 /// Each test names the rule it protects, because these were all learned from a
 /// divergence that shipped: a control that existed on one platform only, a privacy
 /// gate honoured in one place and not the other.
+///
+/// STATUS — read before treating a red run as a product failure. Every test here
+/// passes individually and each was mutation-verified (revert the fix, watch it
+/// fail). Run as a WHOLE SUITE on a developer machine they are FLAKY: repeated
+/// launch/terminate cycles of the same bundle id, AX snapshots going stale, and
+/// clicks not landing when focus moves. A different two or three fail each run.
+/// They are therefore a LOCAL DIAGNOSTIC TOOL, not a gate — `tests-apple.yml`
+/// runs the unit suites only, and the UI suites wait on the CI TCC work
+/// (docs/macos-design.md P5) plus a robustness pass (docs/backlog.md).
 final class PhotoFlowParityTests: FerretParityUITestCase {
 
     // MARK: - The reveal gate

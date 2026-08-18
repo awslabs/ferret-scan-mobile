@@ -139,6 +139,19 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
 ## Cross-cutting / infrastructure
 
+- **UI-test suite robustness + CI TCC** — the Swift UI suites
+  (`FerretScanUITests`, `FerretScanMacUITests`, `ios/FerretScanUITestsShared`)
+  pass test-by-test and are each mutation-verified, but as a whole suite on a
+  developer machine a rotating two or three fail: repeated launch/terminate of
+  the same bundle id, stale AX snapshots, clicks lost when focus moves, and
+  reveal-dependent assertions defeated by the (correct) rule that a reveal
+  resolving while the app is inactive is DISCARDED. `tests-apple.yml` therefore
+  runs unit tests only. To promote them to a gate: (a) a shared
+  activate-then-interact-then-verify helper instead of bare `click()`/`tap()`,
+  (b) poll for the real post-condition rather than a proxy — one test waited on
+  `app.images`, which SF Symbols satisfy instantly, (c) the macOS TCC /
+  Accessibility grant P5 already tracks. Until then, treat a red UI run as
+  "re-run it on an idle machine" and rely on the unit suites.
 - **Demo build for screen sharing (macOS)** — the window carries
   `NSWindow.sharingType = .none`, so it is invisible to screen recording and to
   Zoom/Slack sharing. That is the point: it keeps a window full of revealed
