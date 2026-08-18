@@ -1,0 +1,130 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Android unit tests.
+#
+# WHY THIS EXISTS
+#
+# 216 @Test methods across 21 files in app/src/test have never run in CI. Nothing
+# executed them — codeql-android.yml COMPILES the test sources (that is how CodeQL
+# sees them) but never runs them, and neither release workflow touches them. A test
+# suite that only runs when someone remembers to run it locally is a suite that
+# quietly rots.
+#
+# WHY IT DOES NOT SLOW ANYTHING DOWN
+#
+# Jobs run concurrently, so this sits alongside `CodeQL (Android)` rather than after
+# it: wall-clock time to a green PR is unchanged, because both jobs spend the same
+# ~5 minutes on the same setup in parallel. Total compute goes up; time-to-feedback
+# does not.
+#
+# The setup dominates: installing the toolchain and running `gomobile bind` costs
+# minutes, while the tests themselves are plain JVM tests. Hence arm64 only —
+# the AAR is needed to COMPILE app/src/main (Bridge.kt imports the gomobile
+# package), not to run anything. Verified: no unit test touches Bridge, the engine,
+# or any android.* class. FindingKeyTest mentions Bridge.decode in a comment only.
+#
+# NO EMULATOR, deliberately, because none is needed: there is no
+# app/src/androidTest directory, so there are no instrumented tests to run. If
+# instrumented tests are ever added they need a separate job with an emulator
+# (`connectedDebugAndroidTest`, per Makefile.android), which is an order of
+# magnitude more expensive — keep them separate rather than folding them in here.
+#
+# NOTE ON THE FIRST RUN: these tests have never executed in CI. If any fail, that
+# is a finding, not a regression from this workflow.
+
+name: Android Unit Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Superseded PR runs are cancelled; pushes to main always finish, so main's test
+  # result is never left missing. Same shape as codeql-android.yml, distinct group.
+  group: android-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Unit tests (JVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # arm64 only: see the header. The tests never load native code.
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
+        with:
+          gomobile-targets: android/arm64
+
+      # No --no-build-cache here, unlike the CodeQL job: that flag exists there to
+      # stop a cache hit turning the traced compile into a no-op, which has no
+      # analogue when the goal is simply running the tests.
+      - name: Run unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      # always(), so a FAILING run still explains itself in the summary instead of
+      # making you open the log to find out which test broke.
+      - name: Summarize results
+        if: always()
+        run: |
+          set -uo pipefail
+          RESULTS=android/app/build/test-results/testDebugUnitTest
+          if [ ! -d "$RESULTS" ]; then
+            echo "No test results at $RESULTS — the run failed before tests started." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob
+          import xml.etree.ElementTree as ET
+          tests = failures = errors = skipped = 0
+          bad = []
+          for path in sorted(glob.glob(
+                  "android/app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              root = ET.parse(path).getroot()
+              tests += int(root.get("tests", 0))
+              failures += int(root.get("failures", 0))
+              errors += int(root.get("errors", 0))
+              skipped += int(root.get("skipped", 0))
+              for case in root.iter("testcase"):
+                  broken = case.findall("failure") + case.findall("error")
+                  if broken:
+                      cls = case.get("classname", "?").split(".")[-1]
+                      msg = (broken[0].get("message") or "").strip().splitlines()
+                      bad.append((f'{cls}.{case.get("name")}',
+                                  msg[0][:160] if msg else ""))
+          verdict = "all passing" if not (failures or errors) else "FAILING"
+          print(f"## Unit tests — {verdict}")
+          print()
+          print(f"| tests | failures | errors | skipped |")
+          print(f"|---|---|---|---|")
+          print(f"| {tests} | {failures} | {errors} | {skipped} |")
+          if bad:
+              print()
+              print("### Failed")
+              for name, msg in bad:
+                  print(f"- `{name}`" + (f" — {msg}" if msg else ""))
+          PY
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-unit-test-report
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/test-results/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: warn
