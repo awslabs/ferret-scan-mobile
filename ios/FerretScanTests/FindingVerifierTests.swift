@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import XCTest
+#if canImport(UIKit)
 import UIKit
+#endif
 @testable import FerretScan
 
 /// Covers the on-device AI second-opinion layer using a MOCK verifier (the real
@@ -369,7 +371,7 @@ final class FindingVerifierTests: XCTestCase {
         scanner.configure(checks: ["EMAIL"], hideLowConfidence: false)
         // OCR text with a detectable value; the finding is a placeholder — reveal
         // re-scans photo.ocrText, so only the text needs to be real.
-        let photo = PhotoResult(label: "P1", image: UIImage(),
+        let photo = PhotoResult(label: "P1", image: PlatformImage(),
                                 findings: file("photo:test",
                                     [finding("EMAIL", .medium, line: 1, masked: "•••", raw: "")]),
                                 ocrText: "contact me at jane@example.com")
@@ -431,14 +433,14 @@ final class FindingVerifierTests: XCTestCase {
             return s
         }
         let f = finding("SSN", .high, line: 1, raw: "123-45-6789")
-        let photoA = PhotoResult(label: "P1", image: UIImage(),
+        let photoA = PhotoResult(label: "P1", image: PlatformImage(),
                                  findings: file("photo:samehash", [f]), ocrText: "t")
         let s1 = makeScanner(photoA, revealed: [f])
         await s1.verifyWithAI(photoA)
         XCTAssertEqual(counting.calls, 1, "first judgment runs the model")
 
         // "Re-pick" the same photo (new PhotoResult uuid, identical content).
-        let photoB = PhotoResult(label: "P2", image: UIImage(),
+        let photoB = PhotoResult(label: "P2", image: PlatformImage(),
                                  findings: file("photo:samehash", [f]), ocrText: "t")
         let s2 = makeScanner(photoB, revealed: [f])
         await s2.verifyWithAI(photoB)
@@ -458,7 +460,7 @@ final class FindingVerifierTests: XCTestCase {
 
         // Background wipe → next verify runs the model again.
         await AIVerdictCache.shared.wipe()
-        let photoC = PhotoResult(label: "P3", image: UIImage(),
+        let photoC = PhotoResult(label: "P3", image: PlatformImage(),
                                  findings: file("photo:samehash", [f]), ocrText: "t")
         let s3 = makeScanner(photoC, revealed: [f])
         await s3.verifyWithAI(photoC)
@@ -508,7 +510,7 @@ final class FindingVerifierTests: XCTestCase {
         // One photo, one Low SSN finding, content-identity path (like real scans).
         let f = finding("SSN", .low, line: 1, raw: "123-45-6789")
         let ff = file("photo:abc", [f])
-        let photo = PhotoResult(label: "Photo 1", image: UIImage(),
+        let photo = PhotoResult(label: "Photo 1", image: PlatformImage(),
                                 findings: ff, ocrText: "irrelevant")
         scanner.results = [photo]
         // Pre-reveal so verifyWithAI has raw values + a shown index.

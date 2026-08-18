@@ -3,19 +3,12 @@
 
 import SwiftUI
 
+// (AppTab and ScanIntent moved to Platform/AppNavigation.swift — the Mac shell
+// consumes the same section/intent vocabulary through its sidebar.)
+
 /// The app's navigation shell: a 3-tab bar (Home / Scan / Insights) with Settings
 /// reachable from Home. Owns the shared scan + insights state so every tab sees
 /// the same data — no more isolated sheet-islands that can't reach each other.
-enum AppTab: Hashable {
-    case home, scan, insights
-}
-
-/// A pending action handed to the Scan tab (from Home's launch tiles or a
-/// home-screen Quick Action).
-enum ScanIntent: Equatable {
-    case pickFolder, pickPhotos, openDashboard, rescanLastFolder
-}
-
 struct RootTabView: View {
     @ObservedObject var settings: ScanSettings
 

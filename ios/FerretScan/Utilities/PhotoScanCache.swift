@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import UIKit
+import Foundation
 
 /// Session cache for photo OCR text, keyed by a hash of the image bytes —
 /// Vision OCR is the slow step (seconds per image), so re-scanning the same
@@ -22,16 +22,17 @@ final class PhotoScanCache {
     private var ocrOrder: [String] = []              // insertion order for eviction
     private let maxOCREntries = 100
 
+    /// Held for the singleton's lifetime (never cancelled — the cache lives as
+    /// long as the process).
+    private var lifecycleObservers: [LifecycleToken] = []
+
     init() {
         // Wipe when the app leaves the foreground — same lifetime class as
-        // revealed values — and under memory pressure.
-        for name in [UIApplication.didEnterBackgroundNotification,
-                     UIApplication.didReceiveMemoryWarningNotification] {
-            NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { _ in
-                MainActor.assumeIsolated { PhotoScanCache.shared.wipe() }
-            }
+        // revealed values — and under memory pressure. Triggers come from the
+        // AppLifecycle platform seam (iOS: didEnterBackground + memory warning,
+        // unchanged; macOS: app hide, screen lock, sleep, memory pressure).
+        lifecycleObservers = AppLifecycle.observeCacheWipeTriggers {
+            PhotoScanCache.shared.wipe()
         }
     }
 
@@ -79,17 +80,17 @@ actor AIVerdictCache {
     private var verdicts: [String: AIVerdict] = [:]
     private let maxEntries = 2000
 
+    /// Retains the singleton's lifecycle observers for the process lifetime
+    /// (the macOS memory-pressure trigger is a DispatchSource that must stay
+    /// referenced to keep firing). Main-actor because registration is.
+    @MainActor private static var lifecycleObservers: [LifecycleToken] = []
+
     init() {
-        // Register wipe-on-background/memory-pressure. Observers hop from the
-        // main queue into the actor.
+        // Register wipe-on-background/memory-pressure via the AppLifecycle
+        // platform seam. Observers hop from the main actor into this actor.
         Task { @MainActor in
-            for name in [UIApplication.didEnterBackgroundNotification,
-                         UIApplication.didReceiveMemoryWarningNotification] {
-                NotificationCenter.default.addObserver(
-                    forName: name, object: nil, queue: .main
-                ) { _ in
-                    Task { await AIVerdictCache.shared.wipe() }
-                }
+            Self.lifecycleObservers = AppLifecycle.observeCacheWipeTriggers {
+                Task { await AIVerdictCache.shared.wipe() }
             }
         }
     }

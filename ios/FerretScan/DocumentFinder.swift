@@ -91,8 +91,9 @@ enum DocumentFinder {
         }
 
         // Cross the language boundary. MobileFindDocuments never throws; errors
-        // come back inside the JSON response.
-        let respJSON = MobileFindDocuments(reqJSON)
+        // come back inside the JSON response. Routed through the stdout guard
+        // like every engine call (threat-model I-9 — real on desktop).
+        let respJSON = EngineStdoutGuard.run { MobileFindDocuments(reqJSON) }
         return decode(respJSON)
     }
 

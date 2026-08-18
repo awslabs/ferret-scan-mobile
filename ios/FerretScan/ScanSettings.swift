@@ -81,6 +81,14 @@ final class ScanSettings: ObservableObject {
         didSet { defaults.set(aiSecondOpinionEnabled, forKey: Keys.aiSecondOpinion) }
     }
 
+    /// macOS-only display preference: whether the exposure count badges the Dock
+    /// icon (default on). Display-only — the underlying number and its
+    /// "cumulative until resolved" semantics are untouched. Persisted on all
+    /// platforms; only the Mac Settings surface renders the toggle.
+    @Published var showDockBadge: Bool {
+        didSet { defaults.set(showDockBadge, forKey: Keys.showDockBadge) }
+    }
+
     /// The full list of validator IDs the engine supports (sorted).
     let allChecks: [String]
 
@@ -103,6 +111,7 @@ final class ScanSettings: ObservableObject {
         static let aiSecondOpinion = "aiSecondOpinionEnabled"
         static let saveScanHistory = "saveScanHistory"
         static let folderBookmark = "lastFolderBookmark"
+        static let showDockBadge = "showDockBadge"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -121,6 +130,7 @@ final class ScanSettings: ObservableObject {
         self.clipboardClearSeconds = (defaults.object(forKey: Keys.clipboardClear) as? Int) ?? 60
         self.aiSecondOpinionEnabled = defaults.object(forKey: Keys.aiSecondOpinion) as? Bool ?? true
         self.saveScanHistory = defaults.object(forKey: Keys.saveScanHistory) as? Bool ?? true
+        self.showDockBadge = defaults.object(forKey: Keys.showDockBadge) as? Bool ?? true
     }
 
     /// The enabled validator IDs to pass to the engine. Empty array means the
@@ -169,9 +179,20 @@ final class ScanSettings: ObservableObject {
 
     /// Persist a security-scoped bookmark for `url` so the folder can be re-opened
     /// on the next launch. Only called when `rememberLastFolder` is on.
+    ///
+    /// PLATFORM FORK (the only one in this file): iOS bookmarks are implicitly
+    /// security-scoped, so `.minimalBookmark` suffices; the macOS App Sandbox
+    /// requires the bookmark to be CREATED with `.withSecurityScope` — and
+    /// RESOLVED with it below — or the remembered folder grants no access
+    /// across launches (docs/macos-design.md §2.2).
     func saveBookmark(for url: URL) {
+        #if os(macOS)
+        let options: URL.BookmarkCreationOptions = [.withSecurityScope]
+        #else
+        let options: URL.BookmarkCreationOptions = [.minimalBookmark]
+        #endif
         guard let data = try? url.bookmarkData(
-            options: .minimalBookmark,
+            options: options,
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         ) else { return }
@@ -183,10 +204,15 @@ final class ScanSettings: ObservableObject {
     func resolveBookmark() -> URL? {
         guard rememberLastFolder,
               let data = defaults.data(forKey: Keys.folderBookmark) else { return nil }
+        #if os(macOS)
+        let options: URL.BookmarkResolutionOptions = [.withSecurityScope]
+        #else
+        let options: URL.BookmarkResolutionOptions = []
+        #endif
         var isStale = false
         guard let url = try? URL(
             resolvingBookmarkData: data,
-            options: [],
+            options: options,
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         ) else { return nil }

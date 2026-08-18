@@ -93,16 +93,30 @@ enum AICapability: Equatable {
     var isAvailable: Bool { self == .available }
 
     /// Short, non-technical explanation for Settings / an unavailable state.
+    /// Platform-worded: the capability logic is identical, only the OS/device
+    /// nouns differ (docs/macos-design.md §4 §2.13).
     var explanation: String {
         switch self {
         case .available:
             return "On-device AI can give a second opinion on a finding."
         case .unsupportedOS:
+            #if os(macOS)
+            return "Requires macOS 26 or later."
+            #else
             return "Requires iOS 26 or later."
+            #endif
         case .deviceNotEligible:
+            #if os(macOS)
+            return "This Mac doesn’t support Apple Intelligence."
+            #else
             return "This iPhone doesn’t support Apple Intelligence."
+            #endif
         case .appleIntelligenceNotEnabled:
+            #if os(macOS)
+            return "Turn on Apple Intelligence in System Settings to use this."
+            #else
             return "Turn on Apple Intelligence in Settings to use this."
+            #endif
         case .modelNotReady:
             return "The on-device model is still downloading. Try again shortly."
         case .unavailableOther:
@@ -261,7 +275,7 @@ enum AIVerifier {
 
     static var capability: AICapability {
         if let override { return override.capability }
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             return FoundationModelsVerifier.currentCapability
         }
         return .unsupportedOS
@@ -273,7 +287,7 @@ enum AIVerifier {
     /// isn't available on this device.
     static func make() -> CachingVerifier? {
         if let override { return CachingVerifier(wrapped: override) }
-        if #available(iOS 26.0, *), capability.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), capability.isAvailable {
             return CachingVerifier(wrapped: FoundationModelsVerifier())
         }
         return nil
@@ -287,7 +301,7 @@ enum AIVerifier {
 /// experiment found the array schema roughly HALVED accuracy and silently
 /// dropped items from batch responses (guided generation over `[Item]` runs
 /// away and overflows the 4K context); per-item single-object calls fixed both.
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 @Generable(description: "A second opinion on one flagged value")
 struct AISingleJudgment {
     @Guide(description: "highRisk if genuine AND high-risk (a live credential / real personal ID in a sensitive place); real if genuine at normal risk; likelyTest ONLY for a clear documented example/test/placeholder/dummy value; unsure if you cannot tell")
@@ -296,7 +310,7 @@ struct AISingleJudgment {
     var reason: String
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 @Generable(description: "How risky a flagged value is: genuinely high-risk, genuine, test/placeholder, or unclear")
 enum AIJudgment {
     case highRisk
@@ -305,7 +319,7 @@ enum AIJudgment {
     case unsure
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 final class FoundationModelsVerifier: FindingVerifier {
 
     /// Max findings judged concurrently. Each finding is its own model call (see
