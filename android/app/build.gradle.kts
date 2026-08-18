@@ -89,15 +89,30 @@ val telemetryDeckAppId: String = run {
     }
     if (resolved == placeholder) "" else resolved
 }
+// Whether a DEBUG build may carry the App ID. OFF unless explicitly asked for — see
+// the buildTypes.debug block for why debug is dormant by default, and why this exists
+// anyway. Accepts -PtelemetryInDebug=true or ORG_GRADLE_PROJECT_telemetryInDebug=true.
+val telemetryInDebug: Boolean =
+    (project.findProperty("telemetryInDebug") as String?)?.trim()
+        .equals("true", ignoreCase = true)
+
 // Say out loud whether the artifact will phone home. Silence here would make an
 // accidental release-with-telemetry (or a config that quietly failed to load)
 // indistinguishable from a dormant build in the log.
 if (telemetryDeckAppId.isEmpty()) {
     logger.lifecycle("Telemetry: DORMANT (no App ID configured — see android/telemetry.properties.example)")
 } else {
+    // Keep the literal "App ID ends " prefix: the release/test workflows redact from
+    // it, because Actions masks only exact matches of the whole secret and these four
+    // characters would otherwise survive masking.
+    val scope = if (telemetryInDebug) {
+        "RELEASE and DEBUG builds — debug opted in via telemetryInDebug, and its " +
+            "signals go to TelemetryDeck TEST mode"
+    } else {
+        "RELEASE builds only; debug builds stay dormant"
+    }
     logger.lifecycle(
-        "Telemetry: ENABLED for RELEASE builds only (App ID ends …${telemetryDeckAppId.takeLast(4)}); " +
-            "debug builds stay dormant",
+        "Telemetry: ENABLED for $scope (App ID ends …${telemetryDeckAppId.takeLast(4)})",
     )
 }
 
@@ -124,7 +139,8 @@ android {
 
     buildTypes {
         debug {
-            // Telemetry stays DORMANT in debug, even when an App ID is configured.
+            // Telemetry stays DORMANT in debug BY DEFAULT, even when an App ID is
+            // configured.
             //
             // The placeholder resolves per-build-type, and defaultConfig applies to
             // all of them — so a configured ID previously landed in the debug APK
@@ -133,9 +149,22 @@ android {
             // (Telemetry.configure sets TelemetryDeck's testMode in DEBUG, which
             // segregates them in the dashboard but still transmits.)
             //
-            // Explicitly empty: developing the app is not usage data, and a beta's
+            // Empty by default: developing the app is not usage data, and a beta's
             // numbers should not be diluted by whoever happened to be building it.
-            manifestPlaceholders["telemetryDeckAppId"] = ""
+            //
+            // THE ONE EXCEPTION, opt-in only. That blanket rule also blocks the one
+            // build you would actively want — a signed, installable APK whose PURPOSE
+            // is proving the telemetry path works end to end. Verifying the pipeline
+            // is not "developing the app", and refusing to allow it means the only way
+            // to test telemetry is to ship a release and hope.
+            //
+            // So: dormant unless telemetryInDebug is passed. Nothing changes for an
+            // ordinary `./gradlew assembleDebug`, an IDE run, or a CI compile — none
+            // of them set it, so none of them transmit. When it IS set, signals land
+            // in TelemetryDeck's TEST mode rather than the production dataset,
+            // because Telemetry.configure ties testMode to BuildConfig.DEBUG.
+            manifestPlaceholders["telemetryDeckAppId"] =
+                if (telemetryInDebug) telemetryDeckAppId else ""
         }
         release {
             // The only build type that may phone home. Empty unless this build
