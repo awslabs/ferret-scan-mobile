@@ -1,8 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import UIKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// Which artifact(s) an "Export Report" produces. `both` preserves the original
 /// iOS behavior (share a PDF and a CSV together) as an explicit choice, so the
@@ -62,6 +66,12 @@ enum ReportGenerator {
 
     // MARK: - PDF
 
+    // MASKED-ONLY GUARANTEE (both renderers): only `f.masked` is ever written —
+    // raw values never reach a report, independent of on-screen reveal state.
+    // Layout is identical across platforms: US Letter, 50pt margins, the same
+    // fonts/sizes/section order, manual word-wrapped pagination.
+
+    #if canImport(UIKit)
     static func generatePDF(folderName: String, documents: [FoundDocument],
                             findingsByPath: [String: FileFindings]) -> URL {
         Telemetry.send(.reportExported, [.flag(.pdf, true)])
@@ -93,47 +103,12 @@ enum ReportGenerator {
                 return h
             }
 
-            // Page 1: Header
-            newPage()
-            _ = drawText("Ferret Scan Report", font: .boldSystemFont(ofSize: 22))
-            y += 8
-            _ = drawText("Folder: \(folderName)", font: .systemFont(ofSize: 12), color: .secondaryLabel)
-            _ = drawText("Date: \(Date().formatted(date: .abbreviated, time: .shortened))", font: .systemFont(ofSize: 12), color: .secondaryLabel)
-            y += 16
-
-            // Summary
-            let totalFindings = findingsByPath.values.reduce(0) { $0 + $1.findingCount }
-            let filesWithHits = findingsByPath.values.filter { $0.findingCount > 0 }.count
-            let highCount = findingsByPath.values.reduce(0) { $0 + $1.high }
-            _ = drawText("Summary", font: .boldSystemFont(ofSize: 16))
-            y += 4
-            _ = drawText("\(documents.count) files scanned · \(totalFindings) findings in \(filesWithHits) files · \(highCount) high-risk",
-                         font: .systemFont(ofSize: 12))
-            y += 20
-
-            // Findings by file
-            _ = drawText("Findings by File", font: .boldSystemFont(ofSize: 16))
-            y += 8
-
-            let filesWithFindings = findingsByPath.values
-                .filter { $0.findingCount > 0 }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-
-            for file in filesWithFindings {
-                checkPageBreak(60)
-                _ = drawText(file.name, font: .boldSystemFont(ofSize: 11))
-                y += 2
-                for finding in file.findings {
-                    checkPageBreak(20)
-                    let line = "  \(finding.typeTitle)  ·  \(finding.confidence.label)  ·  Line \(finding.line)  ·  \(finding.masked)"
-                    _ = drawText(line, font: .systemFont(ofSize: 10), color: .secondaryLabel)
-                }
-                y += 10
-            }
-
-            if filesWithFindings.isEmpty {
-                _ = drawText("No sensitive data found.", font: .systemFont(ofSize: 12), color: .systemGreen)
-            }
+            drawReportBody(folderName: folderName, documents: documents,
+                           findingsByPath: findingsByPath,
+                           newPage: newPage, checkPageBreak: checkPageBreak,
+                           drawTitle: { drawText($0, font: .boldSystemFont(ofSize: $1)) },
+                           drawBody: { drawText($0, font: .systemFont(ofSize: $1), color: $2 == .secondary ? .secondaryLabel : ($2 == .green ? .systemGreen : .label)) },
+                           spacer: { y += $0 })
         }
 
         let dir = FileManager.default.temporaryDirectory
@@ -141,6 +116,122 @@ enum ReportGenerator {
         try? data.write(to: url)
         FileProtection.harden(directory: dir, file: url)   // parity with CSV + other at-rest artifacts
         return url
+    }
+
+    #else
+
+    /// macOS renderer: CGContext PDF + AppKit string drawing (there is no
+    /// UIGraphicsPDFRenderer on macOS). A flipped NSGraphicsContext per page
+    /// gives the same top-left-origin layout math as UIKit.
+    static func generatePDF(folderName: String, documents: [FoundDocument],
+                            findingsByPath: [String: FileFindings]) -> URL {
+        Telemetry.send(.reportExported, [.flag(.pdf, true)])
+        let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
+        let margin: CGFloat = 50
+        let contentWidth = pageRect.width - margin * 2
+
+        let dir = FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
+
+        var mediaBox = pageRect
+        guard let ctx = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else { return url }
+        var y: CGFloat = 0
+        var pageOpen = false
+
+        func beginPage() {
+            if pageOpen { NSGraphicsContext.current = nil; ctx.endPDFPage() }
+            ctx.beginPDFPage(nil)
+            // Flip to a top-left origin so the shared layout math matches UIKit.
+            ctx.translateBy(x: 0, y: pageRect.height)
+            ctx.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            pageOpen = true
+            y = margin
+        }
+
+        func checkPageBreak(_ needed: CGFloat) {
+            if y + needed > pageRect.height - margin { beginPage() }
+        }
+
+        func drawText(_ text: String, font: NSFont, color: NSColor) -> CGFloat {
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byWordWrapping
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: para]
+            let size = CGSize(width: contentWidth, height: 9999)
+            let boundingRect = (text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin], attributes: attrs)
+            (text as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: boundingRect.height), withAttributes: attrs)
+            y += boundingRect.height
+            return boundingRect.height
+        }
+
+        drawReportBody(folderName: folderName, documents: documents,
+                       findingsByPath: findingsByPath,
+                       newPage: beginPage, checkPageBreak: checkPageBreak,
+                       drawTitle: { drawText($0, font: .boldSystemFont(ofSize: $1), color: .labelColor) },
+                       drawBody: { drawText($0, font: .systemFont(ofSize: $1), color: $2 == .secondary ? .secondaryLabelColor : ($2 == .green ? .systemGreen : .labelColor)) },
+                       spacer: { y += $0 })
+
+        if pageOpen { NSGraphicsContext.current = nil; ctx.endPDFPage() }
+        ctx.closePDF()
+        FileProtection.harden(directory: dir, file: url)
+        return url
+    }
+    #endif
+
+    /// Semantic text colors the shared body asks its platform renderer for.
+    private enum ReportColor { case label, secondary, green }
+
+    /// The report's CONTENT — one definition, drawn by whichever platform
+    /// renderer supplies the primitives, so the two PDFs cannot drift.
+    private static func drawReportBody(
+        folderName: String, documents: [FoundDocument],
+        findingsByPath: [String: FileFindings],
+        newPage: () -> Void,
+        checkPageBreak: (CGFloat) -> Void,
+        drawTitle: (String, CGFloat) -> CGFloat,
+        drawBody: (String, CGFloat, ReportColor) -> CGFloat,
+        spacer: (CGFloat) -> Void
+    ) {
+        // Page 1: Header
+        newPage()
+        _ = drawTitle("Ferret Scan Report", 22)
+        spacer(8)
+        _ = drawBody("Folder: \(folderName)", 12, .secondary)
+        _ = drawBody("Date: \(Date().formatted(date: .abbreviated, time: .shortened))", 12, .secondary)
+        spacer(16)
+
+        // Summary
+        let totalFindings = findingsByPath.values.reduce(0) { $0 + $1.findingCount }
+        let filesWithHits = findingsByPath.values.filter { $0.findingCount > 0 }.count
+        let highCount = findingsByPath.values.reduce(0) { $0 + $1.high }
+        _ = drawTitle("Summary", 16)
+        spacer(4)
+        _ = drawBody("\(documents.count) files scanned · \(totalFindings) findings in \(filesWithHits) files · \(highCount) high-risk", 12, .label)
+        spacer(20)
+
+        // Findings by file
+        _ = drawTitle("Findings by File", 16)
+        spacer(8)
+
+        let filesWithFindings = findingsByPath.values
+            .filter { $0.findingCount > 0 }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        for file in filesWithFindings {
+            checkPageBreak(60)
+            _ = drawTitle(file.name, 11)
+            spacer(2)
+            for finding in file.findings {
+                checkPageBreak(20)
+                let line = "  \(finding.typeTitle)  ·  \(finding.confidence.label)  ·  Line \(finding.line)  ·  \(finding.masked)"
+                _ = drawBody(line, 10, .secondary)
+            }
+            spacer(10)
+        }
+
+        if filesWithFindings.isEmpty {
+            _ = drawBody("No sensitive data found.", 12, .green)
+        }
     }
 
     /// Quote a CSV cell (RFC 4180: wrap in quotes, double embedded quotes) AND
@@ -194,6 +285,8 @@ enum ReportGenerator {
         }
     }
 }
+
+#if canImport(UIKit)
 
 // NOTE: there is deliberately no `ShareSheet: UIViewControllerRepresentable` here.
 // Wrapping UIActivityViewController for use inside a SwiftUI `.sheet` is the obvious
@@ -250,6 +343,81 @@ private struct ActivityPresenter: UIViewControllerRepresentable {
 
     final class Coordinator { var isPresenting = false }
 }
+
+#else
+
+extension View {
+    /// The Mac counterpart of the iOS share sheet (docs/macos-design.md §4):
+    /// exported report FILES go through `NSSavePanel` — the Mac-native export
+    /// idiom AND the sandbox-legal write path (the panel's grant covers the
+    /// chosen destination); non-file items (the "Share the app" pitch text) go
+    /// through `NSSharingServicePicker`. Temp reports are deleted as soon as
+    /// they are saved (or the panel is cancelled) — the same no-linger
+    /// guarantee the iOS completion handler provides.
+    func shareSheet(items: Binding<[Any]?>) -> some View {
+        background(MacSharePresenter(items: items))
+    }
+}
+
+/// Invisible AppKit host driving save panels / the sharing picker when `items`
+/// becomes non-nil.
+private struct MacSharePresenter: NSViewRepresentable {
+    @Binding var items: [Any]?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        guard let current = items, !context.coordinator.isPresenting else { return }
+        context.coordinator.isPresenting = true
+        let fileURLs = current.compactMap { $0 as? URL }.filter(\.isFileURL)
+        let others = current.filter { !($0 is URL) }
+
+        DispatchQueue.main.async {
+            if !others.isEmpty {
+                let picker = NSSharingServicePicker(items: others)
+                context.coordinator.retainedPicker = picker   // must outlive the call
+                picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
+            }
+            guard !fileURLs.isEmpty else { finish(context) ; return }
+            saveNext(fileURLs, index: 0, over: view.window, context: context)
+        }
+    }
+
+    /// One NSSavePanel per exported file, sequentially (PDF then CSV for "Both").
+    private func saveNext(_ urls: [URL], index: Int, over window: NSWindow?, context: Context) {
+        guard index < urls.count else { finish(context); return }
+        let source = urls[index]
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = source.lastPathComponent
+        panel.canCreateDirectories = true
+        let complete: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK, let dest = panel.url {
+                try? FileManager.default.removeItem(at: dest)
+                try? FileManager.default.copyItem(at: source, to: dest)
+            }
+            saveNext(urls, index: index + 1, over: window, context: context)
+        }
+        if let window {
+            panel.beginSheetModal(for: window, completionHandler: complete)
+        } else {
+            complete(panel.runModal())
+        }
+    }
+
+    private func finish(_ context: Context) {
+        ReportGenerator.cleanup(items)
+        items = nil
+        context.coordinator.isPresenting = false
+    }
+
+    final class Coordinator {
+        var isPresenting = false
+        var retainedPicker: NSSharingServicePicker?
+    }
+}
+
+#endif
 
 extension View {
     /// A shared "Export as…" chooser (PDF / CSV / Both) presented as a
