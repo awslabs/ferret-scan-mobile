@@ -31,12 +31,8 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
         let app = launchSeededPhotos(["-aiStub"])
         XCTAssertTrue(reachPhotoResults(app), "photo results should be reachable")
 
-        let reveal = app.buttons["Reveal"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 20), "Reveal control missing")
-        reveal.activateElement()
-
-        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
-        XCTAssertTrue(ai.waitForExistence(timeout: 30), "revealing must expose the AI control")
+        XCTAssertTrue(revealAll(in: app, expecting: "AIDoubleCheck"),
+                      "revealing must expose the AI control")
 
         // Toggle back to hidden — the same button is now Hide All.
         app.buttons["Reveal"].firstMatch.activateElement()
