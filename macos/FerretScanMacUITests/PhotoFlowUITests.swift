@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import XCTest
+import FoundationModels
 
 /// Screenshot-verified transitions through the macOS photo flow.
 ///
@@ -74,6 +75,50 @@ final class PhotoFlowUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 20),
                       "An unavailable AI capability must explain itself, not silently hide")
         attachWindow(app, "03_detail_revealed_ai_unavailable")
+    }
+
+    /// The REAL thing: with Apple Intelligence actually enabled and NO stub, the
+    /// AI second opinion must appear in the running app once values are revealed.
+    /// Skips automatically where the model isn't available.
+    func testRealAppleIntelligenceOffersSecondOpinion() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("needs macOS 26") }
+        switch SystemLanguageModel.default.availability {
+        case .available: break
+        case .unavailable(let reason):
+            throw XCTSkip("Apple Intelligence unavailable: \(reason)")
+        }
+        // No -aiStub: this exercises the production capability gate end to end.
+        let app = launch(["-openFirstPhoto", "-revealPhotos"])
+        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 30),
+                      "with Apple Intelligence enabled, revealed findings must offer the AI second opinion")
+        XCTAssertFalse(app.descendants(matching: .any)["AIUnavailable"].exists,
+                       "the unavailable note must NOT show when the model is available")
+        attachWindow(app, "08_real_ai_available")
+    }
+
+    /// PRIVACY: the source photo is a picture OF the sensitive text, so it must
+    /// stay hidden while values are masked — otherwise the key/SSN is legible in
+    /// the image beside a row that reads "••••", defeating the masking.
+    func testSourcePhotoIsHiddenUntilValuesAreRevealed() {
+        // Opens the detail WITHOUT -revealPhotos: nothing is revealed yet.
+        let app = launch(["-openFirstPhoto"])
+        let hidden = app.descendants(matching: .any)["PhotoHidden"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 20),
+                      "the photo must be withheld until values are revealed")
+        attachWindow(app, "09_photo_hidden_while_masked")
+    }
+
+    /// The complement: once revealed, the photo is shown (the placeholder is gone).
+    func testSourcePhotoAppearsOnceRevealed() {
+        let app = launch(["-openFirstPhoto", "-revealPhotos"])
+        let hidden = app.descendants(matching: .any)["PhotoHidden"]
+        // Give the reveal pass time to land, then the placeholder must be absent.
+        let images = app.images
+        _ = images.firstMatch.waitForExistence(timeout: 20)
+        XCTAssertFalse(hidden.exists,
+                       "with values revealed the photo should be shown, not withheld")
+        attachWindow(app, "10_photo_shown_when_revealed")
     }
 
     // MARK: - Navigation transitions (parity with the file scan)

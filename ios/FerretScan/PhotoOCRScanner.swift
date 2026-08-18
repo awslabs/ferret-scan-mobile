@@ -671,7 +671,8 @@ final class PhotoOCRScanner: ObservableObject {
                 if var r = result {
                     if hideLow { r = r.filteringLowConfidence() }
                     if r.findingCount > 0 {
-                        collected.append(PhotoResult(label: label, image: Self.placeholderImage(),
+                        collected.append(PhotoResult(label: label,
+                                                     image: Self.placeholderImage(text: text),
                                                      findings: r, ocrText: text))
                     }
                 }
@@ -684,19 +685,36 @@ final class PhotoOCRScanner: ObservableObject {
         }
     }
 
-    /// A solid-color stand-in image for seeded results (no photo-library access).
-    private static func placeholderImage() -> PlatformImage {
-        let size = CGSize(width: 120, height: 120)
+    /// A stand-in "screenshot" for seeded results (no photo-library access):
+    /// the SAME text the seed scans, drawn on a light card.
+    ///
+    /// This used to be a blank grey square, which was indistinguishable from an
+    /// image that failed to load — the thumbnail and the detail's source image
+    /// both looked broken, so neither could be sanity-checked by eye. Drawing the
+    /// text makes the fixture look like the screenshot it stands in for.
+    private static func placeholderImage(text: String = "") -> PlatformImage {
+        // Landscape, like a real screenshot — a square hid the aspect-fit behavior.
+        let size = CGSize(width: 480, height: 300)
+        let inset = CGRect(x: 20, y: 16, width: size.width - 40, height: size.height - 32)
+        let body = text.isEmpty ? "Ferret Scan sample" : text
         #if canImport(UIKit)
         return UIGraphicsImageRenderer(size: size).image { ctx in
-            UIColor.systemGray4.setFill()
+            UIColor.secondarySystemBackground.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
+            (body as NSString).draw(in: inset, withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+                .foregroundColor: UIColor.label,
+            ])
         }
         #else
         let image = NSImage(size: size)
         image.lockFocus()
-        NSColor.systemGray.withAlphaComponent(0.4).setFill()
+        NSColor.textBackgroundColor.setFill()
         NSRect(origin: .zero, size: size).fill()
+        (body as NSString).draw(in: inset, withAttributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+            .foregroundColor: NSColor.textColor,
+        ])
         image.unlockFocus()
         return image
         #endif
