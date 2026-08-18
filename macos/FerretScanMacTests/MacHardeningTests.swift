@@ -83,11 +83,12 @@ final class MacHardeningTests: XCTestCase {
         // the marker an actual leak would print (the message embeds the path).
         let marker = "stdout-canary-SSN-449-87-4100"
         let jpg = dir.appendingPathComponent("\(marker).jpg")
-        var bytes: [UInt8] = [0xFF, 0xD8,                    // SOI
-                              0xFF, 0xE1, 0x00, 0x20]        // APP1, length 32
-        bytes += Array("Exif\0\0GARBAGE-NOT-A-TIFF-HEADER".utf8)
-        bytes += [0xFF, 0xD9]                                // EOI
-        try Data(bytes).write(to: jpg)
+        // The trigger, established by probing the engine directly (see
+        // mobile-shared/leak_surface_test.go): an image EXTENSION over non-image
+        // CONTENT. A merely corrupt EXIF/APP1 segment — what this fixture used to
+        // be — stopped producing the message, which had quietly turned BOTH I-9
+        // canaries into tests that could never fail.
+        try Data("not a jpeg at all, just text".utf8).write(to: jpg)
 
         let captured = captureStdout {
             _ = Scanner.scan(paths: [jpg.path])
@@ -98,6 +99,53 @@ final class MacHardeningTests: XCTestCase {
                        + "it embeds the FULL FILE PATH (threat-model I-9). Captured: \(captured.prefix(300))")
         XCTAssertTrue(captured.isEmpty,
                       "no engine call should write anything to stdout; got: \(captured.prefix(300))")
+    }
+
+    /// The SAME acceptance test for fd 2. The engine moved this write from stdout
+    /// (`fmt.Printf`) to stderr (`fmt.Fprintf(os.Stderr, ...)`) in v2.3.2 so that
+    /// `--format json` stdout stays valid JSON — a good upstream fix that
+    /// relocated the leak straight out from under a stdout-only redirect, silently
+    /// un-mitigating I-9 on the engine bump. One canary per fd, so neither
+    /// direction of a future move goes unnoticed.
+    func testCorruptImageScanLeaksNothingToStderr() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("stderr-canary-\(UUID().uuidString)",
+                                                               isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let marker = "stderr-canary-SSN-449-87-4100"
+        let jpg = dir.appendingPathComponent("\(marker).jpg")
+        // The trigger, established by probing the engine directly (see
+        // mobile-shared/leak_surface_test.go): an image EXTENSION over non-image
+        // CONTENT. A merely corrupt EXIF/APP1 segment — what this fixture used to
+        // be — stopped producing the message, which had quietly turned BOTH I-9
+        // canaries into tests that could never fail.
+        try Data("not a jpeg at all, just text".utf8).write(to: jpg)
+
+        let captured = captureStderr {
+            _ = Scanner.scan(paths: [jpg.path])
+        }
+
+        XCTAssertFalse(captured.contains(marker),
+                       "the engine's failed-extraction message must never reach fd 2 either — "
+                       + "it embeds the FULL FILE PATH, and a filename can itself be PII "
+                       + "(threat-model I-9). Captured: \(captured.prefix(300))")
+    }
+
+    /// Redirect fd 2 into a pipe for the duration of `body`. Mirrors captureStdout.
+    private func captureStderr(_ body: () -> Void) -> String {
+        fflush(stderr)
+        let pipe = Pipe()
+        let saved = dup(STDERR_FILENO)
+        dup2(pipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
+        body()
+        fflush(stderr)
+        dup2(saved, STDERR_FILENO)
+        close(saved)
+        pipe.fileHandleForWriting.closeFile()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     /// Redirect fd 1 into a pipe for the duration of `body` and return whatever
