@@ -311,8 +311,28 @@ class TelemetryContentSafetyTest {
         }
     }
 
+    /**
+     * Renamed from `onlyReleaseBuildsCanCarryAnAppId`, because release is no longer the
+     * only build type that MAY carry one — debug can too, but only when a build
+     * explicitly asks via `telemetryInDebug`.
+     *
+     * The rule this enforces is narrower than "release only" but is the one that
+     * actually protects the dataset: NO build type carries an App ID unless something
+     * deliberately puts it there. Ordinary development — `./gradlew assembleDebug`, an
+     * IDE run, the CodeQL compile — passes nothing, so it stays dormant, which is the
+     * whole point of the original rule. What the opt-in buys is the build the blanket
+     * version made impossible: an installable APK whose purpose is proving the
+     * telemetry path works, whose signals go to TelemetryDeck's TEST mode because
+     * Telemetry.configure ties testMode to BuildConfig.DEBUG.
+     *
+     * The old wording was assert-by-shape ("the placeholder must literally be `= \"\"`"),
+     * which is why relaxing the rule broke it. This version asserts the same guarantee
+     * against the new shape: the assignment is gated on the opt-in, and its ELSE branch
+     * is empty — plus the opt-in itself only fires on a literal "true", so a stray or
+     * set-but-empty property cannot switch telemetry on by accident.
+     */
     @Test
-    fun onlyReleaseBuildsCanCarryAnAppId() {
+    fun onlyReleaseCarriesAnAppIdUnlessDebugExplicitlyOptsIn() {
         val gradle = listOf(
             File("build.gradle.kts"),
             File("android/app/build.gradle.kts"),
@@ -336,15 +356,30 @@ class TelemetryContentSafetyTest {
             defaultConfigBlock.contains("manifestPlaceholders[\"telemetryDeckAppId\"] = telemetryDeckAppId"),
         )
 
-        // debug must explicitly stay empty (not merely inherit), so the intent is
-        // stated where a reader looks for it.
+        // debug must state its intent explicitly (not merely inherit), and that intent
+        // must be "empty unless someone opted in". Whitespace is collapsed so the
+        // assertion does not depend on where the assignment happens to wrap.
         val debugBlock = gradle.substringAfter("debug {").substringBefore("\n        }")
+        val debugOneLine = debugBlock.replace(Regex("\\s+"), " ")
         assertTrue(
-            "the debug build type must explicitly pin the telemetry placeholder empty",
-            Regex("""manifestPlaceholders\["telemetryDeckAppId"\]\s*=\s*""""").containsMatchIn(debugBlock),
+            "the debug build type must gate the App ID behind the telemetryInDebug " +
+                "opt-in and fall back to an EMPTY placeholder, so an ordinary debug " +
+                "build never transmits",
+            debugOneLine.contains(
+                "manifestPlaceholders[\"telemetryDeckAppId\"] = " +
+                    "if (telemetryInDebug) telemetryDeckAppId else \"\"",
+            ),
+        )
+        // The gate is only worth anything if it defaults closed: a property that is
+        // absent, empty, or set to something other than "true" must NOT open it.
+        assertTrue(
+            "telemetryInDebug must be read from a Gradle property and require a " +
+                "literal \"true\", so nothing switches telemetry on by accident",
+            gradle.contains("findProperty(\"telemetryInDebug\")") &&
+                gradle.contains(".equals(\"true\", ignoreCase = true)"),
         )
 
-        // …and release is the one place the resolved value may be used.
+        // …and release is the one build type that carries it with no opt-in at all.
         val releaseBlock = gradle.substringAfter("release {").substringBefore("\n        }")
         assertTrue(
             "the release build type must be the one that carries the resolved App ID",
