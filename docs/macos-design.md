@@ -127,7 +127,8 @@ purge logic, and deterministic-id handling move verbatim.
 **SharedUI — compiles both with a compat layer:** `Components/*` (5 files),
 `FileFindingsView`, `AllFindingsView`, `SkippedFilesView`, `DashboardView`,
 `InsightsView` (Swift Charts is macOS 13+), `SettingsView` bodies, `AboutView`,
-`HomeView` cards/donut, `PhotoScanView` list + detail bodies. One
+`HomeView` cards/donut, `PhotoScanContent` list + detail bodies (the
+`PhotoScanView` sheet wrapper is iOS-only and compiled out of the Mac target). One
 `PlatformCompat.swift` supplies the mappings: `.ferretListStyle()`
 (insetGrouped → `.inset(alternatesRowBackgrounds:)`), `.ferretInlineTitle()`,
 toolbar placements, `.ferretSearchable()`, semantic colors
@@ -205,9 +206,13 @@ verbatim; only entry points change:
 - **App Intents**: the same five intents exposed to Spotlight/Shortcuts —
   the forward-looking Quick Actions replacement.
 
-Home ports verbatim from SharedUI: the two risk-donut cards (Latest scan /
-Overall — donut math and `ThreatLevel` are pure), the launch pad (Photos /
-Folder tiles), 3 deduped Recent Scans, "Not scanned yet" empty card.
+Home ports from SharedUI: the two risk-donut cards (Latest scan / Overall —
+donut math and `ThreatLevel` are pure), the launch pad (Photos / Folder tiles),
+3 deduped Recent Scans, "Not scanned yet" empty card. One deliberate
+divergence: on macOS the launch pad shows only on a FIRST RUN (no history). The
+sidebar is always on screen and is where a desktop user switches surfaces, so
+once there is history the tiles are a third duplicate route; on iOS there is no
+sidebar, so they always show. See the §5 register.
 **Settings becomes the standard `Settings` scene (⌘,)** with identical
 sections; the "silent re-scan on Settings dismissal" trigger — which has no
 dismissal moment anymore — becomes a **750 ms-debounced `onChange`** of the
@@ -264,7 +269,7 @@ desktop idiom: the toolbar Refresh + ⌥⌘R carry the same re-find + re-detect 
 **delta banner** ("N new · M removed", 4 s) behavior.
 
 **§2.3 Scan.** Same prominent "Scan N files for sensitive data" action, same
-per-file incremental progress with Cancel (⌘.), same bottom
+per-file incremental progress with Cancel (Esc — `.cancelAction`), same bottom
 `ResultsSummaryBar` ("No sensitive data found" green / "N findings in M
 files" + red "K high-risk — review now" + "Review findings ›"), same risk
 banner with coverage caveat and the orange partial-results line, same
@@ -281,9 +286,13 @@ feed the existing pipeline unchanged: bytes → `PhotoScanCache`-keyed OCR →
 protected scratch (`scan-ocr-<UUID>`, 0700/0600, backup-excluded) → engine →
 `defer` delete. Content-hash identity (`photo:<FNV-1a>`), clean-photo
 non-retention, rescan/reset semantics, `photos://scan` Insights recording:
-verbatim. The photo results list stays a sheet; the **full-bleed viewer
-becomes its own window** (`fullScreenCover` does not exist on macOS) with
-trackpad magnify plus explicit ⌘+/⌘− zoom for mouse-only Macs, and
+verbatim. The photo results list is a **sidebar section** (Photos, ⌘3) — a macOS sheet
+renders no window toolbar, so a modal host silently lost the reveal control and
+the overflow menu — and a photo's findings + source image are an **in-window
+push** (`navigationDestination`), exactly like the folder scan's
+`FileFindingsView`, with trackpad magnify plus explicit ⌘+/⌘−/⌘0 zoom for
+mouse-only Macs. The source image is withheld until values are revealed (it is a
+picture OF the sensitive text), and
 `sharingType = .none`. Per-photo reveal state machine
 (`revealedByPhoto`/`shownByPhoto`/`clearIfNoneShown`) ports verbatim.
 Roadmap note: ask upstream for a `ScanText` in-memory entry point so OCR text
@@ -550,6 +559,9 @@ must match, and every sanctioned mechanical difference is named:
 | Scan entry affordances | Home tiles, Quick Actions | + drag-drop, menu bar, Dock menu, App Intents |
 | Settings-change rescan trigger | sheet dismissal | 750 ms debounced onChange |
 | Dashboard auto-open | sheet auto-presents | window opens/brings-forward, never steals focus |
+| Photo flow presentation | sheet from Scan tab + `fullScreenCover` viewer | Photos SIDEBAR SECTION + in-window push |
+| Photo Dashboard auto-open | auto-presents on scan completion | never auto-opens; the summary banner opens it |
+| Home launch pad | always shown (no sidebar exists) | first run only; the sidebar is the standing navigation |
 | Clipboard expiry enforcement | OS (`expirationDate`, `.localOnly`) | app timer + changeCount + terminate/launch reaper; no Universal Clipboard opt-out |
 | At-rest protection | Data Protection classes | container perms + FileVault assumption |
 | Capture protection | snapshot privacy covers | `sharingType = .none` + re-mask-on-deactivate; same-app background-window residue sanctioned |
@@ -628,7 +640,7 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 | **P1 — Refactor in place** | Core/SharedUI/Platform split (move-only commits, iOS tests green each step); seams: `LifecycleMonitor`, `PlatformImage`, clipboard/protection/bookmark/theme forks; **occurrence + incomplete-banner fixes in Core** (heals iOS same commit) | iOS suite green; new invariant tests green on iOS | 2 wk |
 | **P2 — Mac skeleton** | project.yml targets, `Makefile.macos`, `MacRootView` split view, NSOpenPanel + drag-drop, find → Table → scan end-to-end, scratch/purge lifecycle, delta banner, not-yet-scanned state | Folder scan E2E on a real Mac; peak-plaintext audit | 2 wk |
 | **P3 — Findings & privacy** | File detail / All Findings window / Skipped; reveal + re-mask triggers + `sharingType`; `SecureClipboardMac` incl. ⌘C interception + reaper; Dashboard window + auto-open; `MacPDFRenderer` + NSSavePanel/share export | Privacy test suite green; §5.2 copy written from test results | 2–2.5 wk |
-| **P4 — Shell completeness** | Home, Insights, Settings scene + debounced rescan, About/legal Mac wording pass (every "iPhone/phone" string), reminder + Dock badge, menu bar/Dock menu/App Intents, photo/OCR (drop + panel + picker, viewer window), AI second opinion | §2 walk checklist 100% | 2.5 wk |
+| **P4 — Shell completeness** | Home, Insights, Settings scene + debounced rescan, About/legal Mac wording pass (every "iPhone/phone" string), reminder + Dock badge, menu bar/Dock menu/App Intents, photo/OCR (drop + panel + picker, in-window push viewer), AI second opinion | §2 walk checklist 100% | 2.5 wk |
 | **P5 — Periphery & ship** | Widget target, telemetry (salt, stored-UUID id, entitlement lanes), threat-model macOS addendum (I-8/I-9 closure, D-1 mitigation, capture matrix), SPEC §5/§7 + FEATURES.md edits, UI tests + CI TCC, notarization pipeline | Notarized build; parity register merged | 2–2.5 wk |
 
 ---

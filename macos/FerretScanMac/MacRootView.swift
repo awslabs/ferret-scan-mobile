@@ -5,7 +5,8 @@ import SwiftUI
 import AppKit
 import WidgetKit
 
-/// The Mac shell: a NavigationSplitView sidebar (Home / Scan / Insights) over
+/// The Mac shell: a NavigationSplitView sidebar (Home / Files / Photos /
+/// Insights) over
 /// the same shared state the iOS tab shell owns. Also the home of the
 /// cross-cutting behaviors ContentView hosts on iOS — post-scan side effects
 /// (Insights record, badge, widget, reminder), the Dashboard auto-open policy
@@ -33,6 +34,10 @@ struct MacRootView: View {
     /// lost when MacScanView isn't mounted/subscribed yet at the moment the
     /// command fires from another section.
     @State private var exportRequested = false
+    /// A command asked to pick images NOW (File ▸ Scan Photos… / Dock). Consumed by
+    /// PhotoScanContent, which opens the image panel — so that menu item does what
+    /// its ellipsis promises rather than merely selecting the section.
+    @State private var photoPickRequested = false
     /// Armed only by user-initiated content scans (Scan section / menu / Dock) —
     /// the Dashboard window opens once when that scan completes; silent rescans
     /// never arm it (exact iOS `autoShowDashboardOnScan` semantics).
@@ -72,7 +77,8 @@ struct MacRootView: View {
             case .photos:
                 PhotoScanContent(settings: settings, insightsStore: insightsStore,
                                  scanner: photoScanner, dashboardVM: photoDashboardVM,
-                                 isModal: false)
+                                 isModal: false,
+                                 pickRequested: $photoPickRequested)
             case .insights:
                 InsightsView(store: insightsStore, embedInNavigationStack: true)
             }
@@ -146,7 +152,11 @@ struct MacRootView: View {
         case .scanFolder:
             selectedTab = .scan; scanIntent = .pickFolder
         case .scanPhotos:
+            // The menu item is "Scan Photos…" — the ellipsis promises a chooser, so
+            // open one (its sibling "Scan a Folder…" opens NSOpenPanel). Without the
+            // request it was an exact duplicate of View ▸ Photos ⌘3.
             selectedTab = .photos
+            photoPickRequested = true
         case .scanLastFolder:
             selectedTab = .scan; scanIntent = .rescanLastFolder
         case .rescan:
