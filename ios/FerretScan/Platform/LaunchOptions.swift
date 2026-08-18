@@ -80,6 +80,12 @@ enum LaunchOptions {
     /// "why it can't run" explanation is testable on any machine.
     static var aiStubUnavailable: Bool { debugArgs.contains("-aiStubUnavailable") }
 
+    /// -forceLaunchPad: show Home's "Scan Something" tiles even when history
+    /// exists (on macOS they are first-run onboarding and hide afterwards). Purely
+    /// presentational, so a test can exercise the tile route without touching the
+    /// machine's real scan history.
+    static var forceLaunchPad: Bool { debugArgs.contains("-forceLaunchPad") }
+
     /// -centerWindow (macOS): ignore the restored window frame and center on the
     /// MAIN screen. A frame persisted on a secondary display otherwise makes
     /// screenshot verification capture that display's contents instead.

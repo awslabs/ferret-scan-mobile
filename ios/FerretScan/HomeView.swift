@@ -53,7 +53,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     riskCards
-                    launchPad
+                    if showLaunchPad { launchPad }
                     if !recentLocations.isEmpty { recentSection }
                 }
                 .padding()
@@ -200,6 +200,27 @@ struct HomeView: View {
     }
 
     // MARK: - Launch pad
+
+    /// Whether to offer the "Scan Something" tiles.
+    ///
+    /// On macOS they are ONBOARDING, not navigation: the sidebar (Files / Photos,
+    /// ⌘2 / ⌘3) is always on screen and is where a desktop user expects to switch
+    /// surfaces, so once there is history the tiles are a third duplicate route to
+    /// somewhere already one click away. They stay for a first run, when Home is
+    /// otherwise an empty set of dials and the user needs a way in.
+    ///
+    /// On iOS they are the PRIMARY affordance — there is no persistent sidebar, so
+    /// they always show.
+    private var showLaunchPad: Bool {
+        #if os(macOS)
+        #if DEBUG
+        if LaunchOptions.forceLaunchPad { return true }
+        #endif
+        return !hasHistory
+        #else
+        return true
+        #endif
+    }
 
     private var launchPad: some View {
         VStack(alignment: .leading, spacing: 10) {

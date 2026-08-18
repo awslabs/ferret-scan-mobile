@@ -179,7 +179,12 @@ NSSavePanel + cleanup hook), `MacLifecycleMonitor`, `MacWindowPrivacy`
 
 **§2.0 Shell / navigation / widget / reminder.** One main `WindowGroup`
 (min ~900×600) hosting a `NavigationSplitView`; sidebar sections **Home /
-Scan / Insights** (⌘1/⌘2/⌘3). `MacRootView` owns the single `ScanViewModel` +
+Files / Photos / Insights** (⌘1/⌘2/⌘3/⌘4). Photos is a SECTION, not a sheet:
+a macOS sheet renders no window toolbar, so hosting the photo flow modally
+silently removed its reveal control and overflow menu, and each modal host
+built its own scanner (duplicate results). `MacRootView` owns the photo
+scanner + its dashboard VM so the section can be torn down on a section switch
+without losing results. `MacRootView` owns the single `ScanViewModel` +
 `InsightsStore` above the split view — `RootTabView`'s ownership pattern ports
 directly, and the `ScanIntent` enum + `ShortcutRouter.pending` routing survive
 verbatim; only entry points change:
@@ -189,7 +194,9 @@ verbatim; only entry points change:
   §2.8 actions and get distinct shortcuts), *Export Report…* ⇧⌘E (not ⌘E,
   which is the standard "Use Selection for Find" — this app ships ⌘F search
   and selectable text, so users will expect it); View ▸
-  *Dashboard* ⌘D, *All Findings* ⇧⌘F, *Insights* ⌘3; standard ⌘F search,
+  *Home* ⌘1, *Files* ⌘2, *Photos* ⌘3, *Insights* ⌘4 (menu labels match the
+  sidebar rows, in sidebar order), *Dashboard* ⌘D, *All Findings* ⇧⌘F;
+  standard ⌘F search,
   ⌘, Settings. (Deliberately not ⇧⌘P for photos — that's Page Setup.)
 - **Dock menu** (`applicationDockMenu`): Scan a Folder / Scan Photos /
   Dashboard / Insights, with **Scan Last Folder pinned at slot 0 only when

@@ -12,7 +12,7 @@ final class MacActionRouter: ObservableObject {
     enum Action: String {
         case scanFolder, scanPhotos, scanLastFolder
         case rescan, refreshFileList, exportReport
-        case openDashboard, openAllFindings, openInsights, openHome, openScan
+        case openDashboard, openAllFindings, openInsights, openHome, openScan, openPhotos
     }
 
     @Published var pending: Action?
@@ -174,7 +174,9 @@ enum MacWindowID {
 /// router vocabulary the rest of the app already speaks. Shortcuts follow the
 /// design's keyboard map (§4 §2.0): ⌘O folder, ⇧⌘O photos, ⌘R rescan, ⌥⌘R
 /// refresh (DISTINCT actions), ⇧⌘E export (not ⌘E — "Use Selection for Find"),
-/// ⌘D dashboard, ⇧⌘F all findings, ⌘1/2/3 sections.
+/// ⌘D dashboard, ⇧⌘F all findings, ⌘1/2/3/4 sections (in SIDEBAR order:
+/// Home / Files / Photos / Insights — Photos previously had no menu entry or
+/// shortcut at all, and the numbering skipped it).
 struct MacCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -195,10 +197,14 @@ struct MacCommands: Commands {
             Divider()
             Button("Home") { send(.openHome) }
                 .keyboardShortcut("1", modifiers: .command)
-            Button("Scan") { send(.openScan) }
+            // "Files" matches the sidebar row; it used to read "Scan", so the menu
+            // and the sidebar named the same destination differently.
+            Button("Files") { send(.openScan) }
                 .keyboardShortcut("2", modifiers: .command)
-            Button("Insights") { send(.openInsights) }
+            Button("Photos") { send(.openPhotos) }
                 .keyboardShortcut("3", modifiers: .command)
+            Button("Insights") { send(.openInsights) }
+                .keyboardShortcut("4", modifiers: .command)
             Divider()
             Button("Dashboard") { send(.openDashboard) }
                 .keyboardShortcut("d", modifiers: .command)

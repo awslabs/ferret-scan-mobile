@@ -156,7 +156,10 @@ final class PhotoFlowUITests: XCTestCase {
     /// section. The tile must select the section, in-window.
     func testHomePhotosTileSelectsTheSectionInsteadOfPresentingAModal() {
         let app = XCUIApplication()
-        app.launchArguments = ["-aiStub"]     // land on Home, no seeding
+        // -forceLaunchPad: the tiles are first-run onboarding on macOS and hide once
+        // history exists, so force them rather than depending on the machine's
+        // history (and without touching it).
+        app.launchArguments = ["-aiStub", "-forceLaunchPad"]
         app.launch()
         app.activate()
 
@@ -172,6 +175,44 @@ final class PhotoFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Done"].exists,
                        "the photo flow must not be presented modally on macOS")
         attachWindow(app, "14_home_tile_opens_section")
+    }
+
+    // MARK: - Menu bar mirrors the sidebar
+
+    /// REGRESSION: adding the Photos section left the View menu behind — Photos had
+    /// no entry and no shortcut (the only unreachable section), the menu said "Scan"
+    /// where the sidebar says "Files", and Cmd3 jumped to Insights, skipping the
+    /// third sidebar row.
+    func testViewMenuMirrorsTheSidebarSections() {
+        let app = XCUIApplication()
+        app.launch()
+        app.activate()
+
+        let viewMenu = app.menuBarItems["View"]
+        XCTAssertTrue(viewMenu.waitForExistence(timeout: 30), "the View menu should exist")
+        viewMenu.click()
+
+        for section in ["Home", "Files", "Photos", "Insights"] {
+            XCTAssertTrue(app.menuItems[section].waitForExistence(timeout: 5),
+                          "View menu should offer the \(section) section")
+        }
+        XCTAssertFalse(app.menuItems["Scan"].exists,
+                       "the section is named Files in the sidebar; the menu must agree")
+        viewMenu.click()   // close the menu
+    }
+
+    /// Cmd3 must select Photos — the shortcut that did not exist before.
+    func testCommandThreeSelectsPhotos() {
+        let app = XCUIApplication()
+        app.launch()
+        app.activate()
+        // Land somewhere else first so the switch is observable.
+        app.typeKey("1", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
+
+        // The photo surface's empty state offers the Mac-native file input.
+        XCTAssertTrue(app.buttons["Choose Image Files…"].firstMatch.waitForExistence(timeout: 20),
+                      "Cmd3 should select the Photos section")
     }
 
     // MARK: - Navigation transitions (parity with the file scan)

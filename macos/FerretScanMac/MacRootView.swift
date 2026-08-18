@@ -176,6 +176,8 @@ struct MacRootView: View {
             selectedTab = .home
         case .openScan:
             selectedTab = .scan
+        case .openPhotos:
+            selectedTab = .photos
         }
         router.pending = nil
     }
