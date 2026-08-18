@@ -3,7 +3,8 @@
 
 import Foundation
 
-/// The app's three top-level areas. iOS renders them as a tab bar
+/// The app's top-level areas — three on iOS, four on macOS, which adds Photos as
+/// a sibling of the file scan. iOS renders them as a tab bar
 /// (RootTabView); macOS as a NavigationSplitView sidebar (MacRootView). Same
 /// vocabulary, platform-idiomatic shells (SPEC §5: idiom may differ, the
 /// feature surface may not).

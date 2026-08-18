@@ -215,6 +215,33 @@ final class PhotoFlowUITests: XCTestCase {
                       "Cmd3 should select the Photos section")
     }
 
+    /// File ▸ "Scan Photos…" (⇧⌘O) must honour its ellipsis and open an image
+    /// chooser, like its sibling "Scan a Folder…". It used to only select the
+    /// section, making it an exact duplicate of View ▸ Photos ⌘3 while promising a
+    /// panel it never showed.
+    func testScanPhotosCommandOpensAnImageChooser() {
+        let app = XCUIApplication()
+        app.launch()
+        app.activate()
+        app.typeKey("o", modifierFlags: [.command, .shift])
+
+        // A sandboxed app's NSOpenPanel is brokered by powerbox and attaches to the
+        // window as a SHEET, so assert on the app's own sheet/dialog rather than
+        // querying the panel service by bundle id (which throws when absent).
+        // A sandboxed app's NSOpenPanel is brokered by powerbox: it may attach as a
+        // sheet or arrive as its own window, so accept either.
+        let opened = app.sheets.firstMatch.waitForExistence(timeout: 20)
+            || app.dialogs.firstMatch.waitForExistence(timeout: 5)
+            || app.windows.count > 1
+        XCTAssertTrue(opened,
+                      "Scan Photos… should open an image chooser "
+                      + "(windows=\(app.windows.count) sheets=\(app.sheets.count))")
+
+        // Dismiss with Escape — clicking a "Cancel" match can resolve to a Touch Bar
+        // element, which XCUITest refuses to click.
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+    }
+
     // MARK: - Navigation transitions (parity with the file scan)
 
     /// A photo's findings open as an in-window PUSH with a working back button —

@@ -10,9 +10,16 @@ import UniformTypeIdentifiers
 #endif
 
 /// "Scan Photos" as a MODAL flow (the iOS sheet): owns the scan state for the
-/// lifetime of the presentation and renders the shared content. macOS hosts
-/// `PhotoScanContent` directly in the main window instead (see MacRootView), so
-/// the state must outlive a section switch and is owned up there.
+/// lifetime of the presentation and renders the shared content.
+///
+/// iOS ONLY, and compiled out of the Mac target on purpose. macOS hosts
+/// `PhotoScanContent` directly in the main window (MacRootView's `.photos`
+/// section) because a macOS sheet renders no window toolbar. Leaving this type
+/// available there left the modal route one line away — and it had already been
+/// reintroduced accidentally from Home, along with a SECOND scanner and its own
+/// duplicate results. The guard makes "exactly one macOS host" a compile-time
+/// fact instead of something a UI test has to catch.
+#if os(iOS)
 struct PhotoScanView: View {
     @ObservedObject var settings: ScanSettings
     @ObservedObject var insightsStore: InsightsStore
@@ -26,6 +33,7 @@ struct PhotoScanView: View {
                          scanner: scanner, dashboardVM: dashboardVM, isModal: true)
     }
 }
+#endif
 
 /// "Scan Photos" flow: pick images (screenshots, photos of documents), OCR them
 /// on-device, and run the engine's validators over the extracted text.
@@ -40,6 +48,11 @@ struct PhotoScanContent: View {
     @ObservedObject var scanner: PhotoOCRScanner
     @ObservedObject var dashboardVM: ScanViewModel
     var isModal: Bool = true
+    /// Set by the host when a command asked to PICK images right now (File ▸ Scan
+    /// Photos…, the Dock item). Consumed here by opening the image panel, so the
+    /// menu item honours its ellipsis instead of just selecting the section — which
+    /// made it an exact duplicate of View ▸ Photos.
+    var pickRequested: Binding<Bool>? = nil
     @State private var pickedItems: [PhotosPickerItem] = []
     @State private var viewingPhoto: PhotoResult?
     @State private var showingDashboard = false
@@ -372,6 +385,10 @@ struct PhotoScanContent: View {
                 DashboardView(vm: dashboardVM, coverageCaveat: settings.coverageCaveat)
             }
             .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
+            #if os(macOS)
+            .onAppear { consumePickRequest() }
+            .onChange(of: pickRequested?.wrappedValue ?? false) { _ in consumePickRequest() }
+            #endif
             #if os(iOS)
             .ferretFullScreenCover(item: $viewingPhoto) { photo in
                 PhotoDetailView(photo: photo, scanner: scanner)
@@ -528,6 +545,13 @@ struct PhotoScanContent: View {
     }
 
     #if os(macOS)
+    /// Honour a pending "pick images" command by opening the panel once.
+    private func consumePickRequest() {
+        guard pickRequested?.wrappedValue == true else { return }
+        pickRequested?.wrappedValue = false
+        chooseImageFiles()
+    }
+
     /// NSOpenPanel restricted to image types — the powerbox grants exactly the
     /// files chosen, preserving the no-standing-access model.
     private func chooseImageFiles() {
