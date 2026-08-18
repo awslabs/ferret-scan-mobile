@@ -206,10 +206,64 @@ jobs:
         if: always()
         run: rm -f ios/Config/Local.xcconfig
 
+      # Package the bundle OURSELVES with ditto, and upload the zip.
+      #
+      # Uploading the .app directory directly (what this did) produces a download
+      # that often will not launch: the artifact service re-zips the tree and does
+      # not preserve the executable bit or symlinks, so the unpacked bundle has a
+      # non-executable main binary and a mangled Frameworks layout. `ditto -c -k
+      # --keepParent` is the macOS-native archiver and keeps both, along with the
+      # code signature. Verified end to end: ditto-zip -> unzip -> the binary is
+      # still -rwxr-xr-x, the signature still validates, and the app launches.
+      - name: Package the app for download
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          OUT="dist"
+          mkdir -p "$OUT"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/FerretScanMac.zip"
+          # Ship the Gatekeeper step WITH the download — this build is ad-hoc
+          # signed and not notarized, so a downloaded copy is quarantined and
+          # Gatekeeper refuses it until the flag is cleared.
+          cat > "$OUT/README.txt" <<'TXT'
+          Ferret Scan for macOS — unsigned test build
+          ===========================================
+
+          This build is ad-hoc signed and NOT notarized, so macOS quarantines it
+          after download and refuses to open it ("cannot be opened because the
+          developer cannot be verified", or it may appear damaged).
+
+          To run it:
+
+            1. Unzip FerretScanMac.zip
+            2. Clear the quarantine flag:
+                 xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+            3. Open it:
+                 open /path/to/FerretScanMac.app
+
+          Everything works normally afterwards — the App Sandbox, the entitlements
+          and the on-device scan are unaffected. Only Gatekeeper's download check
+          is at stake.
+
+          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
+          testing group: telling people to strip quarantine is the habit that
+          notarization exists to prevent. A notarized build needs a Developer ID
+          certificate, which this pipeline deliberately does not have.
+
+          Scanning happens entirely on your Mac. Files never leave the device.
+          TXT
+          ls -lh "$OUT"
+          {
+            printf '### Download\n\n'
+            printf 'Artifact **FerretScanMac-Release-unsigned** contains `FerretScanMac.zip` and `README.txt`.\n\n'
+            printf 'This build is unsigned/un-notarized, so after unzipping run:\n\n'
+            printf '```\nxattr -dr com.apple.quarantine /path/to/FerretScanMac.app\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload the unsigned app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: FerretScanMac-Release-unsigned
-          path: ios/DerivedData/Build/Products/Release/FerretScanMac.app
+          path: dist
           retention-days: 14
           if-no-files-found: error
