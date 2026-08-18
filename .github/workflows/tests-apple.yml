@@ -149,6 +149,25 @@ jobs:
         if: steps.cache-framework.outputs.cache-hit != 'true'
         run: ./scripts/bind.sh ${{ matrix.bind }}
 
+      # The AI second opinion imports FoundationModels and guards on macOS/iOS 26,
+      # so the 26 SDK is required to COMPILE (the tests then skip at runtime when
+      # Apple Intelligence is unavailable). No lane pins Xcode — they take the
+      # runner default, and release-ios.yml on main already builds this same code,
+      # so the image has it today. State the requirement anyway: a runner-image
+      # rollback would otherwise surface as an unreadable wall of Swift errors
+      # instead of one line naming the cause.
+      - name: Report the toolchain, and fail clearly if the SDK is too old
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK=$(xcrun --sdk macosx --show-sdk-version)
+          echo "macOS SDK: $SDK"
+          MAJOR=${SDK%%.*}
+          if [ "$MAJOR" -lt 26 ]; then
+            echo "::error::macOS SDK $SDK is too old — FoundationModels needs the 26 SDK. Pin a newer Xcode on the runner."
+            exit 1
+          fi
+
       - name: Install xcodegen
         run: brew install xcodegen
 
