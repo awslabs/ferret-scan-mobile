@@ -16,9 +16,9 @@ import XCTest
 final class PhotoScanUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func launchSeeded() -> XCUIApplication {
+    private func launchSeeded(_ extraArgs: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedPhotos"]
+        app.launchArguments = ["-seedPhotos"] + extraArgs
         app.launch()
         return app
     }
@@ -136,5 +136,32 @@ final class PhotoScanUITests: XCTestCase {
                       "revealed value did not appear in the photo results")
         XCTAssertTrue(app.navigationBars["Scan Photos"].exists,
                       "revealing a photo value left the Photo Scan sheet")
+    }
+
+    // MARK: - Shared changes that also ship on iOS
+
+    /// PRIVACY (shared with macOS): the source photo is a picture OF the sensitive
+    /// text, so it stays withheld until values are revealed. This change is NOT
+    /// platform-guarded, so iPhone must honour it too.
+    func testSourcePhotoHiddenUntilRevealedOnIOS() {
+        let app = launchSeeded()
+        dismissAutoDashboard(app)
+        let header = app.buttons["PhotoHeader_Photo 1"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 30), "seeded photo row missing")
+        header.tap()
+        let hidden = app.descendants(matching: .any)["PhotoHidden"].firstMatch
+        XCTAssertTrue(hidden.waitForExistence(timeout: 20),
+                      "the photo must be withheld until values are revealed on iOS too")
+    }
+
+    /// DISCOVERABILITY (shared with macOS): the AI second opinion is offered on the
+    /// results list and states its prerequisite, instead of existing only inside a
+    /// photo detail. Uses -aiStub so it does not depend on Apple Intelligence.
+    func testResultsListOffersAIEntryPointOnIOS() {
+        let app = launchSeeded(["-aiStub"])
+        dismissAutoDashboard(app)
+        let needsReveal = app.descendants(matching: .any)["AINeedsReveal"].firstMatch
+        XCTAssertTrue(needsReveal.waitForExistence(timeout: 30),
+                      "the iOS results list must offer the AI check and explain the reveal prerequisite")
     }
 }

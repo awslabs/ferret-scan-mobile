@@ -83,6 +83,12 @@ struct FerretScanApp: App {
         if let t = LaunchOptions.theme {
             UserDefaults.standard.set(t, forKey: "appTheme")
         }
+        #if DEBUG
+        // -aiStub / -aiStubUnavailable: canned AI verifier so the second-opinion UI
+        // is testable without Apple Intelligence. Same hook as the Mac app — it was
+        // wired there only, so the flag silently did nothing on iOS. No-op unset.
+        DebugStubVerifier.installIfRequested()
+        #endif
     }
 
     var body: some Scene {

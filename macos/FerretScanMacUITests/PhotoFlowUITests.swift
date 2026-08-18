@@ -121,6 +121,40 @@ final class PhotoFlowUITests: XCTestCase {
         attachWindow(app, "10_photo_shown_when_revealed")
     }
 
+    /// DISCOVERABILITY REGRESSION: the AI second opinion used to live only inside
+    /// a photo's detail, and only after revealing — so on the results list, where
+    /// the user actually lands, nothing mentioned AI at all and the feature read
+    /// as missing. It must be present on the LIST, stating its prerequisite.
+    func testResultsListShowsAIEntryPointBeforeRevealing() {
+        let app = launch(["-aiStub"])          // nothing revealed yet
+        let needsReveal = app.descendants(matching: .any)["AINeedsReveal"]
+        XCTAssertTrue(needsReveal.waitForExistence(timeout: 20),
+                      "the results list must offer the AI check and explain that values must be revealed")
+        attachWindow(app, "11_list_ai_needs_reveal")
+    }
+
+    /// Once values are revealed, the list's AI entry point becomes the real
+    /// scan-wide control.
+    func testResultsListOffersAIOnceRevealed() {
+        let app = launch(["-aiStub"])
+        let reveal = app.buttons["Reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20))
+        reveal.click()
+        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 20),
+                      "revealing from the list must expose the real AI double-check control")
+        attachWindow(app, "12_list_ai_available")
+    }
+
+    /// With the capability missing, the list explains why rather than hiding it.
+    func testResultsListExplainsUnavailableAI() {
+        let app = launch(["-aiStubUnavailable"])
+        let note = app.descendants(matching: .any)["AIUnavailable"]
+        XCTAssertTrue(note.waitForExistence(timeout: 20),
+                      "an unavailable capability must be explained on the results list")
+        attachWindow(app, "13_list_ai_unavailable")
+    }
+
     // MARK: - Navigation transitions (parity with the file scan)
 
     /// A photo's findings open as an in-window PUSH with a working back button —
