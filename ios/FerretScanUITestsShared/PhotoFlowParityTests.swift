@@ -125,7 +125,10 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
         let expandedMarker = app.staticTexts["Line"].firstMatch
         let didExpand = expandedMarker.waitForExistence(timeout: 10)
         XCTAssertTrue(didExpand,
-                      "clicking the finding row did not expand anything — the test could not exercise the rule")
+                      "clicking the disclosure control did not expand anything, so the rule "
+                      + "could not be exercised. NOTE: this needs an idle machine — a human "
+                      + "using the app steals focus, and clicks then do not land. "
+                      + "triangles=\(app.disclosureTriangles.count) rows=\(rows.count)")
 
         // Wait for the layout to settle, then require the NEIGHBOUR to have moved
         // down — proof the clicked row is the one that grew.

@@ -408,7 +408,7 @@ strings, memory-pressure cache wipes via `DispatchSource`. Never
 macOS support — verified), same closed Event enum (8 events incl.
 `Scan.cancelled`), same typed no-String Param taxonomy, same
 behavioral/sensitive bucket tables (`TelemetryBucketTests` runs on both
-targets), same dormancy gates (empty `TELEMETRY_DECK_APP_ID_IOS` xcconfig
+targets), same dormancy gates (empty `TELEMETRY_DECK_APP_ID_MACOS` xcconfig
 injection, XCTest detection, `-noTelemetry`), DEBUG testMode. Two deliberate
 deltas, following the Android precedent: install id =
 `sha256(storedRandomUUID + macSalt)` (no `identifierForVendor` on macOS; a
@@ -537,11 +537,13 @@ entitlement files selected per configuration: `FerretScanMac.entitlements`
 (Debug/default — NO `network.client`, so a dev build is OS-guaranteed unable to
 send) and `FerretScanMac.Release.entitlements` (adds `network.client`), wired
 with `settings.configs.Release` in `ios/project.yml`. The macOS target links the
-TelemetryDeck SPM package and reads the same `TELEMETRY_DECK_APP_ID_IOS` xcconfig as
+TelemetryDeck SPM package but reads its OWN `TELEMETRY_DECK_APP_ID_MACOS` xcconfig
+variable — macOS is a SEPARATE TelemetryDeck app (its own dashboard and free-tier
+quota), so the two platforms must never share an App ID — alongside
 iOS; the install id is a stored random UUID (no `identifierForVendor`) hashed
 with a separate committed salt (`Telemetry.installID`/`userSalt`). Dormant until
 an App ID is injected — identical gate to iOS. Verified: a Release build with
-`xcodebuild … TELEMETRY_DECK_APP_ID_IOS=<uuid>` carries the App ID in Info.plist and
+`xcodebuild … TELEMETRY_DECK_APP_ID_MACOS=<uuid>` carries the App ID in Info.plist and
 `network.client` in its signed entitlements, while the Debug build has neither.
 To ship telemetry, inject the App ID into a Release build (CI arg or a
 gitignored `ios/Config/Local.xcconfig`), exactly like the iOS release lane. iOS
