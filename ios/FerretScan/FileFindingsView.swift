@@ -32,7 +32,13 @@ struct FileFindingsView: View {
     /// the user has left it enabled in Settings (defaults on where available).
     private var aiEnabled: Bool {
         guard AIVerifier.isAvailable else { return false }
-        return UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
+        return aiEnabledInSettings
+    }
+
+    /// The Settings opt-in alone (device capability aside), so an unavailable
+    /// device can explain itself instead of the control silently disappearing.
+    private var aiEnabledInSettings: Bool {
+        UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
     }
 
     /// The current findings for this file, looked up live from the store.
@@ -85,8 +91,14 @@ struct FileFindingsView: View {
                         .foregroundStyle(.green)
                 }
             } else {
-                if aiEnabled && anyRevealed {
-                    Section { aiDoubleCheckRow }
+                if anyRevealed {
+                    if aiEnabled {
+                        Section { aiDoubleCheckRow }
+                    } else if aiEnabledInSettings {
+                        // Opted in, but this device can't run it right now — explain
+                        // instead of vanishing (same rule as the photo detail).
+                        Section { AIUnavailableNote(capability: AIVerifier.capability) }
+                    }
                 }
                 Section {
                     ForEach(Array(file.findings.enumerated()), id: \.element.id) { idx, finding in

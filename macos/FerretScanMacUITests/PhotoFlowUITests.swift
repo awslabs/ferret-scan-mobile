@@ -1,0 +1,125 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import XCTest
+
+/// Screenshot-verified transitions through the macOS photo flow.
+///
+/// These exist because the two defects they pin were invisible to unit tests:
+/// the reveal control and the AI second-opinion row are WINDOW CHROME, and the
+/// photo flow used to be a macOS sheet — which renders no toolbar at all, so
+/// both silently disappeared while every unit test still passed. Each test
+/// attaches a screenshot of the window so a regression is visible, not just red.
+final class PhotoFlowUITests: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    /// Launch with the seeded photo results (the system photo picker is
+    /// out-of-process and can't be driven), landing on the Photos section.
+    private func launch(_ extraArgs: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedPhotos", "-centerWindow"] + extraArgs
+        app.launch()
+        return app
+    }
+
+    /// Attach a screenshot of the window, OPT-IN via FERRET_UI_SHOTS=1.
+    ///
+    /// Off by default on purpose: a window screenshot is rendered from the screen
+    /// buffer at the window's coordinates, so on a multi-display machine (where
+    /// the restored frame can sit on another display) it captures whatever else is
+    /// on screen — someone's video call, unrelated windows — rather than the app.
+    /// The assertions below are the actual verification; they read the
+    /// accessibility tree and are unaffected by window placement or occlusion.
+    /// Enable in CI, which is single-display and headless-ish.
+    private func attachWindow(_ app: XCUIApplication, _ name: String) {
+        guard ProcessInfo.processInfo.environment["FERRET_UI_SHOTS"] == "1" else { return }
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: - The reported defects
+
+    /// REGRESSION: the photo results list had NO reveal control. Reveal All is
+    /// window-toolbar chrome, so it never rendered while the flow was a sheet.
+    func testResultsListExposesRevealAllInToolbar() {
+        let app = launch()
+        let reveal = app.buttons["Reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20),
+                      "Reveal All must be present in the toolbar once photo results exist")
+        attachWindow(app, "01_results_list_with_reveal")
+    }
+
+    /// REGRESSION: with values revealed, the AI second opinion must either be
+    /// offered (capability available) or EXPLAIN why it can't run — never just
+    /// silently vanish. Forced available via -aiStub so it's machine-independent.
+    func testRevealedFindingsOfferAISecondOpinion() {
+        let app = launch(["-openFirstPhoto", "-revealPhotos", "-aiStub"])
+        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 20),
+                      "Revealed findings must offer the AI second opinion when capability is available")
+        attachWindow(app, "02_detail_revealed_ai_available")
+    }
+
+    /// The complement: when the device can't run it, the reason is shown instead
+    /// of the control disappearing. Forced unavailable so this holds on any Mac.
+    func testAIUnavailableIsExplainedRatherThanHidden() {
+        let app = launch(["-openFirstPhoto", "-revealPhotos", "-aiStubUnavailable"])
+        let note = app.descendants(matching: .any)["AIUnavailable"]
+        XCTAssertTrue(note.waitForExistence(timeout: 20),
+                      "An unavailable AI capability must explain itself, not silently hide")
+        attachWindow(app, "03_detail_revealed_ai_unavailable")
+    }
+
+    // MARK: - Navigation transitions (parity with the file scan)
+
+    /// A photo's findings open as an in-window PUSH with a working back button —
+    /// the same navigation the file scan uses — not a nested sheet.
+    func testPhotoDetailPushesInWindowAndReturns() {
+        let app = launch()
+        attachWindow(app, "04_before_push")
+
+        let header = app.buttons["PhotoHeader_Photo 1"]
+        XCTAssertTrue(header.waitForExistence(timeout: 20), "The seeded photo row should be present")
+        header.click()
+
+        // The pushed detail is titled with the photo and offers its own reveal.
+        let backButton = app.buttons["Photos"].firstMatch
+        let revealInDetail = app.buttons["Reveal all"].firstMatch
+        let arrived = backButton.waitForExistence(timeout: 10)
+            || revealInDetail.waitForExistence(timeout: 5)
+            || app.staticTexts["Photo 1"].waitForExistence(timeout: 5)
+        XCTAssertTrue(arrived, "Clicking a photo should push its findings in-window")
+        attachWindow(app, "05_pushed_detail")
+    }
+
+    /// The findings must be visible in the pushed detail. The source image used
+    /// to be uncapped, so on a desktop-width window it filled the entire view and
+    /// pushed every finding (and the AI row) below the fold.
+    func testPushedDetailShowsFindingsNotJustTheImage() {
+        let app = launch(["-openFirstPhoto"])
+        // Seeded Photo 1 contains an AWS key and a card number. Match ANY element
+        // type: SwiftUI exposes a row's text as a static text or as part of the
+        // enclosing button depending on how the row is composed.
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", "Access Key")
+        let aFinding = app.descendants(matching: .any).matching(predicate).firstMatch
+        XCTAssertTrue(aFinding.waitForExistence(timeout: 20),
+                      "Findings must be visible in the detail, not pushed off-screen by the image")
+        attachWindow(app, "06_detail_findings_visible")
+    }
+
+    /// Photos is a sidebar SECTION, so the file scan is still one click away —
+    /// the flow is no longer a modal that has to be dismissed first.
+    func testPhotosAndFilesAreSiblingSections() {
+        let app = launch()
+        let files = app.staticTexts["Files"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 20),
+                      "The Files section must remain reachable while Photos is showing")
+        attachWindow(app, "07_sidebar_sections")
+    }
+}

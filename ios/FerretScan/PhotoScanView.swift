@@ -9,8 +9,10 @@ import AppKit
 import UniformTypeIdentifiers
 #endif
 
-/// "Scan Photos" flow: pick images (screenshots, photos of documents), OCR them
-/// on-device, and run the engine's validators over the extracted text.
+/// "Scan Photos" as a MODAL flow (the iOS sheet): owns the scan state for the
+/// lifetime of the presentation and renders the shared content. macOS hosts
+/// `PhotoScanContent` directly in the main window instead (see MacRootView), so
+/// the state must outlive a section switch and is owned up there.
 struct PhotoScanView: View {
     @ObservedObject var settings: ScanSettings
     @ObservedObject var insightsStore: InsightsStore
@@ -18,11 +20,34 @@ struct PhotoScanView: View {
     // A dedicated VM for the photo results' dashboard, so photo findings never
     // pollute the shared folder-scan state on the Scan tab.
     @StateObject private var dashboardVM = ScanViewModel()
+
+    var body: some View {
+        PhotoScanContent(settings: settings, insightsStore: insightsStore,
+                         scanner: scanner, dashboardVM: dashboardVM, isModal: true)
+    }
+}
+
+/// "Scan Photos" flow: pick images (screenshots, photos of documents), OCR them
+/// on-device, and run the engine's validators over the extracted text.
+///
+/// `isModal` distinguishes the two hosts: iOS presents this in a sheet (a Done
+/// button dismisses it), while macOS renders it as a main-window sidebar section
+/// (no Done — the window's own chrome and the sidebar are the way out, and the
+/// toolbar actually renders, which a macOS sheet's never does).
+struct PhotoScanContent: View {
+    @ObservedObject var settings: ScanSettings
+    @ObservedObject var insightsStore: InsightsStore
+    @ObservedObject var scanner: PhotoOCRScanner
+    @ObservedObject var dashboardVM: ScanViewModel
+    var isModal: Bool = true
     @State private var pickedItems: [PhotosPickerItem] = []
     @State private var viewingPhoto: PhotoResult?
     @State private var showingDashboard = false
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
+    /// A reveal-everything pass is in flight (each photo re-derives from its
+    /// cached OCR text), so the toolbar toggle can show progress.
+    @State private var isRevealingAll = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
@@ -39,6 +64,27 @@ struct PhotoScanView: View {
     /// condition) — gates the overflow menu, which is meaningless before any scan.
     private var scanAttempted: Bool {
         !scanner.results.isEmpty || scanner.scannedCount > 0 || scanner.noTextCount > 0
+    }
+
+    /// Every finding in every scanned photo is currently revealed — drives the
+    /// toolbar toggle's Reveal All / Hide All label.
+    private var allRevealed: Bool {
+        !scanner.results.isEmpty && scanner.results.allSatisfy { photo in
+            (scanner.shownByPhoto[photo.id]?.count ?? 0) == photo.findings.findings.count
+        }
+    }
+
+    /// Reveal across ALL photos. Re-derives raw values from each photo's cached
+    /// OCR text (the same path the per-photo reveal uses), so nothing extra is
+    /// retained and backgrounding still re-masks everything.
+    private func revealEverything() {
+        isRevealingAll = true
+        Task {
+            for photo in scanner.results {
+                await scanner.revealAll(photo)
+            }
+            isRevealingAll = false
+        }
     }
 
     /// The grey sub-line under the photo results summary.
@@ -81,6 +127,26 @@ struct PhotoScanView: View {
                 Text("All detectors are turned off, so there’s nothing to scan for. Enable at least one detector in Settings.")
             }
             .toolbar {
+                // Reveal / Hide all values across every scanned photo — the same
+                // top-right affordance the folder scan's file detail has
+                // (FileFindingsView), which the photo list was missing entirely.
+                if !scanner.results.isEmpty {
+                    ToolbarItem(placement: .ferretTrailing) {
+                        Button {
+                            if allRevealed { scanner.maskAll() } else { revealEverything() }
+                        } label: {
+                            if isRevealingAll {
+                                ProgressView()
+                            } else {
+                                Label(allRevealed ? "Hide All" : "Reveal All",
+                                      systemImage: allRevealed ? "eye.slash" : "eye")
+                            }
+                        }
+                        .accessibilityIdentifier("Reveal")
+                        .help(allRevealed ? "Hide all revealed values"
+                                          : "Reveal the actual values in every photo")
+                    }
+                }
                 ToolbarItem(placement: .ferretLeading) {
                     // Overflow menu, parity with the folder scan's ellipsis menu:
                     // Export the results and Reset the scan. Only shown once a scan
@@ -111,8 +177,12 @@ struct PhotoScanView: View {
                         .accessibilityLabel("More options")
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                // Only a MODAL host needs a dismiss control. As a macOS sidebar
+                // section there is nothing to dismiss — the sidebar is the way out.
+                if isModal {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
             }
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
@@ -189,6 +259,22 @@ struct PhotoScanView: View {
                 // reads as an unexpected extra window. Land on the results list
                 // (like the folder scan lands on its Table); the summary banner
                 // opens the Dashboard on tap.
+                #if DEBUG
+                // -openFirstPhoto (+ -revealPhotos): drive the seeded flow into the
+                // pushed-detail / revealed states so transitions can be screenshot-
+                // verified without UI scripting (which requires Accessibility).
+                if LaunchOptions.openFirstPhoto, let first = scanner.results.first,
+                   macPath.isEmpty {
+                    if LaunchOptions.revealPhotos {
+                        Task {
+                            await scanner.revealAll(first)
+                            macPath.append(.detail(first.id))
+                        }
+                    } else {
+                        macPath.append(.detail(first.id))
+                    }
+                }
+                #endif
                 #endif
             }
             .ferretFullScreenCover(isPresented: $showingDashboard) {
@@ -505,6 +591,7 @@ private struct PhotoResultSection: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("PhotoHeader_\(photo.label)")
 
             ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
                 // Show the revealed value for this row only if it's toggled on.
@@ -582,6 +669,16 @@ private struct PhotoDetailView: View {
                             .onChanged { scale = max(1, $0) }
                             .onEnded { _ in withAnimation { scale = 1 } })
                         .frame(maxWidth: .infinity)
+                        // A desktop window is far wider than a phone screen, so an
+                        // uncapped .fit image grows to the full window width and
+                        // pushes the findings (and the AI row) below the fold —
+                        // the detail then looks like nothing but a grey box. Cap
+                        // the preview so the findings are always visible; zoom is
+                        // still available for reading the source.
+                        #if os(macOS)
+                        .frame(maxHeight: 240)
+                        .clipped()
+                        #endif
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.ferretGroupedBackground)
@@ -590,8 +687,14 @@ private struct PhotoDetailView: View {
                 // match the folder detail's layout. Offered only once values are
                 // revealed — the verifier needs the raw text, which lives in memory
                 // only while shown (same rule as the folder scan).
-                if scanner.capabilityAvailable && reveal {
-                    Section { aiDoubleCheckRow }
+                if reveal {
+                    if scanner.capabilityAvailable {
+                        Section { aiDoubleCheckRow }
+                    } else if scanner.aiEnabledInSettings {
+                        // Enabled in Settings but the device can't run it right now
+                        // — say so, rather than silently omitting the control.
+                        Section { AIUnavailableNote(capability: scanner.aiCapability) }
+                    }
                 }
 
                 // Findings rendered with the SAME FindingRow as folder scans, so the

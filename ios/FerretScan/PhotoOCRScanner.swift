@@ -108,8 +108,18 @@ final class PhotoOCRScanner: ObservableObject {
     /// Whether the on-device AI second opinion can run here (gated on OS + device
     /// + the user setting), so the photo UI can hide the affordance when it can't.
     var capabilityAvailable: Bool {
-        AIVerifier.isAvailable && (UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true)
+        AIVerifier.isAvailable && aiEnabledInSettings
     }
+
+    /// The user's Settings opt-in, INDEPENDENT of whether the device can run it.
+    /// Lets the UI distinguish "you turned this off" (stay silent) from "your
+    /// device can't do it right now" (explain why) instead of just vanishing.
+    var aiEnabledInSettings: Bool {
+        UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
+    }
+
+    /// The current on-device capability, for the explanatory note.
+    var aiCapability: AICapability { AIVerifier.capability }
 
     /// Stable AI-verdict key for a finding position in a photo.
     func aiKey(_ photo: PhotoResult, index: Int) -> String { "\(photo.id.uuidString)#\(index)" }
