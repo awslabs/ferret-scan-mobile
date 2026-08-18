@@ -255,7 +255,30 @@ enum Telemetry {
     /// ⚠️ NEVER CHANGE THIS after telemetry has shipped. Changing the salt
     /// re-hashes every device to a new identity — a one-time reset of all
     /// unique-user and retention metrics. (Safe to set now, pre-launch.)
+    ///
+    /// macOS uses a DIFFERENT committed constant — a deliberately separate
+    /// install-id space per platform, following the Android precedent (SPEC
+    /// §2.14). Events, parameter keys, and bucket boundaries stay byte-identical
+    /// so one dashboard compares platforms.
+    #if os(macOS)
+    private static let userSalt = "iBivsYRpfUYcvtVEmHVsL78ACSyLuoyj4CBlYGhaDW9uGjqE7sEaVmpg7YoP"
+    #else
     private static let userSalt = "TcO9ObJGe7OfJfoVoXRq2hBcDeVofh3MCmnJwtz3rRPYevj573LZ1gSFHnaycmRi"
+    #endif
+
+    #if os(macOS)
+    /// Per-install identifier for macOS. `identifierForVendor` is UIKit-only, and
+    /// the hardware serial / host UUID are cross-app correlatable — so mint a
+    /// random UUID once into UserDefaults instead. Same per-install semantics as
+    /// IDFV (survives updates, resets on app-data removal), best privacy.
+    private static func installID() -> String {
+        let key = "telemetry.installID"
+        if let existing = UserDefaults.standard.string(forKey: key) { return existing }
+        let fresh = UUID().uuidString
+        UserDefaults.standard.set(fresh, forKey: key)
+        return fresh
+    }
+    #endif
 
     /// True once configure() found an App ID and initialized the SDK.
     private(set) static var isActive = false
@@ -273,6 +296,12 @@ enum Telemetry {
               !ProcessInfo.processInfo.arguments.contains("-noTelemetry") else { return }
 
         let config = TelemetryDeck.Config(appID: appID, salt: userSalt)
+        #if os(macOS)
+        // No identifierForVendor on macOS: pin the anonymous per-install user to
+        // a stored random UUID (hashed with the mac salt exactly like IDFV is on
+        // iOS — only the salted hash ever leaves the device).
+        config.defaultUser = installID()
+        #endif
         #if DEBUG
         config.testMode = true   // signals land in TelemetryDeck's Test Mode view
         #endif

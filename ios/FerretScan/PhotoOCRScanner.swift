@@ -10,7 +10,7 @@ import Vision
 struct PhotoResult: Identifiable {
     let id = UUID()
     let label: String
-    let image: UIImage
+    let image: PlatformImage
     let findings: FileFindings
     /// The OCR'd text, kept in memory (never written to disk) so Reveal can
     /// re-scan the exact same text deterministically — re-running OCR would
@@ -67,12 +67,12 @@ final class PhotoOCRScanner: ObservableObject {
     /// cache raw values — this flag lets the reveal continuation drop them instead.
     var sceneActive: Bool = true
 
-    /// Tokens for the block-based lifecycle observers, removed in deinit. This VM
-    /// is a per-presentation @StateObject (a fresh one per Photo Scan sheet), so
-    /// without removal the observer blocks would accumulate in NotificationCenter
+    /// Tokens for the lifecycle observers (AppLifecycle seam), cancelled in
+    /// deinit. This VM is a per-presentation @StateObject (a fresh one per Photo
+    /// Scan sheet), so without cancellation the observer blocks would accumulate
     /// across repeated open/close cycles (each [weak self] block no-ops after the
     /// scanner is gone, but they'd never be freed — an unbounded leak).
-    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var lifecycleObservers: [LifecycleToken] = []
 
     /// Authoritative re-mask trigger, independent of any view's scenePhase (which
     /// only fires for the view that owns it). Revealing photo values and then
@@ -80,23 +80,24 @@ final class PhotoOCRScanner: ObservableObject {
     /// photo screen isn't the active scenePhase responder. `willResignActive` fires
     /// during .inactive, before the snapshot. Mirrors ScanViewModel + PhotoScanCache.
     init() {
-        for name in [UIApplication.willResignActiveNotification,
-                     UIApplication.didReceiveMemoryWarningNotification] {
-            let token = NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.sceneActive = false
-                    self?.maskAll()
-                }
-            }
-            lifecycleObservers.append(token)
+        // Mask triggers via the AppLifecycle platform seam (iOS: the exact
+        // previous willResignActive + memory-warning set; macOS: deactivate,
+        // lock, screensaver, sleep, memory pressure).
+        lifecycleObservers = AppLifecycle.observeMaskTriggers { [weak self] in
+            self?.sceneActive = false
+            self?.maskAll()
         }
+        // Restore the flag when the app is active again (never un-masks) — the
+        // photo analog of ScanViewModel's didBecomeActive restorer, needed on
+        // macOS where no view-level scenePhase handler reliably restores it.
+        lifecycleObservers.append(AppLifecycle.observeBecameActive { [weak self] in
+            self?.sceneActive = true
+        })
     }
 
     deinit {
-        // removeObserver is thread-safe, so it's fine from a nonisolated deinit.
-        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        // LifecycleToken.cancel() is thread-safe — fine from a nonisolated deinit.
+        lifecycleObservers.forEach { $0.cancel() }
     }
 
     private(set) var checks: [String] = []
@@ -215,8 +216,8 @@ final class PhotoOCRScanner: ObservableObject {
                 let label = "Photo \(idx + 1)"
 
                 guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let cgImage = image.cgImage else {
+                      let image = PlatformImage(data: data),
+                      let cgImage = image.cgImageCompat else {
                     noText += 1
                     self.progress = Double(idx + 1) / Double(total)
                     continue
@@ -254,6 +255,92 @@ final class PhotoOCRScanner: ObservableObject {
                 .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
                 .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
                 // Breadth only — how many distinct validators fired, never which.
+                .count(.distinctValidatorTypes,
+                       Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
+            ])
+        }
+    }
+
+    /// Scan image FILES (the Mac-native photo inputs: drag-and-drop and the
+    /// image open panel — docs/macos-design.md §4 §2.3.1). Reads each file's
+    /// bytes and runs the EXACT pipeline `scan(items:)` uses — cache-keyed OCR,
+    /// scratch-file scan, content-hash identity — so all three entry doors feed
+    /// one flow. Capped at 100 inputs, matching the picker.
+    func scan(fileURLs: [URL]) {
+        let urls = Array(fileURLs.prefix(100))
+        guard !urls.isEmpty else { return }
+        guard !allDetectorsDisabled else {
+            scanBlockedMessage = "All detectors are disabled. Enable at least one detector in Settings to scan."
+            return
+        }
+        scanBlockedMessage = nil
+        isScanning = true
+        progress = 0
+        results = []
+        scannedCount = 0
+        noTextCount = 0
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+
+        let checks = self.checks
+        let hideLow = self.hideLowConfidence
+        let total = urls.count
+        let scanStart = Date()
+
+        Task {
+            var collected: [PhotoResult] = []
+            var noText = 0
+            var scanned = 0
+
+            for (idx, url) in urls.enumerated() {
+                let label = "Photo \(idx + 1)"
+                // Dropped/panel URLs carry their own sandbox access; bracket the
+                // read like every other security-scoped source (a no-op when the
+                // URL isn't scoped).
+                let scoped = url.startAccessingSecurityScopedResource()
+                let data = try? Data(contentsOf: url)
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                guard let data,
+                      let image = PlatformImage(data: data),
+                      let cgImage = image.cgImageCompat else {
+                    noText += 1
+                    self.progress = Double(idx + 1) / Double(total)
+                    continue
+                }
+
+                if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
+                                                  checks: checks, hideLow: hideLow) {
+                    scanned += 1
+                    if result.findings.findingCount > 0 {
+                        collected.append(PhotoResult(label: label, image: image,
+                                                     findings: result.findings, ocrText: result.text))
+                    }
+                } else {
+                    noText += 1
+                }
+                self.progress = Double(idx + 1) / Double(total)
+            }
+
+            self.results = collected
+            self.scannedCount = scanned
+            self.noTextCount = noText
+            self.isScanning = false
+            // Same anonymous, bucketed completion event as scan(items:).
+            let high = collected.reduce(0) { $0 + $1.findings.high }
+            let medium = collected.reduce(0) { $0 + $1.findings.medium }
+            let low = collected.reduce(0) { $0 + $1.findings.low }
+            Telemetry.send(.photoScanCompleted, [
+                .count(.photos, scanned),
+                .count(.findings, self.totalFindings),
+                .count(.high, high),
+                .count(.medium, medium),
+                .count(.low, low),
+                .flag(.hadFindings, self.totalFindings > 0),
+                .flag(.firstScan, Telemetry.markFirstScanIfNeeded()),
+                .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
+                .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
                 .count(.distinctValidatorTypes,
                        Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
             ])
@@ -556,12 +643,21 @@ final class PhotoOCRScanner: ObservableObject {
     }
 
     /// A solid-color stand-in image for seeded results (no photo-library access).
-    private static func placeholderImage() -> UIImage {
+    private static func placeholderImage() -> PlatformImage {
         let size = CGSize(width: 120, height: 120)
+        #if canImport(UIKit)
         return UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor.systemGray4.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
         }
+        #else
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.systemGray.withAlphaComponent(0.4).setFill()
+        NSRect(origin: .zero, size: size).fill()
+        image.unlockFocus()
+        return image
+        #endif
     }
     #endif
 
