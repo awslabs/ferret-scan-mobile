@@ -20,10 +20,14 @@ struct MacScanView: View {
     /// section); consumed here so the chooser shows even when this surface was
     /// just mounted by the tab switch.
     @Binding var exportRequested: Bool
+    /// Hand a photo-scan request up to the shell, which selects the Photos
+    /// sidebar section. Photos is a sibling section, not a sheet, so this view
+    /// never presents it (a macOS sheet renders no toolbar, which is what hid
+    /// the reveal / overflow controls the file scan has).
+    var onScanPhotos: () -> Void = {}
 
     @State private var path: [String] = []                 // navigation: doc paths
     @State private var showingSkipped = false
-    @State private var showingPhotoScan = false
     @State private var deltaBanner: String?
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
@@ -70,10 +74,6 @@ struct MacScanView: View {
             .sheet(isPresented: $showingSkipped) {
                 SkippedFilesView(skipped: vm.skippedFiles)
                     .frame(minWidth: 480, minHeight: 420)
-            }
-            .sheet(isPresented: $showingPhotoScan) {
-                PhotoScanView(settings: settings, insightsStore: insightsStore)
-                    .frame(minWidth: 620, minHeight: 640)
             }
             .shareSheet(items: $exportItems)
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
@@ -184,7 +184,7 @@ struct MacScanView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
-                Button { showingPhotoScan = true } label: {
+                Button { onScanPhotos() } label: {
                     Label("Scan Photos", systemImage: "photo.badge.magnifyingglass")
                         .font(.headline)
                         .frame(maxWidth: 280)
@@ -557,7 +557,7 @@ struct MacScanView: View {
                     Label("Choose Folder…", systemImage: "folder.badge.plus")
                 }
                 Button {
-                    showingPhotoScan = true
+                    onScanPhotos()
                 } label: {
                     Label("Scan Photos…", systemImage: "photo.badge.magnifyingglass")
                 }
@@ -673,7 +673,7 @@ struct MacScanView: View {
     private func consumeScanIntent() {
         switch scanIntent {
         case .pickFolder: pickFolder()
-        case .pickPhotos: showingPhotoScan = true
+        case .pickPhotos: onScanPhotos()
         case .openDashboard:
             if vm.hasScanned {
                 openWindow(id: MacWindowID.dashboard)

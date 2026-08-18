@@ -289,6 +289,22 @@ targets:
         codeSign: true
       - package: TelemetryDeck
 
+  # macOS UI tests: drive the real app and capture screenshots at each
+  # transition. XCUITest is the only reliable way to verify the Mac chrome
+  # (toolbar items, push navigation) — a window toolbar cannot be asserted from
+  # a unit test, and screencapture can't see an occluded/off-display window.
+  FerretScanMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: ../macos/FerretScanMacUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.mac.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - target: FerretScanMac
+
   FerretScanMacTests:
     type: bundle.unit-test
     platform: macOS
@@ -326,6 +342,8 @@ schemes:
       targets:
         FerretScanMac: all
         FerretScanMacTests: [test]
+        FerretScanMacUITests: [test]
     test:
       targets:
         - FerretScanMacTests
+        - FerretScanMacUITests

@@ -17,6 +17,14 @@ struct MacRootView: View {
     @ObservedObject var insightsStore: InsightsStore
     @ObservedObject private var router = MacActionRouter.shared
 
+    /// Photo-scan state is owned HERE, not inside the photo view: the Photos
+    /// sidebar section is torn down whenever the user switches sections, and
+    /// results (plus revealed values and AI verdicts) must survive that the same
+    /// way the folder scan's do. Its own dashboard VM keeps photo findings out of
+    /// the shared folder-scan state.
+    @StateObject private var photoScanner = PhotoOCRScanner()
+    @StateObject private var photoDashboardVM = ScanViewModel()
+
     @State private var selectedTab: AppTab = .home
     @State private var scanIntent: ScanIntent?
     /// Consumable export-request flag (menu ⇧⌘E / Dock). Set true + switch to the
@@ -41,7 +49,12 @@ struct MacRootView: View {
         NavigationSplitView {
             List(selection: sidebarSelection) {
                 Label("Home", systemImage: "house.fill").tag(AppTab.home)
-                Label("Scan", systemImage: "magnifyingglass").tag(AppTab.scan)
+                Label("Files", systemImage: "magnifyingglass").tag(AppTab.scan)
+                // Photos is a SIBLING of the file scan, not a modal: same window,
+                // same toolbar, same push navigation (a macOS sheet renders no
+                // toolbar at all, which silently ate the reveal / overflow
+                // controls the file scan has).
+                Label("Photos", systemImage: "photo.badge.magnifyingglass").tag(AppTab.photos)
                 Label("Insights", systemImage: "chart.line.uptrend.xyaxis").tag(AppTab.insights)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
@@ -54,7 +67,12 @@ struct MacRootView: View {
                 MacScanView(settings: settings, vm: vm, insightsStore: insightsStore,
                             scanIntent: $scanIntent,
                             autoShowDashboardOnScan: $autoShowDashboardOnScan,
-                            exportRequested: $exportRequested)
+                            exportRequested: $exportRequested,
+                            onScanPhotos: { selectedTab = .photos })
+            case .photos:
+                PhotoScanContent(settings: settings, insightsStore: insightsStore,
+                                 scanner: photoScanner, dashboardVM: photoDashboardVM,
+                                 isModal: false)
             case .insights:
                 InsightsView(store: insightsStore, embedInNavigationStack: true)
             }
@@ -108,7 +126,7 @@ struct MacRootView: View {
         // DEBUG launch hooks: jump straight to a section for screenshots/tests.
         if LaunchOptions.openInsights { selectedTab = .insights }
         else if LaunchOptions.openDashboard { selectedTab = .scan; scanIntent = .openDashboard }
-        else if LaunchOptions.seedPhotos { selectedTab = .scan; scanIntent = .pickPhotos }
+        else if LaunchOptions.seedPhotos { selectedTab = .photos }
         else if LaunchOptions.startOnScanTab { selectedTab = .scan }
     }
 
@@ -128,7 +146,7 @@ struct MacRootView: View {
         case .scanFolder:
             selectedTab = .scan; scanIntent = .pickFolder
         case .scanPhotos:
-            selectedTab = .scan; scanIntent = .pickPhotos
+            selectedTab = .photos
         case .scanLastFolder:
             selectedTab = .scan; scanIntent = .rescanLastFolder
         case .rescan:

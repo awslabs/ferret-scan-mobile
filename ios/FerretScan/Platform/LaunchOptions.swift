@@ -63,6 +63,28 @@ enum LaunchOptions {
     /// hosts the sheet, so this also implies starting there. Inert in Release.
     static var seedPhotos: Bool { debugArgs.contains("-seedPhotos") }
 
+    /// -openFirstPhoto (with -seedPhotos, macOS): once the seeded results land,
+    /// push the first photo's detail — reaches the pushed-detail state for
+    /// screenshot verification without UI scripting (which needs Accessibility).
+    static var openFirstPhoto: Bool { debugArgs.contains("-openFirstPhoto") }
+
+    /// -revealPhotos (with -openFirstPhoto): auto-reveal the first photo's
+    /// findings, the precondition for the AI second-opinion row.
+    static var revealPhotos: Bool { debugArgs.contains("-revealPhotos") }
+
+    /// -aiStub: install a canned FindingVerifier so the AI second-opinion UI
+    /// renders deterministically without Apple Intelligence being enabled.
+    static var aiStub: Bool { debugArgs.contains("-aiStub") }
+
+    /// -aiStubUnavailable: force an UNAVAILABLE AI capability, so the
+    /// "why it can't run" explanation is testable on any machine.
+    static var aiStubUnavailable: Bool { debugArgs.contains("-aiStubUnavailable") }
+
+    /// -centerWindow (macOS): ignore the restored window frame and center on the
+    /// MAIN screen. A frame persisted on a secondary display otherwise makes
+    /// screenshot verification capture that display's contents instead.
+    static var centerWindow: Bool { debugArgs.contains("-centerWindow") }
+
     /// -noAutoDashboard suppresses the post-scan dashboard so UI tests can assert
     /// on the document list directly (production always auto-opens it).
     static var noAutoDashboard: Bool { debugArgs.contains("-noAutoDashboard") }

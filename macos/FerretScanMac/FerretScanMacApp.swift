@@ -50,6 +50,28 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         MacActionRouter.shared.pending = action
     }
 
+    #if DEBUG
+    /// -centerWindow: pin the main window to the MAIN screen, overriding a frame
+    /// restored onto a secondary display. Screenshot verification renders from the
+    /// screen buffer, so an off-display window otherwise captures that display.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard LaunchOptions.centerWindow else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            // NSScreen.main is the FOCUSED screen, not the primary one — using it
+            // left the window on whichever display had focus. The primary screen
+            // is the one whose frame origin is (0,0), i.e. screens.first.
+            guard let screen = NSScreen.screens.first,
+                  let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })
+            else { return }
+            let size = window.frame.size
+            let origin = NSPoint(x: screen.visibleFrame.midX - size.width / 2,
+                                 y: screen.visibleFrame.midY - size.height / 2)
+            window.setFrameOrigin(origin)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+    #endif
+
     func applicationWillTerminate(_ notification: Notification) {
         // Clipboard: the in-process expiry timer dies with us — clear a
         // still-matching copy on the way out (docs/macos-design.md §5.3).
@@ -102,6 +124,11 @@ struct FerretScanMacApp: App {
         if let t = LaunchOptions.theme {
             UserDefaults.standard.set(t, forKey: ScanSettings.Keys.theme)
         }
+        #if DEBUG
+        // -aiStub: canned AI verifier so the second-opinion UI can be verified
+        // on machines without Apple Intelligence. No-op without the flag.
+        DebugStubVerifier.installIfRequested()
+        #endif
     }
 
     var body: some Scene {
