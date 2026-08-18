@@ -510,6 +510,23 @@ iOS. Primary channel: Developer ID + Hardened Runtime + notarization (Go is
 AOT — no exceptions needed); MAS optional later (the App Group ID decision in
 §1 anticipates both). Real team signing throughout; CI needs an identity.
 
+**Telemetry lane — IMPLEMENTED (2026-08-18).** The network split is real, via two
+entitlement files selected per configuration: `FerretScanMac.entitlements`
+(Debug/default — NO `network.client`, so a dev build is OS-guaranteed unable to
+send) and `FerretScanMac.Release.entitlements` (adds `network.client`), wired
+with `settings.configs.Release` in `ios/project.yml`. The macOS target links the
+TelemetryDeck SPM package and reads the same `TELEMETRY_DECK_APP_ID` xcconfig as
+iOS; the install id is a stored random UUID (no `identifierForVendor`) hashed
+with a separate committed salt (`Telemetry.installID`/`userSalt`). Dormant until
+an App ID is injected — identical gate to iOS. Verified: a Release build with
+`xcodebuild … TELEMETRY_DECK_APP_ID=<uuid>` carries the App ID in Info.plist and
+`network.client` in its signed entitlements, while the Debug build has neither.
+To ship telemetry, inject the App ID into a Release build (CI arg or a
+gitignored `ios/Config/Local.xcconfig`), exactly like the iOS release lane. iOS
+telemetry is unchanged (its salt, IDFV path, and entitlements were not touched;
+all macOS additions are `#if os(macOS)`-gated). Both platforms pass the same
+19-test telemetry suite.
+
 ---
 
 ## 7. Parity contract (SPEC §5) with a third platform

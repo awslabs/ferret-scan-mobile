@@ -15,10 +15,12 @@
 	     app-scoped security bookmark. -->
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
-	<!-- NOTE deliberately ABSENT: com.apple.security.network.client. A
-	     telemetry-dormant build has no network entitlement at all, making SPEC
-	     §7.1 ("never send anything off-device") OS-enforced — structurally
-	     stronger than iOS. The telemetry-enabled release lane adds it back
-	     alongside the injected TELEMETRY_DECK_APP_ID. -->
+	<!-- This is the DEBUG/default set: com.apple.security.network.client is
+	     deliberately ABSENT, so a local/dev build is OS-guaranteed unable to send
+	     anything off-device (SPEC §7.1 becomes structurally enforced — stronger
+	     than iOS, which has no such entitlement to omit). The shipping telemetry
+	     lane is FerretScanMac.Release.entitlements, which adds network.client;
+	     project.yml selects it for the Release configuration. To exercise
+	     telemetry locally, build Release with an injected TELEMETRY_DECK_APP_ID. -->
 </dict>
 </plist>
