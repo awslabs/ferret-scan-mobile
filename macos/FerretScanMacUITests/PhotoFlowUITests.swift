@@ -149,6 +149,31 @@ final class PhotoFlowUITests: XCTestCase {
         attachWindow(app, "13_list_ai_unavailable")
     }
 
+    /// REGRESSION: Home had its OWN modal route into the photo flow, which I missed
+    /// when converting Photos to a sidebar section. Clicking Home's Photos tile
+    /// opened a macOS sheet — a window with a bottom Done button, no toolbar, and a
+    /// SECOND scanner instance, so a scan started there was invisible in the Photos
+    /// section. The tile must select the section, in-window.
+    func testHomePhotosTileSelectsTheSectionInsteadOfPresentingAModal() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-aiStub"]     // land on Home, no seeding
+        app.launch()
+        app.activate()
+
+        let tile = app.buttons["LaunchTile_Photos"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 30), "Home should offer the Photos launch tile")
+        tile.click()
+
+        // The photo surface must appear in the window itself. Its empty state offers
+        // the Mac-native file input; a modal instead shows a bottom Done button.
+        let inWindow = app.buttons["Choose Image Files…"].firstMatch
+        XCTAssertTrue(inWindow.waitForExistence(timeout: 20),
+                      "Home's Photos tile should open the photo surface in the window")
+        XCTAssertFalse(app.buttons["Done"].exists,
+                       "the photo flow must not be presented modally on macOS")
+        attachWindow(app, "14_home_tile_opens_section")
+    }
+
     // MARK: - Navigation transitions (parity with the file scan)
 
     /// A photo's findings open as an in-window PUSH with a working back button —

@@ -323,6 +323,11 @@ struct PhotoScanContent: View {
                 if LaunchOptions.openFirstPhoto, let first = scanner.results.first {
                     if LaunchOptions.revealPhotos {
                         Task {
+                            // A reveal that resolves while the scene is inactive is
+                            // dropped by design; a test run moves focus around, so
+                            // pin it for this DEBUG-only hook or the reveal silently
+                            // no-ops and the test looks like a product failure.
+                            scanner.sceneActive = true
                             await scanner.revealAll(first)
                             viewingPhoto = first
                         }
@@ -349,6 +354,7 @@ struct PhotoScanContent: View {
                    macPath.isEmpty {
                     if LaunchOptions.revealPhotos {
                         Task {
+                            scanner.sceneActive = true   // see the iOS hook above
                             await scanner.revealAll(first)
                             macPath.append(.detail(first.id))
                         }

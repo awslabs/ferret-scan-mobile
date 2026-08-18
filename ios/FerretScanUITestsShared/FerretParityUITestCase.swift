@@ -66,6 +66,26 @@ class FerretParityUITestCase: XCTestCase {
     }
 }
 
+extension FerretParityUITestCase {
+    /// Click/tap Reveal All and wait for it to actually take effect.
+    ///
+    /// Retries because the product deliberately DISCARDS a reveal that resolves
+    /// while the app is inactive (so a backgrounded app never caches raw values).
+    /// Focus moves during a suite run, so a single attempt can silently no-op —
+    /// which would look identical to the rule being broken.
+    @discardableResult
+    func revealAll(in app: XCUIApplication, expecting marker: String) -> Bool {
+        for _ in 0..<3 {
+            app.activate()
+            let reveal = app.buttons["Reveal"].firstMatch
+            guard reveal.waitForExistence(timeout: 20) else { continue }
+            reveal.activateElement()
+            if app.descendants(matching: .any)[marker].waitForExistence(timeout: 20) { return true }
+        }
+        return false
+    }
+}
+
 extension XCUIElement {
     /// Pointer-neutral activation: click on a Mac, tap on a phone.
     func activateElement() {

@@ -13,7 +13,12 @@ struct HomeView: View {
     @Binding var scanIntent: ScanIntent?
 
     @State private var showingSettings = false
+    #if os(iOS)
+    /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
+    /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
+    /// leaving it would invite the modal route back in.
     @State private var showingPhotoScan = false
+    #endif
 
     private var hasHistory: Bool { !insightsStore.records.isEmpty }
 
@@ -81,9 +86,11 @@ struct HomeView: View {
             }) {
                 SettingsView(settings: settings, currentFolder: vm.folder)
             }
+            #if os(iOS)
             .sheet(isPresented: $showingPhotoScan) {
                 PhotoScanView(settings: settings, insightsStore: insightsStore)
             }
+            #endif
         }
     }
 
@@ -202,11 +209,20 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 launchTile(title: "Photos", subtitle: "Screenshots, IDs",
                            icon: "photo.on.rectangle.angled", color: .purple) {
+                    #if os(macOS)
+                    // Photos is a SIBLING SECTION on the desktop, so select it —
+                    // never present it modally. A macOS sheet renders no window
+                    // toolbar, so this route silently lost the reveal and overflow
+                    // controls, and it built its OWN scanner: a scan started from
+                    // Home was then invisible in the Photos section.
+                    selectedTab = .photos
+                    #else
                     // Present the photo scan right here on Home (rather than jumping
                     // to the Scan tab) so dismissing it returns to Home, where the
                     // risk cards immediately reflect the new results — no stranding
                     // on the unrelated folder view.
                     showingPhotoScan = true
+                    #endif
                 }
                 launchTile(title: "Folder", subtitle: "Files & documents",
                            icon: "folder.badge.plus", color: .blue) {
@@ -237,6 +253,7 @@ struct HomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("LaunchTile_\(title)")
     }
 
     // MARK: - Recent
