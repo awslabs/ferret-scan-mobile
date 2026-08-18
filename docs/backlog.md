@@ -193,31 +193,30 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   Android ports the `ValidatorLabels` entries).
 - Still open: `.pkpass` / `.vcf` / `.ics` format routing in
   `router.CanProcessFile` (pkpass = zip+JSON).
-- **Embedded-media metadata differs in the macOS gomobile slice** — 🟡 **new,
-  macOS-only; mechanism MEASURED, root cause still open.** On the 10 MB reference
-  `.docx` (`RealDocScanTests`, the P0 canary run natively in the Mac bundle) the
-  macOS slice finds **68** where iOS finds **75**, deterministically (4/4 runs).
-  What it is NOT (ruled out by measurement, correcting an earlier wrong guess):
-  - **Not the engine source.** Native `go test` on darwin AND the iOS gomobile
-    slice BOTH find 75; only `gomobile bind -target=macos` finds 68.
-  - **Not a build tag / CGO.** Grepped the engine, every dependency, and the Go
-    stdlib for the `macos` tag gomobile sets — *nothing reads it*; the engine has
-    no CGO. So the "`darwin && !ios` image-metadata path compiled out" hypothesis
-    is disproven.
-  - **Not concurrency.** `GOMAXPROCS` 1/2/14 all yield 75 natively (the engine
-    parallelizes via `runtime.NumCPU()`, but the count is parallelism-invariant).
-  The 7-finding gap is confined ENTIRELY to embedded-media metadata:
-  `IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, `AUTHOR_INFO` 2→1,
-  `API_KEY_OR_SECRET` 1→0 (the one lost HIGH). **Core detection is identical on
-  all three** (SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, plus OOXML document
-  properties), so body-text + Office-property scanning is unaffected; only the
-  embedded-image EXIF + a couple of office-XML metadata findings drop in the
-  macos slice. NEXT STEP to root-cause: instrument the engine's metadata error
-  path on-device in the macos slice (the messages it emits are exactly what the
-  I-9 `EngineStdoutGuard` now suppresses — temporarily route them to a buffer to
-  see WHY those extractions return nothing there). Until then it is a documented
-  macOS recall difference (SPEC §5 divergence register), not a Swift bug — the
-  test's engine-independent invariants pass identically on both platforms.
+- ~~**Embedded-media metadata differs in the macOS gomobile slice (75 vs 68)**~~
+  **FIXED (2026-08-18).** macOS now matches iOS at **75** on the reference docx.
+  Root cause, proven by isolation: the engine extracts images embedded in an
+  Office doc to a temp file (`os.CreateTemp("")` → `os.TempDir()`) to read their
+  EXIF. Under the macOS **App Sandbox** the gomobile Go runtime had **snapshotted
+  a pre-sandbox `$TMPDIR`** (`/var/folders/.../T`, the system temp) at load —
+  before the sandbox rewrote `$TMPDIR` to the container tmp — so Go's
+  `os.TempDir()` returned the system path the sandbox then **denied** ("operation
+  not permitted"), and every embedded-image metadata finding was silently dropped
+  (`extractImageToTemp` errors → caller `continue`s). It was NOT a build tag/CGO
+  (nothing reads the `macos` tag; no CGO), NOT concurrency (`GOMAXPROCS` 1/2/14 →
+  75), and NOT the engine source (native `go test` and the iOS slice both = 75;
+  the macos slice even read the SAME images perfectly as *standalone* files).
+  Proven by a direct probe: Go's `os.TempDir()` in the sandboxed slice was
+  `/var/folders/.../T` (create → "operation not permitted") while Swift's
+  `$TMPDIR` was the writable container tmp. **Fix:** `mobile-shared/config.go`
+  `SetScratchDir(path)` → `os.Setenv("TMPDIR", path)` (os.Setenv DOES update Go's
+  own env view; a C setenv after runtime start does not), called at launch via
+  `Scanner.configureScratchDir()` with `FileManager.temporaryDirectory` on both
+  Apple targets. Works **sandboxed** (redirects to the writable container tmp)
+  **and non-sandboxed** (pins the already-writable per-user temp). Tests:
+  `config_test.go` (SetScratchDir redirects `os.TempDir`), `MacHardeningTests`
+  (the handed-off temp is writable in this sandbox mode), and `RealDocScanTests`
+  now asserts 75 on BOTH platforms (end-to-end, fixture-gated).
 - **PII reaches stdout, bypassing `ScanConfig.LogWriter`** — 🟡 **re-ranked: low for
   iOS, real for the desktop agent.** `internal/preprocessors/error_handling.go:309`
   ends in a bare `fmt.Printf("%s\n", message)` (its own comment: "In a real

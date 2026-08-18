@@ -227,6 +227,17 @@ enum Scanner {
         return decoded.first
     }
 
+    /// Tell the engine to use the app's writable temp dir for its transient
+    /// extraction (e.g. pulling embedded images out of Office docs to read their
+    /// EXIF). MUST be called once at launch, before any scan. Fixes a macOS
+    /// App-Sandbox bug where the gomobile Go runtime snapshots a pre-sandbox
+    /// $TMPDIR (`/var/folders/...`) that the sandbox then denies, silently
+    /// dropping every embedded-media metadata finding (see mobile-shared/config.go
+    /// SetScratchDir). Harmless on iOS/native (pins an already-writable path).
+    static func configureScratchDir() {
+        MobileSetScratchDir(FileManager.default.temporaryDirectory.path)
+    }
+
     static func availableChecks() -> [String] {
         guard let data = EngineStdoutGuard.run({ MobileCheckNames() }).data(using: .utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {

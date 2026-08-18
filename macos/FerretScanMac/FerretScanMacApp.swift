@@ -71,6 +71,10 @@ struct FerretScanMacApp: App {
     @StateObject private var insightsStore = InsightsStore()
 
     init() {
+        // Point the engine's transient extraction at the app's writable temp dir
+        // BEFORE any scan — fixes the sandboxed-macOS embedded-media metadata loss
+        // (Scanner.configureScratchDir / mobile-shared SetScratchDir).
+        Scanner.configureScratchDir()
         // Same launch sequence as iOS (FerretScanApp.init), Mac-adjusted:
         Telemetry.configure()
         Telemetry.send(.appLaunched, [

@@ -532,24 +532,23 @@ must match, and every sanctioned mechanical difference is named:
 | Pull-to-refresh | `.refreshable` | toolbar Refresh + ⌥⌘R |
 | Dock/app badge | UNUserNotificationCenter badge | `NSDockTile.badgeLabel` + display-only opt-out toggle |
 | §2.9 "Remove" (Android) | *open product decision — still open; macOS does not auto-decide it* | — |
-| Image/EXIF metadata recall | full (Data Protection irrelevant) | embedded-image EXIF layer compiled out of the `GOOS=ios` macos slice (75→68 on the reference docx; core PII identical) — upstream ask filed |
+| Image/EXIF metadata recall | full | **FIXED — now identical (75).** Was 68 in the sandboxed slice; the engine's embedded-image temp extraction hit a sandbox-blocked, pre-sandbox `$TMPDIR` snapshotted by the gomobile Go runtime. Resolved by `Scanner.configureScratchDir()` → `SetScratchDir` (§5.4). |
 
-**P0 canary result (measured 2026-08-18):** the reference 10 MB `.docx` scans
-to 75 findings on the iOS slice and **68 on the macOS slice**, deterministically
-(4/4 runs) — a 7-finding gap confined *entirely* to embedded-media metadata
-(`IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, one `AUTHOR_INFO`, one
-metadata-embedded `API_KEY_OR_SECRET`). Core detection is byte-identical
-(SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, OOXML document properties) and the
-Swift layer's engine-independent invariants pass identically on both.
-**Mechanism, measured (correcting §3's initial hypothesis):** it is NOT the
-`GOOS=ios`+`macos`-tag build exclusion first assumed — native `go test` on
-darwin *and* the iOS gomobile slice both find 75, and nothing in the engine, any
-dependency, or the Go stdlib reads the `macos` tag (no CGO either); it is also
-not concurrency (GOMAXPROCS 1/2/14 all yield 75). Only the
-`gomobile bind -target=macos` binary differs. The exact cause inside that slice
-is not yet isolated (next step: instrument the engine's metadata error path
-on-device — the same messages the I-9 guard suppresses) and is tracked in
-`docs/backlog.md`. Low-impact and honest: core PII detection is unaffected.
+**P0 canary result → RESOLVED (2026-08-18).** The canary caught the reference
+10 MB `.docx` scanning to **75** on iOS but **68** on the macOS slice
+(deterministic), confined entirely to embedded-media metadata (`IMAGE_SOFTWARE`,
+`DOCUMENT_COMMENTS`, one `AUTHOR_INFO`, one metadata-embedded
+`API_KEY_OR_SECRET`). Root-caused by isolation (documented in `docs/backlog.md`
+and §5.4): the engine extracts images embedded in an Office doc to a temp file
+(`os.CreateTemp("")`) to read their EXIF; under the macOS **App Sandbox** the
+gomobile Go runtime had snapshotted a **pre-sandbox `$TMPDIR`**
+(`/var/folders/.../T`) that the sandbox then denied, so those findings dropped.
+It was NOT a build tag/CGO (nothing reads the `macos` tag) and NOT concurrency
+(GOMAXPROCS 1/2/14 → 75); native `go test` and the iOS slice both = 75, and the
+macOS slice read the SAME images perfectly as *standalone* files — proving the
+in-doc temp path was the sole culprit. **Fixed** by pinning the engine's temp to
+the app's writable dir at launch (§5.4). Both platforms now scan **75**;
+`RealDocScanTests` asserts it on both.
 
 FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 (this workspace is iOS-scoped by standing rule; Android is owned elsewhere).
