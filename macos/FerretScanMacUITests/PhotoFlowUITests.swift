@@ -108,8 +108,23 @@ final class PhotoFlowUITests: XCTestCase {
         // enclosing button depending on how the row is composed.
         let predicate = NSPredicate(format: "label CONTAINS[c] %@", "Access Key")
         let aFinding = app.descendants(matching: .any).matching(predicate).firstMatch
-        XCTAssertTrue(aFinding.waitForExistence(timeout: 20),
-                      "Findings must be visible in the detail, not pushed off-screen by the image")
+        XCTAssertTrue(aFinding.waitForExistence(timeout: 20), "The seeded finding should be in the detail")
+
+        // EXISTENCE IS NOT ENOUGH: the accessibility tree contains rows that are
+        // scrolled out of view, so `exists` stays true even when the image has
+        // pushed every finding below the fold — which is exactly the bug. Assert
+        // the finding actually lies within the window's visible bounds.
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.exists, "The app window should exist")
+        let windowFrame = window.frame
+        let findingFrame = aFinding.frame
+        XCTAssertFalse(findingFrame.isEmpty, "The finding should have a laid-out frame")
+        XCTAssertTrue(windowFrame.contains(CGPoint(x: findingFrame.midX, y: findingFrame.midY)),
+                      """
+                      The first finding must be visible inside the window, not pushed \
+                      below the fold by the source image. \
+                      finding=\(findingFrame) window=\(windowFrame)
+                      """)
         attachWindow(app, "06_detail_findings_visible")
     }
 
