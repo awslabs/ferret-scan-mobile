@@ -25,6 +25,13 @@ struct PhotoScanView: View {
     @State private var showingExportChooser = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    /// macOS in-window push navigation. A photo's findings drill in as a PUSH
+    /// (with a back button), exactly like the folder scan pushes FileFindingsView
+    /// — not a nested sheet. (Scan Photos desktop parity, docs/macos-design.md.)
+    @State private var macPath: [PhotoRoute] = []
+    private enum PhotoRoute: Hashable { case detail(PhotoResult.ID) }
+    #endif
 
     private var totalFindings: Int { scanner.totalFindings }
 
@@ -48,7 +55,7 @@ struct PhotoScanView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        navigationContainer {
             Group {
                 if scanner.isScanning {
                     scanningState
@@ -172,18 +179,39 @@ struct PhotoScanView: View {
                 settings.lastScanDate = Date()
                 // Only surface the dashboard when there's something to show; a clean
                 // scan stays on the results list ("No sensitive data found").
-                // Present as a full-screen cover (not a nested sheet — those
+                #if os(iOS)
+                // iOS: present as a full-screen cover (not a nested sheet — those
                 // conflict with this view's own sheet presentation). Its Done
                 // returns here to the photo results so the user can scan more.
                 if !scanner.results.isEmpty { showingDashboard = true }
+                #else
+                // macOS: do NOT auto-present the Dashboard over the sheet — that
+                // reads as an unexpected extra window. Land on the results list
+                // (like the folder scan lands on its Table); the summary banner
+                // opens the Dashboard on tap.
+                #endif
             }
             .ferretFullScreenCover(isPresented: $showingDashboard) {
                 DashboardView(vm: dashboardVM)
             }
             .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
+            #if os(iOS)
             .ferretFullScreenCover(item: $viewingPhoto) { photo in
                 PhotoDetailView(photo: photo, scanner: scanner)
             }
+            #else
+            // macOS: a photo's findings + source image are a PUSHED destination
+            // (in-window, back button) — the same navigation model the folder scan
+            // uses for FileFindingsView, instead of a nested sheet.
+            .navigationDestination(for: PhotoRoute.self) { route in
+                switch route {
+                case .detail(let id):
+                    if let photo = scanner.results.first(where: { $0.id == id }) {
+                        PhotoDetailView(photo: photo, scanner: scanner, embedInStack: false)
+                    }
+                }
+            }
+            #endif
             .onChange(of: scenePhase) { phase in
                 // Track foreground state so a reveal that lands after we background
                 // drops its raw values instead of caching them.
@@ -215,6 +243,19 @@ struct PhotoScanView: View {
             }
             #endif
         }
+    }
+
+    /// Host the flow in a NavigationStack. On macOS the stack is PATH-DRIVEN so a
+    /// photo's findings can PUSH in-window (back button) rather than open a nested
+    /// sheet — mirroring the folder scan's file-findings navigation. iOS keeps the
+    /// implicit stack (it drills into the detail via a full-screen cover instead).
+    @ViewBuilder
+    private func navigationContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        #if os(macOS)
+        NavigationStack(path: $macPath) { content() }
+        #else
+        NavigationStack { content() }
+        #endif
     }
 
     /// Bridge the photo scanner's AI verdicts (keyed "<photoUUID>#<index>") into
@@ -393,7 +434,11 @@ struct PhotoScanView: View {
 
             ForEach(scanner.results) { photo in
                 PhotoResultSection(photo: photo, scanner: scanner) {
+                    #if os(macOS)
+                    macPath.append(.detail(photo.id))   // push, like the folder scan
+                    #else
                     viewingPhoto = photo
+                    #endif
                 }
             }
 
@@ -514,6 +559,10 @@ private struct PhotoResultSection: View {
 private struct PhotoDetailView: View {
     let photo: PhotoResult
     @ObservedObject var scanner: PhotoOCRScanner
+    /// When false (macOS push) the detail uses the PARENT stack's back button
+    /// instead of its own NavigationStack + "Done" — the same way the folder scan
+    /// pushes FileFindingsView. iOS presents it as a cover, so it stays true.
+    var embedInStack: Bool = true
     @Environment(\.dismiss) private var dismiss
     @State private var scale: CGFloat = 1
     @State private var isRevealing = false
@@ -521,7 +570,7 @@ private struct PhotoDetailView: View {
     private var reveal: Bool { scanner.anyShown(photo) }
 
     var body: some View {
-        NavigationStack {
+        detailContainer {
             List {
                 // Zoomable source image, full-bleed at the top of the list.
                 Section {
@@ -571,7 +620,10 @@ private struct PhotoDetailView: View {
             .navigationTitle(photo.label)
             .ferretInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                // When pushed on macOS the leading slot holds the system back
+                // button, so the reveal toggle moves to the trailing side and the
+                // redundant "Done" is dropped (back returns to the photo list).
+                ToolbarItem(placement: embedInStack ? .cancellationAction : .primaryAction) {
                     Button {
                         toggleAll()
                     } label: {
@@ -583,14 +635,27 @@ private struct PhotoDetailView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                if embedInStack {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
             }
         }
-        // Full-screen cover shows revealed values; cover it when inactive so the
-        // app-switcher snapshot can't capture them (belt-and-braces with maskAll).
+        // Shows revealed values (cover on iOS, pushed detail on macOS); cover it
+        // when inactive so a snapshot can't capture them (belt-and-braces w/ maskAll).
         .privacyObscure(icon: "photo.badge.magnifyingglass")
+    }
+
+    /// Wrap in a NavigationStack only when presented modally (iOS cover). When
+    /// pushed on macOS, render bare so the PARENT stack owns the nav bar + back.
+    @ViewBuilder
+    private func detailContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if embedInStack {
+            NavigationStack { content() }
+        } else {
+            content()
+        }
     }
 
     private func revealOne(_ index: Int) {
