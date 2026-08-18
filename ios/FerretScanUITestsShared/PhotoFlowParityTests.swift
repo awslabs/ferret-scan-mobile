@@ -87,8 +87,24 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
                                     "this test needs two adjacent finding rows to compare")
 
         let first = rows.element(boundBy: 0)
-        let second = rows.element(boundBy: 1)
-        let secondYBefore = second.frame.minY
+
+        // Wait for the layout to STOP MOVING before taking the baseline. The seeded
+        // sections are still being inserted for a moment after the Reveal control
+        // appears, and measuring mid-layout produced a baseline that later drifted
+        // UPWARD — reported as "the neighbour did not move" when in fact nothing had
+        // settled yet. Require two consecutive identical samples.
+        func neighbourY() -> CGFloat {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "PhotoFinding_")
+            ).element(boundBy: 1).frame.minY
+        }
+        var secondYBefore = neighbourY()
+        for _ in 0..<25 {
+            usleep(200_000)
+            let sample = neighbourY()
+            if sample == secondYBefore, sample > 0 { break }
+            secondYBefore = sample
+        }
         XCTAssertGreaterThan(secondYBefore, 0, "the neighbour row should be laid out")
 
         // A DisclosureGroup toggles from its disclosure control, not from the row
@@ -115,9 +131,7 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
         // down — proof the clicked row is the one that grew.
         var secondYAfter = secondYBefore
         for _ in 0..<25 {
-            secondYAfter = app.descendants(matching: .any).matching(
-                NSPredicate(format: "identifier BEGINSWITH %@", "PhotoFinding_")
-            ).element(boundBy: 1).frame.minY
+            secondYAfter = neighbourY()
             if secondYAfter > secondYBefore + 1 { break }
             usleep(200_000)
         }
