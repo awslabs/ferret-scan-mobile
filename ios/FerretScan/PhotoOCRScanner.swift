@@ -105,6 +105,11 @@ final class PhotoOCRScanner: ObservableObject {
     private(set) var checks: [String] = []
     var hideLowConfidence: Bool = false
 
+    /// The in-flight OCR+scan task, so a long photo scan can be cancelled the
+    /// same way a folder scan can (ScanViewModel.cancelScan). OCR over 100 images
+    /// is minutes of work; without this the only way out was to quit the app.
+    private var scanTask: Task<Void, Never>?
+
     /// Whether the on-device AI second opinion can run here (gated on OS + device
     /// + the user setting), so the photo UI can hide the affordance when it can't.
     var capabilityAvailable: Bool {
@@ -219,12 +224,13 @@ final class PhotoOCRScanner: ObservableObject {
         let total = items.count
         let scanStart = Date()
 
-        Task {
+        scanTask = Task {
             var collected: [PhotoResult] = []
             var noText = 0
             var scanned = 0
 
             for (idx, item) in items.enumerated() {
+                if Task.isCancelled { break }
                 let label = "Photo \(idx + 1)"
 
                 guard let data = try? await item.loadTransferable(type: Data.self),
@@ -301,13 +307,18 @@ final class PhotoOCRScanner: ObservableObject {
         let total = urls.count
         let scanStart = Date()
 
-        Task {
+        scanTask = Task {
             var collected: [PhotoResult] = []
             var noText = 0
             var scanned = 0
 
             for (idx, url) in urls.enumerated() {
-                let label = "Photo \(idx + 1)"
+                if Task.isCancelled { break }
+                // Name the result after the FILE the user chose. "Photo 3" is right
+                // for the opaque photo picker, but a dropped/open-panel file has a
+                // real name the user recognizes — and it must survive into the
+                // dashboard, report, and Insights.
+                let label = url.lastPathComponent.displaySafeFileName
                 // Dropped/panel URLs carry their own sandbox access; bracket the
                 // read like every other security-scoped source (a no-op when the
                 // URL isn't scoped).
@@ -393,9 +404,10 @@ final class PhotoOCRScanner: ObservableObject {
         let total = existing.count
         let scanStart = Date()
 
-        Task {
+        scanTask = Task {
             var collected: [PhotoResult] = []
             for (idx, photo) in existing.enumerated() {
+                if Task.isCancelled { break }
                 let text = photo.ocrText
                 let identity = "photo:\(Self.stableHash(text))"
                 let result = await Task.detached(priority: .userInitiated) {
@@ -410,6 +422,13 @@ final class PhotoOCRScanner: ObservableObject {
                 }
                 self.progress = Double(idx + 1) / Double(total)
             }
+            // A cancelled RESCAN must not overwrite the existing results with the
+            // partial pass — unlike a fresh scan (which already cleared them),
+            // that would silently destroy findings the user still has on screen.
+            // A cancelled RESCAN must not overwrite the existing results with the
+            // partial pass — unlike a fresh scan (which already cleared them),
+            // that would silently destroy findings the user still has on screen.
+            guard !Task.isCancelled else { return }
             self.results = collected
             // scannedCount / noTextCount unchanged — the same set of photos was scanned.
             self.isScanning = false
@@ -438,6 +457,17 @@ final class PhotoOCRScanner: ObservableObject {
     /// no scanned text or revealed value lingers. Does NOT touch Insights — a
     /// recorded scan stays in history (only "Clear History" erases it), matching
     /// the folder Reset and answering "does Reset delete Insights?" → no.
+    /// Stop an in-flight photo scan, keeping whatever was already scanned (the
+    /// folder scan's cancel semantics). Progress resets; results stay.
+    func cancelScan() {
+        guard isScanning else { return }
+        scanTask?.cancel()
+        scanTask = nil
+        isScanning = false
+        progress = 0
+        Telemetry.send(.scanCancelled)
+    }
+
     func resetScan() {
         isScanning = false
         progress = 0

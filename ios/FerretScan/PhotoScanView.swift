@@ -51,6 +51,8 @@ struct PhotoScanContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
+
     /// macOS in-window push navigation. A photo's findings drill in as a PUSH
     /// (with a back button), exactly like the folder scan pushes FileFindingsView
     /// — not a nested sheet. (Scan Photos desktop parity, docs/macos-design.md.)
@@ -122,6 +124,11 @@ struct PhotoScanContent: View {
             .alert("No detectors enabled",
                    isPresented: Binding(get: { scanner.scanBlockedMessage != nil },
                                         set: { if !$0 { scanner.scanBlockedMessage = nil } })) {
+                #if os(macOS)
+                // macOS has a real Settings scene (⌘,) — offer it, exactly as the
+                // folder scan's twin of this alert does.
+                Button("Open Settings") { scanner.scanBlockedMessage = nil; openSettings() }
+                #endif
                 Button("OK", role: .cancel) { scanner.scanBlockedMessage = nil }
             } message: {
                 Text("All detectors are turned off, so there’s nothing to scan for. Enable at least one detector in Settings.")
@@ -278,7 +285,10 @@ struct PhotoScanContent: View {
                 #endif
             }
             .ferretFullScreenCover(isPresented: $showingDashboard) {
-                DashboardView(vm: dashboardVM)
+                // Pass the coverage caveat: a scan narrowed by disabled detectors
+                // or hidden low-confidence findings must never read as a full one
+                // (the folder dashboard already discloses this).
+                DashboardView(vm: dashboardVM, coverageCaveat: settings.coverageCaveat)
             }
             .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
             #if os(iOS)
@@ -477,6 +487,15 @@ struct PhotoScanContent: View {
             Text("\(Int(scanner.progress * 100))%")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            // OCR over a large selection is minutes of work — the folder scan can
+            // be cancelled, so this must be too (previously the only way out was
+            // quitting the app). Already-scanned photos are kept.
+            Button(role: .cancel) {
+                scanner.cancelScan()
+            } label: {
+                Text("Cancel")
+            }
+            .keyboardShortcut(.cancelAction)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -529,6 +548,16 @@ struct PhotoScanContent: View {
             }
 
             Section {
+                #if os(macOS)
+                // On a Mac the screenshots being scanned are FILES, so the open
+                // panel is the primary door — it must stay available after the
+                // first scan, not just on the empty state.
+                Button {
+                    chooseImageFiles()
+                } label: {
+                    Label("Choose Image Files…", systemImage: "folder.badge.plus")
+                }
+                #endif
                 PhotosPicker(selection: $pickedItems, maxSelectionCount: 100,
                              selectionBehavior: .ordered, matching: .images) {
                     Label("Scan More Photos", systemImage: "photo.on.rectangle.angled")
@@ -566,6 +595,15 @@ private struct PhotoResultSection: View {
         (scanner.shownByPhoto[photo.id]?.count ?? 0) == photo.findings.findings.count
     }
 
+    /// Pointer-appropriate verb: you click a Mac, you tap a phone.
+    private static var openHint: String {
+        #if os(macOS)
+        "click to open"
+        #else
+        "tap to view"
+        #endif
+    }
+
     var body: some View {
         Section {
             // Tappable photo header: thumbnail + name + finding tally.
@@ -580,7 +618,7 @@ private struct PhotoResultSection: View {
                         Text(photo.label)
                             .font(.subheadline.bold())
                             .foregroundStyle(.primary)
-                        Text("\(pluralized(photo.findings.findingCount, "finding")) · tap to view")
+                        Text("\(pluralized(photo.findings.findingCount, "finding")) · \(Self.openHint)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -592,6 +630,18 @@ private struct PhotoResultSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("PhotoHeader_\(photo.label)")
+            #if os(macOS)
+            // Right-click parity with the folder table's row menu.
+            .contextMenu {
+                Button("Show Findings") { onOpen() }
+                Divider()
+                if allShown {
+                    Button("Hide All Values") { scanner.hideAll(photo) }
+                } else {
+                    Button("Reveal All Values") { revealAllToggle() }
+                }
+            }
+            #endif
 
             ForEach(Array(photo.findings.findings.enumerated()), id: \.offset) { index, masked in
                 // Show the revealed value for this row only if it's toggled on.
@@ -656,6 +706,15 @@ private struct PhotoDetailView: View {
 
     private var reveal: Bool { scanner.anyShown(photo) }
 
+    /// Pointer-appropriate verb for the reveal hint.
+    private static var revealHint: String {
+        #if os(macOS)
+        "Click"
+        #else
+        "Tap"
+        #endif
+    }
+
     var body: some View {
         detailContainer {
             List {
@@ -665,9 +724,16 @@ private struct PhotoDetailView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .scaleEffect(scale)
+                        #if os(macOS)
+                        // Trackpad magnify PERSISTS (it used to snap back to 1x, so
+                        // a zoom could never be held or read).
+                        .gesture(MagnificationGesture()
+                            .onChanged { scale = min(max(1, $0), 6) })
+                        #else
                         .gesture(MagnificationGesture()
                             .onChanged { scale = max(1, $0) }
                             .onEnded { _ in withAnimation { scale = 1 } })
+                        #endif
                         .frame(maxWidth: .infinity)
                         // A desktop window is far wider than a phone screen, so an
                         // uncapped .fit image grows to the full window width and
@@ -716,7 +782,7 @@ private struct PhotoDetailView: View {
                 } footer: {
                     Text(reveal
                          ? "Showing the actual values — handle with care."
-                         : "Values are hidden. Tap an eye to reveal them.")
+                         : "Values are hidden. \(Self.revealHint) an eye to reveal them.")
                 }
             }
             .ferretListStyle()
@@ -743,6 +809,35 @@ private struct PhotoDetailView: View {
                         Button("Done") { dismiss() }
                     }
                 }
+                #if os(macOS)
+                // A mouse-only Mac cannot pinch, so zoom needs real controls and
+                // keyboard equivalents (docs/macos-design.md §4 §2.4).
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        withAnimation { scale = min(scale + 0.5, 6) }
+                    } label: {
+                        Label("Zoom In", systemImage: "plus.magnifyingglass")
+                    }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .help("Zoom in on the source image")
+                    Button {
+                        withAnimation { scale = max(scale - 0.5, 1) }
+                    } label: {
+                        Label("Zoom Out", systemImage: "minus.magnifyingglass")
+                    }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(scale <= 1)
+                    .help("Zoom out")
+                    Button {
+                        withAnimation { scale = 1 }
+                    } label: {
+                        Label("Actual Size", systemImage: "1.magnifyingglass")
+                    }
+                    .keyboardShortcut("0", modifiers: .command)
+                    .disabled(scale == 1)
+                    .help("Reset zoom")
+                }
+                #endif
             }
         }
         // Shows revealed values (cover on iOS, pushed detail on macOS); cover it
