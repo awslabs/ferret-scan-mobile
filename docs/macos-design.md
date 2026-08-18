@@ -633,13 +633,27 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 > bundle runs 138 tests green (the shared pure-logic parity suite + new
 > `MacLifecycleTests`, `SecureClipboardMacTests`, `MacHardeningTests` incl. the
 > I-9 stdout canary). The P0 golden canary fired as designed and is resolved
-> (image-metadata divergence, above). **Remaining (P5):** the macOS **widget
-> extension target** (the app already writes the snapshot + calls
-> `reloadAllTimelines`; the extension needs the App Group ID / signing-team
-> decision), the **telemetry-enabled release lane** (adds `network.client` +
-> injects the App ID; the dormant build correctly ships without either), a
-> **macOS XCUITest** suite, and the **notarization pipeline**. These need the
-> distribution-channel decision the design defers to a human.
+> (image-metadata divergence, above).
+>
+> **Remaining (P5) — needs a human decision, not more code:**
+> 1. the macOS **widget extension target** (the app already writes the snapshot +
+>    calls `reloadAllTimelines`; the extension needs the App Group ID /
+>    signing-team decision), and
+> 2. the **notarization pipeline** (Developer ID certificate in secrets; the
+>    macOS release lane builds Release and verifies App-ID injection but
+>    deliberately stops short of signing — see release-macos.yml's header).
+>
+> **DONE since this was written:** the **telemetry-enabled release lane**
+> (`network.client` in a Release-only entitlements file + App-ID injection +
+> `.github/workflows/release-macos.yml`, with separate iOS/macOS App IDs), and the
+> **macOS XCUITest** suite (`macos/FerretScanMacUITests` plus
+> `ios/FerretScanUITestsShared`, a parity suite compiled into BOTH UI-test targets
+> so a cross-platform rule is asserted against both apps from one definition).
+>
+> **Not yet in CI:** no workflow runs the Xcode suites on either platform — main
+> has an Android unit-test lane but there is no iOS/macOS equivalent, so these
+> tests are local-only. The macOS UI tests additionally need the CI TCC work this
+> document files under P5 risk 6.
 
 | Phase | Work | Exit criteria | Size |
 |---|---|---|---|
