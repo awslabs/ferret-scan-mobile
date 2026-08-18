@@ -1,0 +1,238 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Android release build — the one place TELEMETRY_DECK_APP_ID_ANDROID is injected.
+# The counterpart of release-ios.yml, and the reason
+# .github/actions/setup-android-build was factored out of the CodeQL workflow.
+#
+# WHY THIS EXISTS
+#
+# app/build.gradle.kts resolves the TelemetryDeck App ID from a Gradle property and
+# defaults it to EMPTY, so every clone, fork and CI job builds with telemetry fully
+# dormant. Its comment nominates `-PtelemetryDeckAppId=<uuid>` as the "one-off / CI"
+# path, but nothing exercised it. This workflow is that injection point.
+#
+# NOTE ON THE CODEQL WORKFLOW: the App ID deliberately does NOT belong there. That
+# job builds `debug`, and the debug build type pins the placeholder to "" on purpose
+# (see the buildTypes block), so developing and analyzing the app can never emit
+# signals into the production dataset. Injecting a secret into that workflow would be
+# a documented no-op. Release is the only build type that may phone home.
+#
+# THE APP ID IS NOT A SECRET, AND CANNOT BE
+#
+# It ships inside the APK — `aapt2 dump xmltree` pulls it straight out of the
+# manifest, which the manifest's own comment points out. It is a write-only ingest
+# identifier. Holding it in an Actions secret is not confidentiality; it buys three
+# specific things:
+#
+#   1. it stays out of git history, which is permanent;
+#   2. gitleaks/semgrep do not trip over a committed UUID;
+#   3. secrets are NOT exposed to workflows triggered from forked PRs, so fork
+#      builds stay dormant automatically rather than reporting into our project.
+#
+# The realistic threat is someone spamming junk into the TelemetryDeck project, which
+# pollutes data. An annoyance, not a breach — so this deliberately does not reach for
+# heavier machinery that would imply otherwise.
+#
+# HOW THE VALUE REACHES GRADLE, AND WHY NOT THE OTHER TWO WAYS
+#
+# Via the ORG_GRADLE_PROJECT_telemetryDeckAppId environment variable, which Gradle
+# maps to the project property `telemetryDeckAppId` — the same resolution slot `-P`
+# fills, so this honors the documented order without either of its costs:
+#
+#   -P on the command line   the value lands in the process argv, readable by
+#                            anything else on the runner and echoed by any tooling
+#                            that logs its own invocation. This is the shape
+#                            release-ios.yml deliberately moved AWAY from (40557f5).
+#   android/telemetry.properties
+#                            works, and is the documented local mechanism, but writes
+#                            the ID to disk and then needs an always()-guarded cleanup
+#                            so a mid-build failure cannot leave it on the runner. An
+#                            env var has nothing to clean up.
+#
+# Verified locally before writing this: with the env var set, configuration logs
+# "Telemetry: ENABLED for RELEASE builds only"; with it unset, "Telemetry: DORMANT";
+# and with the all-zeros placeholder from the .example, DORMANT — build.gradle.kts
+# treats a copied-but-unedited value as absent.
+#
+# ABSENT SECRET IS NOT AN ERROR
+#
+# If the secret is unset the build still succeeds, dormant, and says so. Failing would
+# block release builds for anyone without dashboard access and would punish exactly
+# the fork case the design wants to keep quiet.
+#
+# NOT DONE HERE: signing, bundling to AAB, and Play upload. Those need a release
+# keystore in secrets, which this repo does not have (and .gitignore blocks *.jks /
+# *.keystore for good reason — a leaked release key cannot be rotated for a published
+# listing). This builds Release UNSIGNED, which is enough to prove the injection works
+# and to catch release-only breakage that debug builds never see: R8 shrinking runs
+# here, and the gomobile bridge is reached over JNI, which R8 cannot see. Wire signing
+# in when there is a Play account to sign against.
+#
+# ONE OBSERVATION ON THE TRIGGER: a `v*` tag builds BOTH platforms, since
+# release-ios.yml watches the same pattern — but the two apps version independently
+# (build.gradle.kts says so explicitly). That is harmless, and arguably useful as
+# release-breakage cover. If the cadences ever need to diverge, platform-prefixed tags
+# would be the change, and that is a repo-wide convention decision rather than an
+# Android one.
+
+name: Android Release Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why this manual run (recorded in the log)"
+        required: false
+        default: "manual verification"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer tag/dispatch supersedes an in-flight run; these are expensive.
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (Release, telemetry injected)
+    runs-on: ubuntu-latest
+    # A four-ABI gomobile bind plus R8. Generous ceiling, not an expectation.
+    timeout-minutes: 60
+
+    steps:
+      # The value arrives through `env:` and is expanded quoted. It is NOT spliced
+      # into the script body as ${{ inputs.reason }}, which would let the text be
+      # parsed as shell (CWE-94). Dispatching needs write access, so this is hygiene
+      # rather than a live hole — but it is the form that stays correct if this
+      # workflow ever gains a trigger untrusted input can reach.
+      - name: Record why this run happened
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          printf 'Manual run reason: %s\n' "$REASON"
+          printf 'Manual run reason: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # JDK/Go/SDK/NDK plus the gomobile engine AAR the app cannot compile without.
+      # ALL FOUR ABIs here, unlike the CodeQL job's arm64: this artifact is meant to
+      # run on hardware, not just to be compiled.
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
+        with:
+          gomobile-targets: android
+
+      - name: Build (Release)
+        env:
+          # Gradle reads ORG_GRADLE_PROJECT_<name> as the project property <name>, so
+          # this fills the same slot as -PtelemetryDeckAppId without putting the value
+          # on a command line. Empty/unset leaves the build dormant by design.
+          ORG_GRADLE_PROJECT_telemetryDeckAppId: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+          TELEMETRY_DECK_APP_ID_ANDROID: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID_ANDROID is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
+            REDACT_VALUE="s|__no_secret_configured__|&|"   # no-op
+          else
+            echo "Telemetry secret present (${#TELEMETRY_DECK_APP_ID_ANDROID} chars)."
+            REDACT_VALUE="s|${TELEMETRY_DECK_APP_ID_ANDROID}|***REDACTED***|g"
+          fi
+          # build.gradle.kts announces the telemetry posture at configuration time and
+          # includes the LAST FOUR characters of the ID ("App ID ends …abcd"). Actions
+          # masks only exact matches of the whole secret, so those four characters
+          # would survive masking — measured locally, it really does print them.
+          # Redact the tail before anything is written; the posture line still reads.
+          REDACT_TAIL='s/App ID ends [^)]*/App ID ends ****/'
+          # --no-daemon so the build does not outlive the step. pipefail keeps
+          # Gradle's exit status through the redaction pipe.
+          ./gradlew --no-daemon assembleRelease 2>&1 \
+            | sed -E -e "$REDACT_VALUE" -e "$REDACT_TAIL"
+        working-directory: android
+
+      # Proves the value actually reached the built APK rather than silently falling
+      # back to the empty default — the Android counterpart of the iOS PlistBuddy
+      # check, and the exact method the manifest's own comment recommends. Prints only
+      # whether it is set and how long it is, never the value.
+      - name: Verify the injection landed
+        env:
+          TELEMETRY_DECK_APP_ID_ANDROID: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error title=No APK::no release APK under android/app/build/outputs/apk/release"
+            exit 1
+          fi
+          echo "APK: $APK"
+          # Unsigned release output is named app-release-unsigned.apk by AGP; globbed
+          # above rather than hardcoded so adding a signingConfig does not break this.
+          BT="$ANDROID_HOME/build-tools"
+          AAPT2=$(find "$BT" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          if [ -z "$AAPT2" ]; then
+            echo "::error title=No aapt2::not found under $BT"
+            exit 1
+          fi
+          DUMP=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
+          if ! printf '%s' "$DUMP" | grep -q 'TelemetryDeckAppID'; then
+            echo "::error title=Meta-data missing::the APK manifest carries no TelemetryDeckAppID meta-data at all"
+            exit 1
+          fi
+          BAKED=$(printf '%s' "$DUMP" \
+                    | grep -A5 'TelemetryDeckAppID' \
+                    | grep -m1 ':value' \
+                    | grep -o '="[^"]*"' | head -1 \
+                    | sed 's/^="//; s/"$//' || echo "__EXTRACT_FAILED__")
+          if [ "$BAKED" = "__EXTRACT_FAILED__" ]; then
+            echo "::error title=Unreadable manifest::found the meta-data name but could not read its value"
+            exit 1
+          fi
+
+          if [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+            if [ -n "$BAKED" ]; then
+              echo "::error title=Unexpected ID::No secret was provided, but the built APK carries a non-empty TelemetryDeckAppID. Something is injecting an ID outside this workflow."
+              exit 1
+            fi
+            echo "OK: no secret set, and the APK is dormant (empty TelemetryDeckAppID)."
+            exit 0
+          fi
+
+          if [ -z "$BAKED" ]; then
+            echo "::error title=Injection failed::A secret was provided but the built APK's TelemetryDeckAppID is empty — the Gradle property did not take."
+            exit 1
+          fi
+          if [ "$BAKED" = "00000000-0000-0000-0000-000000000000" ]; then
+            echo "::error title=Placeholder ID::The APK carries the all-zeros placeholder from telemetry.properties.example, not a real App ID."
+            exit 1
+          fi
+          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID_ANDROID" ]; then
+            echo "::error title=Mismatch::The APK's TelemetryDeckAppID does not match the secret."
+            exit 1
+          fi
+          echo "OK: injection verified (${#BAKED} chars, matches the secret)."
+
+      # NOTE ON THE ARTIFACT: the APK necessarily CONTAINS the App ID in its manifest —
+      # that is what shipping telemetry means, and it is extractable from any release
+      # build with aapt2. Anyone who can read this repo can download the artifact, so
+      # this is not a new exposure beyond the shipped app, but it is worth knowing
+      # before widening artifact access.
+      #
+      # mapping.txt rides along because R8 is on for release: without the mapping for
+      # this exact build, a stack trace from this APK cannot be deobfuscated, and the
+      # mapping is not reproducible from source after the fact.
+      - name: Upload the unsigned APK and R8 mapping
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: FerretScan-Release-unsigned
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 14
+          if-no-files-found: error
