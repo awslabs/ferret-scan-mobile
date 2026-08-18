@@ -532,6 +532,17 @@ must match, and every sanctioned mechanical difference is named:
 | Pull-to-refresh | `.refreshable` | toolbar Refresh + ⌥⌘R |
 | Dock/app badge | UNUserNotificationCenter badge | `NSDockTile.badgeLabel` + display-only opt-out toggle |
 | §2.9 "Remove" (Android) | *open product decision — still open; macOS does not auto-decide it* | — |
+| Image/EXIF metadata recall | full (Data Protection irrelevant) | embedded-image EXIF layer compiled out of the `GOOS=ios` macos slice (75→68 on the reference docx; core PII identical) — upstream ask filed |
+
+**P0 canary result (measured 2026-08-18):** the reference 10 MB `.docx` scans
+to 75 findings on the iOS slice and **68 on the macOS slice** — a 7-finding gap
+that is *entirely* the embedded-image EXIF metadata layer (`IMAGE_SOFTWARE`,
+`DOCUMENT_COMMENTS`, one `AUTHOR_INFO`, one metadata-embedded
+`API_KEY_OR_SECRET`). Core detection is byte-identical on both slices
+(SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, OOXML document properties), and
+the Swift layer's engine-independent invariants pass identically on both. This
+is the GOOS=ios+`macos`-tag hazard (§3) behaving exactly as predicted, localized
+and low-impact; tracked in `docs/backlog.md` as an upstream ask.
 
 FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 (this workspace is iOS-scoped by standing rule; Android is owned elsewhere).

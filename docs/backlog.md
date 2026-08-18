@@ -193,6 +193,23 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   Android ports the `ValidatorLabels` entries).
 - Still open: `.pkpass` / `.vcf` / `.ics` format routing in
   `router.CanProcessFile` (pkpass = zip+JSON).
+- **Image/EXIF metadata extraction is compiled out of the macOS gomobile slice**
+  — 🟡 **new, macOS-only.** The `gomobile bind -target=macos` slice builds with
+  `GOOS=ios` plus a `macos` build tag (go.dev/issue/52299), so any `darwin && !ios`
+  path in the engine's image-metadata preprocessor (`rwcarlsen/goexif`,
+  `hhrutter/tiff`) is excluded. Measured on the 10 MB reference `.docx`
+  (`RealDocScanTests`, run natively in the Mac test bundle — the P0 canary):
+  iOS finds 75, macOS finds 68. The 7-finding gap is entirely the embedded-image
+  EXIF layer — `IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, `AUTHOR_INFO` 2→1,
+  `API_KEY_OR_SECRET` 1→0 (the one lost HIGH). **Core detection is identical on
+  both slices** (SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, plus OOXML document
+  properties), so body-text + Office-property scanning is unaffected; only EXIF
+  of images embedded in scanned documents (and standalone image scans) loses
+  metadata findings on macOS. Ask upstream to make the image-metadata code path
+  build under `GOOS=ios` (or provide a tag that gomobile-macos can set), OR
+  gate it on `darwin` rather than `!ios`. Until then it is a documented macOS
+  recall difference (SPEC §5 platform divergence register), not a Swift bug —
+  the test's engine-independent invariants pass identically on both platforms.
 - **PII reaches stdout, bypassing `ScanConfig.LogWriter`** — 🟡 **re-ranked: low for
   iOS, real for the desktop agent.** `internal/preprocessors/error_handling.go:309`
   ends in a bare `fmt.Printf("%s\n", message)` (its own comment: "In a real
