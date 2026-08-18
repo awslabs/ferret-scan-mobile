@@ -294,13 +294,17 @@ private fun ThreatLevel.widgetColor(): Color = when (this) {
     ThreatLevel.CRITICAL -> WidgetPalette.high
 }
 
-/** A drawable for the threat badge. Reuses the shipped shortcut glyphs. */
-private fun ThreatLevel.widgetIconRes(): Int = when (this) {
-    // The shield/scan glyph reads as "protection"; the same asset across levels,
-    // tinted by widgetColor(), keeps the badge coherent (icon set has no per-level
-    // shield variants, and color already encodes severity).
-    else -> R.drawable.ic_shortcut_scan
-}
+/**
+ * A drawable for the threat badge. Reuses the shipped shortcut glyphs.
+ *
+ * The shield/scan glyph reads as "protection"; the same asset across levels, tinted by
+ * widgetColor(), keeps the badge coherent (the icon set has no per-level shield
+ * variants, and color already encodes severity). Kept as an extension so the call site
+ * still reads `level.widgetIconRes()`, and so per-level assets can be introduced here
+ * without touching callers.
+ */
+@Suppress("UnusedReceiverParameter")
+private fun ThreatLevel.widgetIconRes(): Int = R.drawable.ic_shortcut_scan
 
 /** The widget accent for a confidence band (High/Medium stat tiles). */
 private fun Confidence.widgetColor(): Color = when (this) {
