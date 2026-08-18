@@ -113,3 +113,55 @@ final class SecureClipboardMacTests: XCTestCase {
                        "the reaper must never clear content the app didn't put there")
     }
 }
+
+/// A revealed value must not be copyable by any route that bypasses
+/// SecureClipboard. `.textSelection(.enabled)` made the raw value selectable, and
+/// selected text is copied with ⌘C / Edit ▸ Copy straight to NSPasteboard — with
+/// no expiry timer, no changeCount check, and no terminate/launch reaper. So the
+/// revealed value is NOT selectable; the context-menu Copy is the only path, and
+/// it goes through SecureClipboard. docs/macos-design.md §2.4 lists this
+/// interception as must-fix.
+final class RevealedValueCopyPathTests: XCTestCase {
+
+    /// Guard the invariant at its source: FindingRow must gate selectability on
+    /// whether the raw value is showing, never enable it unconditionally.
+    func testRevealedValueIsNotSelectable() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()          // FerretScanMacTests
+            .deletingLastPathComponent()          // macos
+            .deletingLastPathComponent()          // repo root
+            .appendingPathComponent("ios/FerretScan/Components/FindingRow.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+
+        XCTAssertTrue(source.contains("ferretTextSelection(enabled: !showingRaw)"),
+                      "the value's selectability must depend on showingRaw")
+
+        // `.textSelection(.enabled)` legitimately appears ONCE, inside the
+        // ferretTextSelection helper's enabled branch. A second CODE occurrence
+        // means someone re-enabled selection on a value directly, reopening the
+        // Cmd-C bypass. Comment lines don't count.
+        let enables = source
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return !trimmed.hasPrefix("//") && trimmed.contains(".textSelection(.enabled)")
+            }
+        XCTAssertEqual(enables.count, 1,
+                       "selection must be enabled only via the gated helper; found: \(enables)")
+    }
+
+    /// The secure path itself still works: a copy is recorded with a deadline so the
+    /// timer/reaper can clear it.
+    func testContextMenuCopyGoesThroughSecureClipboard() {
+        let defaults = UserDefaults.standard
+        defaults.set(60, forKey: ScanSettings.Keys.clipboardClear)
+        defer {
+            defaults.removeObject(forKey: ScanSettings.Keys.clipboardClear)
+            defaults.removeObject(forKey: SecureClipboard.Keys.deadline)
+            defaults.removeObject(forKey: SecureClipboard.Keys.changeCount)
+        }
+        SecureClipboard.copy("AKIAIOSFODNN7EXAMPLE") // pragma: allowlist secret
+        XCTAssertNotNil(defaults.object(forKey: SecureClipboard.Keys.deadline),
+                        "a secure copy must arm an expiry deadline")
+    }
+}
