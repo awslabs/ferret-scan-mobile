@@ -1405,7 +1405,11 @@ private fun DeltaBanner(delta: ScanDelta?, onDismiss: () -> Unit) {
     // Hold the last banner label so it stays legible through the exit animation, when
     // `delta` has already gone null/no-changes but the content is still composed.
     var lastLabel by remember { mutableStateOf("") }
-    if (visible && delta != null) lastLabel = delta.label
+    // Safe call rather than `visible && delta != null`: that spelling repeated a null
+    // test `visible` had already made, which Kotlin cannot see through — it will not
+    // smart-cast `delta` from a Boolean held in another variable, so the redundant
+    // check was load-bearing for the type checker even though it could never be false.
+    if (visible) delta?.let { lastLabel = it.label }
     // Slide + fade in/out from the top so the banner eases in and the list reflow is
     // smoothed on dismiss, rather than the row popping in/out (iOS animates this).
     AnimatedVisibility(
