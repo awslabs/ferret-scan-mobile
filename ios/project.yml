@@ -9,7 +9,7 @@ options:
     macOS: "14.0"
   createIntermediateGroups: true
 
-# Base build config (committed). Defaults TELEMETRY_DECK_APP_ID to empty and
+# Base build config (committed). Defaults TELEMETRY_DECK_APP_ID_IOS to empty and
 # #include?s a gitignored Config/Local.xcconfig so a machine can inject its own
 # App ID without ever committing it. See Config/Local.xcconfig.example.
 configFiles:
@@ -60,9 +60,9 @@ targets:
         NSPhotoLibraryUsageDescription: "Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device."
         # TelemetryDeck App ID. EMPTY by default: telemetry is fully dormant (SDK
         # never initialized, no connection attempted) until a release build injects
-        # the ID, e.g. xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>. Never commit a
+        # the ID, e.g. xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>. Never commit a
         # real ID for local/dev builds.
-        TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID)"
+        TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID_IOS)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.app

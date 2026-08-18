@@ -1,23 +1,23 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Base build settings, committed. TELEMETRY_DECK_APP_ID defaults to EMPTY here,
+// Base build settings, committed. TELEMETRY_DECK_APP_ID_IOS defaults to EMPTY here,
 // so the app is built with telemetry fully dormant (the SDK is never
 // initialized and no network connection is attempted — see Utilities/Telemetry.swift).
 //
 // To enable telemetry on your machine, put your App ID in a LOCAL, gitignored
 // override (ios/Config/Local.xcconfig) — see Local.xcconfig.example. That file
 // is never committed, so the App ID never leaves your local settings. CI /
-// release builds inject the ID via `xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>`
+// release builds inject the ID via `xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>`
 // instead, which overrides this default at build time.
 //
 // iOS and macOS are SEPARATE TelemetryDeck apps (separate free-tier quotas /
 // dashboards), so they use DISTINCT variables and DISTINCT App IDs. The iOS
-// target's Info.plist reads TELEMETRY_DECK_APP_ID; the macOS target reads
+// target's Info.plist reads TELEMETRY_DECK_APP_ID_IOS; the macOS target reads
 // TELEMETRY_DECK_APP_ID_MACOS. Both default EMPTY here (dormant); each is
 // injected independently (local override or its own CI secret).
 
-TELEMETRY_DECK_APP_ID =
+TELEMETRY_DECK_APP_ID_IOS =
 TELEMETRY_DECK_APP_ID_MACOS =
 
 // Pull in the local, gitignored override if present. The `optional` include

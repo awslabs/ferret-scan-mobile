@@ -117,8 +117,8 @@ rows show a representative low-to-high span; every one of them ends in its tier'
 
 ## Enabling / configuring
 
-Telemetry is dormant unless a build injects `TELEMETRY_DECK_APP_ID`. The App ID
+Telemetry is dormant unless a build injects `TELEMETRY_DECK_APP_ID_IOS`. The App ID
 is kept **out of version control** in a gitignored `ios/Config/Local.xcconfig`
 (see `Local.xcconfig.example`); release/CI builds may inject it via
-`xcodebuild … TELEMETRY_DECK_APP_ID=<uuid>`. Settings shows a disclosure row
+`xcodebuild … TELEMETRY_DECK_APP_ID_IOS=<uuid>`. Settings shows a disclosure row
 (active / not-active + what is and isn't collected).
