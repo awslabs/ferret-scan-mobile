@@ -1405,11 +1405,18 @@ private fun DeltaBanner(delta: ScanDelta?, onDismiss: () -> Unit) {
     // Hold the last banner label so it stays legible through the exit animation, when
     // `delta` has already gone null/no-changes but the content is still composed.
     var lastLabel by remember { mutableStateOf("") }
-    // Safe call rather than `visible && delta != null`: that spelling repeated a null
-    // test `visible` had already made, which Kotlin cannot see through — it will not
-    // smart-cast `delta` from a Boolean held in another variable, so the redundant
-    // check was load-bearing for the type checker even though it could never be false.
-    if (visible) delta?.let { lastLabel = it.label }
+    // The `delta != null` here can never be false — `visible` already established it —
+    // but it cannot be removed: Kotlin will not smart-cast `delta` from a Boolean held
+    // in another variable, so without it `delta.label` does not compile. The redundancy
+    // is load-bearing for the type checker, not an oversight.
+    //
+    // CodeQL's java/useless-null-check flags it, correctly, and there is no spelling
+    // that both compiles and satisfies the query: rewriting it as
+    // `if (visible) delta?.let { ... }` was measured and re-raised the same alert,
+    // because `?.` lowers to a null test the query still sees as dominated. Dismissed
+    // as won't-fix rather than restructured, since every alternative trades a clear
+    // four-word guard for indirection that exists only to satisfy a linter.
+    if (visible && delta != null) lastLabel = delta.label
     // Slide + fade in/out from the top so the banner eases in and the list reflow is
     // smoothed on dismiss, rather than the row popping in/out (iOS animates this).
     AnimatedVisibility(
