@@ -30,25 +30,31 @@ final class RealDocScanTests: XCTestCase {
         // PERSON_NAME recall loss from upstream #282's surname allowlist; see git
         // history of this file for the "Ashley Borden" analysis).
         //
-        // macOS: 68 (63 HIGH, 5 MEDIUM, 0 LOW) — a DIFFERENT number ON PURPOSE.
-        // This is the GOOS=ios + `macos` build-tag hazard the P0 canary exists to
-        // catch (docs/macos-design.md §3): the gomobile `macos` slice builds with
-        // GOOS=ios, so `darwin && !ios` code in the engine's image-metadata
-        // preprocessor (goexif / hhrutter-tiff paths) is compiled out. Measured
-        // diff on THIS file (iOS → macOS), localized to the EXIF/image-metadata
-        // layer only:
+        // macOS: 68 (63 HIGH, 5 MEDIUM, 0 LOW) — a DIFFERENT number ON PURPOSE,
+        // deterministic (4/4 runs). This is the P0 canary catching a real
+        // engine-slice difference, but NOT for the reason first assumed — the
+        // mechanism was measured, not guessed (docs/backlog.md, docs/macos-design.md §3):
+        //   • Same engine SOURCE. Native `go test` on darwin AND the iOS gomobile
+        //     slice BOTH find 75; ONLY `gomobile bind -target=macos` finds 68.
+        //   • NOT a build tag / CGO: grepped the engine, every dependency, and the
+        //     Go stdlib for the `macos` tag — nothing reads it; the engine has no
+        //     CGO. (So the earlier "darwin && !ios preprocessor" guess was WRONG.)
+        //   • NOT concurrency: GOMAXPROCS 1/2/14 all yield 75 natively.
+        // The 7-finding gap is confined ENTIRELY to embedded-media metadata:
         //   • IMAGE_SOFTWARE   4 → 0   (EXIF "Software" of embedded images)
         //   • DOCUMENT_COMMENTS 1 → 0
         //   • AUTHOR_INFO      2 → 1
         //   • API_KEY_OR_SECRET 1 → 0  (the one lost HIGH — lived in that layer)
-        // CORE detection is IDENTICAL on both slices: SSN=48, PERSON_NAME=7,
-        // MASTERCARD=4, VISA=4, plus the OOXML document-property metadata
-        // (COMPANY/APPLICATION/TEMPLATE/LAST_MODIFIED). So body-text and Office
-        // property scanning is unaffected; only embedded-image EXIF extraction is.
-        // Filed upstream (see docs/backlog.md "Upstream engine asks") and recorded
-        // in the §5 platform divergence register. Re-derive per platform on an
-        // engine bump; a change to the CORE numbers (SSN/name/card) would be a real
-        // regression, a change here is the metadata layer.
+        // CORE detection is IDENTICAL on all three: SSN=48, PERSON_NAME=7,
+        // MASTERCARD=4, VISA=4, plus OOXML document properties
+        // (COMPANY/APPLICATION/TEMPLATE/LAST_MODIFIED). Body-text + Office-property
+        // scanning is unaffected. The exact root cause inside the macos slice is
+        // not yet isolated (needs on-device instrumentation of the engine's
+        // metadata error path — the messages it emits are what EngineStdoutGuard
+        // now suppresses); tracked as an upstream/ongoing item. This is NOT a Swift
+        // bug: the engine-independent invariants below pass identically on both.
+        // Re-derive per platform on an engine bump; a change to the CORE numbers
+        // (SSN/name/card) would be a real regression, a change here is metadata.
         #if os(macOS)
         XCTAssertEqual(file.findingCount, 68, "macOS engine-slice golden (GOOS=ios image-metadata gap)")
         XCTAssertEqual(file.high, 63, "macOS HIGH golden")
