@@ -40,9 +40,15 @@
 # use, so a normal PR restores them and spends its time on the tests. The two
 # platforms are separate jobs so they run concurrently and either can fail alone.
 #
-# The RealOnDeviceAITests exercise Apple Foundation Models and self-skip via
-# XCTSkipUnless when Apple Intelligence is unavailable, which is the case on a
-# hosted runner — they skip rather than fail. Same for anything gated on macOS 26.
+# The RealOnDeviceAITests exercise Apple Foundation Models and self-skip when the
+# model cannot run. That gate needed TWO conditions, learned from this lane's first
+# run: the macOS runner reports the capability unavailable and skipped cleanly, but
+# the iOS 26 SIMULATOR reports it AVAILABLE while the model assets are absent
+# ("no underlying assets ... com.apple.MobileAsset.UAF.FM.Overrides"), so requests
+# returned nothing and the verdict assertions failed. Availability is not the same
+# as being able to infer, so those tests now probe once and skip if the model is
+# installed-but-inert. Empty results are a legitimate product outcome anyway —
+# unjudged findings stay in aiUnchecked and the UI offers a retry.
 
 name: Apple Unit Tests
 
