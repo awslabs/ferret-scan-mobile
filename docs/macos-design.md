@@ -535,14 +535,21 @@ must match, and every sanctioned mechanical difference is named:
 | Image/EXIF metadata recall | full (Data Protection irrelevant) | embedded-image EXIF layer compiled out of the `GOOS=ios` macos slice (75→68 on the reference docx; core PII identical) — upstream ask filed |
 
 **P0 canary result (measured 2026-08-18):** the reference 10 MB `.docx` scans
-to 75 findings on the iOS slice and **68 on the macOS slice** — a 7-finding gap
-that is *entirely* the embedded-image EXIF metadata layer (`IMAGE_SOFTWARE`,
-`DOCUMENT_COMMENTS`, one `AUTHOR_INFO`, one metadata-embedded
-`API_KEY_OR_SECRET`). Core detection is byte-identical on both slices
-(SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, OOXML document properties), and
-the Swift layer's engine-independent invariants pass identically on both. This
-is the GOOS=ios+`macos`-tag hazard (§3) behaving exactly as predicted, localized
-and low-impact; tracked in `docs/backlog.md` as an upstream ask.
+to 75 findings on the iOS slice and **68 on the macOS slice**, deterministically
+(4/4 runs) — a 7-finding gap confined *entirely* to embedded-media metadata
+(`IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, one `AUTHOR_INFO`, one
+metadata-embedded `API_KEY_OR_SECRET`). Core detection is byte-identical
+(SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, OOXML document properties) and the
+Swift layer's engine-independent invariants pass identically on both.
+**Mechanism, measured (correcting §3's initial hypothesis):** it is NOT the
+`GOOS=ios`+`macos`-tag build exclusion first assumed — native `go test` on
+darwin *and* the iOS gomobile slice both find 75, and nothing in the engine, any
+dependency, or the Go stdlib reads the `macos` tag (no CGO either); it is also
+not concurrency (GOMAXPROCS 1/2/14 all yield 75). Only the
+`gomobile bind -target=macos` binary differs. The exact cause inside that slice
+is not yet isolated (next step: instrument the engine's metadata error path
+on-device — the same messages the I-9 guard suppresses) and is tracked in
+`docs/backlog.md`. Low-impact and honest: core PII detection is unaffected.
 
 FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 (this workspace is iOS-scoped by standing rule; Android is owned elsewhere).

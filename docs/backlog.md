@@ -193,23 +193,31 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   Android ports the `ValidatorLabels` entries).
 - Still open: `.pkpass` / `.vcf` / `.ics` format routing in
   `router.CanProcessFile` (pkpass = zip+JSON).
-- **Image/EXIF metadata extraction is compiled out of the macOS gomobile slice**
-  — 🟡 **new, macOS-only.** The `gomobile bind -target=macos` slice builds with
-  `GOOS=ios` plus a `macos` build tag (go.dev/issue/52299), so any `darwin && !ios`
-  path in the engine's image-metadata preprocessor (`rwcarlsen/goexif`,
-  `hhrutter/tiff`) is excluded. Measured on the 10 MB reference `.docx`
-  (`RealDocScanTests`, run natively in the Mac test bundle — the P0 canary):
-  iOS finds 75, macOS finds 68. The 7-finding gap is entirely the embedded-image
-  EXIF layer — `IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, `AUTHOR_INFO` 2→1,
+- **Embedded-media metadata differs in the macOS gomobile slice** — 🟡 **new,
+  macOS-only; mechanism MEASURED, root cause still open.** On the 10 MB reference
+  `.docx` (`RealDocScanTests`, the P0 canary run natively in the Mac bundle) the
+  macOS slice finds **68** where iOS finds **75**, deterministically (4/4 runs).
+  What it is NOT (ruled out by measurement, correcting an earlier wrong guess):
+  - **Not the engine source.** Native `go test` on darwin AND the iOS gomobile
+    slice BOTH find 75; only `gomobile bind -target=macos` finds 68.
+  - **Not a build tag / CGO.** Grepped the engine, every dependency, and the Go
+    stdlib for the `macos` tag gomobile sets — *nothing reads it*; the engine has
+    no CGO. So the "`darwin && !ios` image-metadata path compiled out" hypothesis
+    is disproven.
+  - **Not concurrency.** `GOMAXPROCS` 1/2/14 all yield 75 natively (the engine
+    parallelizes via `runtime.NumCPU()`, but the count is parallelism-invariant).
+  The 7-finding gap is confined ENTIRELY to embedded-media metadata:
+  `IMAGE_SOFTWARE` 4→0, `DOCUMENT_COMMENTS` 1→0, `AUTHOR_INFO` 2→1,
   `API_KEY_OR_SECRET` 1→0 (the one lost HIGH). **Core detection is identical on
-  both slices** (SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, plus OOXML document
-  properties), so body-text + Office-property scanning is unaffected; only EXIF
-  of images embedded in scanned documents (and standalone image scans) loses
-  metadata findings on macOS. Ask upstream to make the image-metadata code path
-  build under `GOOS=ios` (or provide a tag that gomobile-macos can set), OR
-  gate it on `darwin` rather than `!ios`. Until then it is a documented macOS
-  recall difference (SPEC §5 platform divergence register), not a Swift bug —
-  the test's engine-independent invariants pass identically on both platforms.
+  all three** (SSN=48, PERSON_NAME=7, MASTERCARD=4, VISA=4, plus OOXML document
+  properties), so body-text + Office-property scanning is unaffected; only the
+  embedded-image EXIF + a couple of office-XML metadata findings drop in the
+  macos slice. NEXT STEP to root-cause: instrument the engine's metadata error
+  path on-device in the macos slice (the messages it emits are exactly what the
+  I-9 `EngineStdoutGuard` now suppresses — temporarily route them to a buffer to
+  see WHY those extractions return nothing there). Until then it is a documented
+  macOS recall difference (SPEC §5 divergence register), not a Swift bug — the
+  test's engine-independent invariants pass identically on both platforms.
 - **PII reaches stdout, bypassing `ScanConfig.LogWriter`** — 🟡 **re-ranked: low for
   iOS, real for the desktop agent.** `internal/preprocessors/error_handling.go:309`
   ends in a bare `fmt.Printf("%s\n", message)` (its own comment: "In a real
