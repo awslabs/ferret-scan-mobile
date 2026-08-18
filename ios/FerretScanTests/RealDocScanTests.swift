@@ -17,6 +17,12 @@ final class RealDocScanTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: path) else {
             throw XCTSkip("real test doc not present at \(path)")
         }
+        // Mirror the app's launch step: point the engine at the app's writable
+        // temp dir. Without this the sandboxed-macOS embedded-media extraction
+        // fails (see below) — this is exactly what FerretScanApp/FerretScanMacApp
+        // call at init, so the test exercises the shipping path.
+        Scanner.configureScratchDir()
+
         let results = Scanner.scan(paths: [path])
         let file = try XCTUnwrap(results.first, "no result for the docx")
         let byType = Dictionary(grouping: file.findings, by: \.type)
@@ -24,44 +30,34 @@ final class RealDocScanTests: XCTestCase {
         print("SWIFT-DECODE count=\(file.findingCount) high=\(file.high) med=\(file.medium) low=\(file.low) rows=\(file.findings.count) err=\(file.error)")
         print("SWIFT-DECODE byType: \(byType)")
 
-        // ── Engine-version-dependent counts (PER PLATFORM) ────────────────────────
-        // iOS: 75 (64 HIGH, 10 MEDIUM, 1 LOW) as of ferret-scan
+        // ── Engine-version-dependent counts (NOW IDENTICAL on iOS AND macOS) ──────
+        // 75 (64 HIGH, 10 MEDIUM, 1 LOW) as of ferret-scan
         // v2.3.1-0.20260812030445-aed06783cae7 (was 78 at v2.3.0 — a measured
         // PERSON_NAME recall loss from upstream #282's surname allowlist; see git
         // history of this file for the "Ashley Borden" analysis).
         //
-        // macOS: 68 (63 HIGH, 5 MEDIUM, 0 LOW) — a DIFFERENT number ON PURPOSE,
-        // deterministic (4/4 runs). This is the P0 canary catching a real
-        // engine-slice difference, but NOT for the reason first assumed — the
-        // mechanism was measured, not guessed (docs/backlog.md, docs/macos-design.md §3):
-        //   • Same engine SOURCE. Native `go test` on darwin AND the iOS gomobile
-        //     slice BOTH find 75; ONLY `gomobile bind -target=macos` finds 68.
-        //   • NOT a build tag / CGO: grepped the engine, every dependency, and the
-        //     Go stdlib for the `macos` tag — nothing reads it; the engine has no
-        //     CGO. (So the earlier "darwin && !ios preprocessor" guess was WRONG.)
-        //   • NOT concurrency: GOMAXPROCS 1/2/14 all yield 75 natively.
-        // The 7-finding gap is confined ENTIRELY to embedded-media metadata:
-        //   • IMAGE_SOFTWARE   4 → 0   (EXIF "Software" of embedded images)
-        //   • DOCUMENT_COMMENTS 1 → 0
-        //   • AUTHOR_INFO      2 → 1
-        //   • API_KEY_OR_SECRET 1 → 0  (the one lost HIGH — lived in that layer)
-        // CORE detection is IDENTICAL on all three: SSN=48, PERSON_NAME=7,
-        // MASTERCARD=4, VISA=4, plus OOXML document properties
-        // (COMPANY/APPLICATION/TEMPLATE/LAST_MODIFIED). Body-text + Office-property
-        // scanning is unaffected. The exact root cause inside the macos slice is
-        // not yet isolated (needs on-device instrumentation of the engine's
-        // metadata error path — the messages it emits are what EngineStdoutGuard
-        // now suppresses); tracked as an upstream/ongoing item. This is NOT a Swift
-        // bug: the engine-independent invariants below pass identically on both.
-        // Re-derive per platform on an engine bump; a change to the CORE numbers
-        // (SSN/name/card) would be a real regression, a change here is metadata.
-        #if os(macOS)
-        XCTAssertEqual(file.findingCount, 68, "macOS engine-slice golden (GOOS=ios image-metadata gap)")
-        XCTAssertEqual(file.high, 63, "macOS HIGH golden")
-        #else
-        XCTAssertEqual(file.findingCount, 75, "findingCount lost in Swift decode")
+        // HISTORY — why both platforms now agree at 75. The P0 canary first showed
+        // macOS at 68, and it was ROOT-CAUSED (docs/backlog.md, docs/macos-design.md §5.4):
+        //   • Same engine SOURCE — native `go test` and the iOS slice both found 75;
+        //     only `gomobile bind -target=macos` found 68. Not a build tag / CGO
+        //     (nothing reads the `macos` tag) and not concurrency (GOMAXPROCS
+        //     1/2/14 all → 75). The macOS slice even read the SAME embedded images
+        //     perfectly as STANDALONE files.
+        //   • The engine extracts embedded images to a temp file (os.CreateTemp("")
+        //     → os.TempDir()) to read their EXIF. Under the macOS App Sandbox the
+        //     gomobile Go runtime had snapshotted a PRE-sandbox $TMPDIR
+        //     (/var/folders/...) that the sandbox then denied ("operation not
+        //     permitted"), so every embedded-image metadata finding silently
+        //     dropped. iOS/native were unaffected (container/-writable temp).
+        //   • FIX: Scanner.configureScratchDir() → MobileSetScratchDir → os.Setenv
+        //     ("TMPDIR", app-temp) at launch (os.Setenv updates Go's OWN env view,
+        //     unlike a C setenv after runtime start). Now os.CreateTemp resolves to
+        //     a writable path in BOTH the sandboxed and non-sandboxed case.
+        // On an engine bump, re-derive from the engine (`go run ./cmd --file <path>
+        // --format json --show-match`) and CHECK WHICH findings changed.
+        XCTAssertEqual(file.findingCount, 75,
+            "docx count regressed — if macOS, confirm configureScratchDir() ran (sandbox temp fix)")
         XCTAssertEqual(file.high, 64, "HIGH count lost")
-        #endif
 
         // ── Engine-version-INDEPENDENT invariants (BOTH platforms — the canary) ───
         // These are the real subject of this test: whatever the engine reports, the

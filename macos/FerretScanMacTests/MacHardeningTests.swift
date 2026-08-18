@@ -43,6 +43,26 @@ final class MacHardeningTests: XCTestCase {
         XCTAssertEqual(perms, 0o600, "persistent stores (scan history) must be owner-only")
     }
 
+    // MARK: - Sandbox scratch-dir fix (embedded-media metadata)
+
+    /// The sandboxed-macOS embedded-media fix (docs/backlog.md, macos-design §5.4):
+    /// the engine extracts embedded images to `os.CreateTemp("")`, and under the
+    /// App Sandbox the gomobile Go runtime had snapshotted a pre-sandbox $TMPDIR
+    /// the sandbox denied — silently dropping those findings. `configureScratchDir`
+    /// redirects the engine (via os.Setenv) to the app's temp, which MUST be
+    /// writable in whatever sandbox mode this build runs. CI-safe invariant;
+    /// RealDocScanTests is the end-to-end guard on the real embedded-image docx.
+    func testConfiguredScratchDirIsWritableInThisSandboxMode() throws {
+        Scanner.configureScratchDir()
+        let tmp = FileManager.default.temporaryDirectory
+        let probe = tmp.appendingPathComponent("scratch-probe-\(UUID().uuidString).txt")
+        XCTAssertNoThrow(
+            try "x".write(to: probe, atomically: true, encoding: .utf8),
+            "the temp dir handed to the engine must be writable — sandboxed (container tmp) "
+            + "or not (per-user temp); this is the path os.CreateTemp resolves to after the fix")
+        try? FileManager.default.removeItem(at: probe)
+    }
+
     // MARK: - EngineStdoutGuard (I-9 ship gate)
 
     /// The acceptance test from the design (§5.5): scan a corrupt-EXIF image —

@@ -46,6 +46,10 @@ struct FerretScanApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // Point the engine's transient extraction at the app's writable temp dir
+        // before any scan (parity with macOS; a harmless no-op on iOS, where
+        // $TMPDIR is already the container tmp the engine would use).
+        Scanner.configureScratchDir()
         // Anonymous usage telemetry — dormant unless a build injected an App ID
         // (see project.yml TelemetryDeckAppID + SPEC §7.1). App.launched carries
         // the first-launch bit (activation funnel) and why AI is / isn't
