@@ -19,6 +19,12 @@ struct MacRootView: View {
 
     @State private var selectedTab: AppTab = .home
     @State private var scanIntent: ScanIntent?
+    /// Consumable export-request flag (menu ⇧⌘E / Dock). Set true + switch to the
+    /// Scan section; MacScanView consumes it on appear/change and resets it. A
+    /// consumable binding — not a fire-and-forget notification — so it can't be
+    /// lost when MacScanView isn't mounted/subscribed yet at the moment the
+    /// command fires from another section.
+    @State private var exportRequested = false
     /// Armed only by user-initiated content scans (Scan section / menu / Dock) —
     /// the Dashboard window opens once when that scan completes; silent rescans
     /// never arm it (exact iOS `autoShowDashboardOnScan` semantics).
@@ -47,7 +53,8 @@ struct MacRootView: View {
             case .scan:
                 MacScanView(settings: settings, vm: vm, insightsStore: insightsStore,
                             scanIntent: $scanIntent,
-                            autoShowDashboardOnScan: $autoShowDashboardOnScan)
+                            autoShowDashboardOnScan: $autoShowDashboardOnScan,
+                            exportRequested: $exportRequested)
             case .insights:
                 InsightsView(store: insightsStore, embedInNavigationStack: true)
             }
@@ -140,7 +147,7 @@ struct MacRootView: View {
         case .exportReport:
             guard vm.hasScanned else { break }
             selectedTab = .scan
-            NotificationCenter.default.post(name: .macExportRequested, object: nil)
+            exportRequested = true   // consumed by MacScanView on appear/change
         case .openDashboard:
             selectedTab = .scan; scanIntent = .openDashboard
         case .openAllFindings:
@@ -216,8 +223,3 @@ struct MacRootView: View {
     }
 }
 
-extension Notification.Name {
-    /// Posted by the router when the Export Report menu command fires; the Scan
-    /// surface (which owns the export chooser UI) listens.
-    static let macExportRequested = Notification.Name("com.awslabs.ferretscan.macExportRequested")
-}

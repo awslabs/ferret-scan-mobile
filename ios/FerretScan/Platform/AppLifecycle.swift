@@ -40,6 +40,12 @@ enum AppLifecycle {
 
     /// Subscribe to "re-mask revealed values NOW" triggers. The handler runs on
     /// the main actor. Callers keep the tokens and `cancel()` them in deinit.
+    ///
+    /// This is the BROAD privacy set — everything that means "revealed values
+    /// should not be on screen right now". It is deliberately SEPARATE from
+    /// `observeSceneInactive` below: masking is safe to over-trigger (worst case
+    /// the user re-reveals), but clearing the reveal-persist FLAG is not, because
+    /// the flag needs a paired restorer or Reveal wedges off for the session.
     static func observeMaskTriggers(_ handler: @escaping @MainActor () -> Void) -> [LifecycleToken] {
         var tokens: [LifecycleToken] = []
         #if canImport(UIKit)
@@ -63,14 +69,51 @@ enum AppLifecycle {
         return tokens
     }
 
-    /// Subscribe to "the app is active again". Restores flags only — a handler
-    /// here must never un-mask anything (the privacy contract: values stay
-    /// masked until the user explicitly re-reveals).
-    static func observeBecameActive(_ handler: @escaping @MainActor () -> Void) -> LifecycleToken {
+    /// Subscribe to "the app genuinely left the foreground" — the ONLY events
+    /// that should clear the reveal-persist guard (`sceneActive = false`), so an
+    /// async reveal landing while suspended is dropped. Each is paired 1:1 with a
+    /// restorer in `observeSceneActive`, so the flag can never wedge `false`:
+    ///
+    ///   iOS: willResignActive + memoryWarning ↔ didBecomeActive. (Preserves the
+    ///   exact shipped behavior — a memory warning clears, and the app posts
+    ///   didBecomeActive on its next activation cycle; pinned by
+    ///   SceneActiveMemoryWarningTests.)
+    ///
+    ///   macOS: didResignActive ↔ didBecomeActive, and willSleep ↔ didWake — the
+    ///   two genuine-suspension events that HAVE documented, reliably-paired
+    ///   restorers. Screen lock / screensaver / memory pressure deliberately do
+    ///   NOT clear the flag (they still MASK via observeMaskTriggers): they have
+    ///   no clean restorer, and a locked-but-frontmost app is the macOS analog of
+    ///   iOS foreground, not background — so clearing here is what stuck Reveal
+    ///   off for the session (the bug this split fixes).
+    static func observeSceneInactive(_ handler: @escaping @MainActor () -> Void) -> [LifecycleToken] {
         #if canImport(UIKit)
-        return observe(center: .default, name: UIApplication.didBecomeActiveNotification, handler)
+        return [UIApplication.willResignActiveNotification,
+                UIApplication.didReceiveMemoryWarningNotification]
+            .map { observe(center: .default, name: $0, handler) }
         #else
-        return observe(center: .default, name: NSApplication.didBecomeActiveNotification, handler)
+        return [
+            observe(center: .default, name: NSApplication.didResignActiveNotification, handler),
+            observe(center: NSWorkspace.shared.notificationCenter,
+                    name: NSWorkspace.willSleepNotification, handler),
+        ]
+        #endif
+    }
+
+    /// Subscribe to "the app is active again". Restores the reveal-persist flag
+    /// ONLY — a handler here must never un-mask anything (the privacy contract:
+    /// values stay masked until the user explicitly re-reveals). Covers every
+    /// clearer in `observeSceneInactive`: iOS didBecomeActive; macOS
+    /// didBecomeActive (deactivate) + didWake (sleep).
+    static func observeSceneActive(_ handler: @escaping @MainActor () -> Void) -> [LifecycleToken] {
+        #if canImport(UIKit)
+        return [observe(center: .default, name: UIApplication.didBecomeActiveNotification, handler)]
+        #else
+        return [
+            observe(center: .default, name: NSApplication.didBecomeActiveNotification, handler),
+            observe(center: NSWorkspace.shared.notificationCenter,
+                    name: NSWorkspace.didWakeNotification, handler),
+        ]
         #endif
     }
 
