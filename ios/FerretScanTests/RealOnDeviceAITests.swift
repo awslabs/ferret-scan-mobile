@@ -138,3 +138,55 @@ private final class Mutex<Value>: @unchecked Sendable {
         return body(&value)
     }
 }
+
+/// Redaction of an echoed value out of the model's reason. Pure logic, so these
+/// run everywhere — no Apple Intelligence required.
+final class AIReasonRedactionTests: XCTestCase {
+
+    /// The verifier type is gated to the OS that has Foundation Models, matching
+    /// the existing coherentAssessment tests.
+    private func requireVerifierType() throws {
+        guard #available(iOS 26.0, macOS 26.0, *) else {
+            throw XCTSkip("redaction lives on the iOS/macOS 26 verifier")
+        }
+    }
+
+    /// The exact string a real on-device run produced: the model repeated the
+    /// value verbatim despite the prompt forbidding it.
+    func testRedactsAVerbatimEchoObservedFromTheRealModel() throws {
+        try requireVerifierType()
+        guard #available(iOS 26.0, macOS 26.0, *) else { return }
+        let reason = "jordan@example.com is a valid email address that could belong to a real person or organization"
+        let cleaned = FoundationModelsVerifier.redactValue(reason, value: "jordan@example.com")
+        XCTAssertFalse(cleaned.contains("jordan@example.com"), "the echoed value must be removed")
+        XCTAssertTrue(cleaned.hasPrefix("the value"), "the sentence should still read naturally")
+    }
+
+    /// A reformatted echo — the model drops the separators of a card number.
+    func testRedactsAnEchoWithSeparatorsRemoved() throws {
+        try requireVerifierType()
+        guard #available(iOS 26.0, macOS 26.0, *) else { return }
+        let cleaned = FoundationModelsVerifier.redactValue(
+            "The number 4111111111111111 passes the Luhn check", value: "4111 1111 1111 1111")
+        XCTAssertFalse(cleaned.contains("4111111111111111"), "a separator-stripped echo must also be removed")
+    }
+
+    /// Redaction runs inside cleanReason, so the production path is covered.
+    func testCleanReasonRedactsTheValue() throws {
+        try requireVerifierType()
+        guard #available(iOS 26.0, macOS 26.0, *) else { return }
+        let cleaned = FoundationModelsVerifier.cleanReason(
+            "123-45-6789 looks like a placeholder", engineRationale: "",
+            sensitiveValue: "123-45-6789")
+        XCTAssertFalse(cleaned.contains("123-45-6789"))
+        XCTAssertTrue(cleaned.contains("placeholder"), "the model's actual judgement must survive")
+    }
+
+    /// Short or empty values must not trigger absurd substitutions.
+    func testLeavesTextAloneForTrivialValues() throws {
+        try requireVerifierType()
+        guard #available(iOS 26.0, macOS 26.0, *) else { return }
+        XCTAssertEqual(FoundationModelsVerifier.redactValue("a real value", value: ""), "a real value")
+        XCTAssertEqual(FoundationModelsVerifier.redactValue("a real value", value: "abc"), "a real value")
+    }
+}

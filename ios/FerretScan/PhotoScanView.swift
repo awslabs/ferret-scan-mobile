@@ -89,6 +89,81 @@ struct PhotoScanContent: View {
         }
     }
 
+    /// Findings currently DISPLAYED across every photo — the set the AI is
+    /// allowed to judge (masked values are never sent to the model).
+    private var revealedFindingCount: Int {
+        scanner.results.reduce(0) { $0 + (scanner.shownByPhoto[$1.id]?.count ?? 0) }
+    }
+
+    /// How many of those already carry an AI verdict.
+    private var aiCheckedCount: Int {
+        scanner.results.reduce(0) { acc, photo in
+            acc + (scanner.shownByPhoto[photo.id]?.filter {
+                scanner.aiVerdict(photo, index: $0) != nil
+            }.count ?? 0)
+        }
+    }
+
+    /// Scan-wide AI second opinion. Three states, none of them invisible:
+    /// values revealed -> the real control; nothing revealed yet -> the control
+    /// plus its prerequisite (revealing is the explicit step that lets the model
+    /// see a value at all); capability missing -> the reason why.
+    @ViewBuilder
+    private var aiSection: some View {
+        if totalFindings > 0 {
+            Section {
+                if scanner.capabilityAvailable {
+                    if revealedFindingCount > 0 {
+                        AIDoubleCheckRow(
+                            checkedCount: aiCheckedCount,
+                            totalCount: revealedFindingCount,
+                            isVerifying: scanner.isVerifyingAI,
+                            undoNoun: "scan",
+                            onCheck: verifyEverythingWithAI,
+                            onUndo: undoAllAIVerdicts,
+                            progress: scanner.aiProgress)
+                    } else {
+                        Button(action: revealEverything) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(.tint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Double-check with AI")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.primary)
+                                    Text("The AI only sees values you have revealed. Reveal them to run the on-device check.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer()
+                                if isRevealingAll { ProgressView() }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("AINeedsReveal")
+                    }
+                } else if scanner.aiEnabledInSettings {
+                    AIUnavailableNote(capability: scanner.aiCapability)
+                }
+            }
+        }
+    }
+
+    /// Double-check every photo that has revealed values.
+    private func verifyEverythingWithAI() {
+        Task {
+            for photo in scanner.results where scanner.anyShown(photo) {
+                await scanner.verifyWithAI(photo)
+            }
+        }
+    }
+
+    /// Revert every AI adjustment in this scan.
+    private func undoAllAIVerdicts() {
+        for photo in scanner.results { scanner.clearAIVerdicts(photo) }
+    }
+
     /// The grey sub-line under the photo results summary.
     private var photoSummaryLine: String {
         let read = scanner.scannedCount
@@ -536,6 +611,13 @@ struct PhotoScanContent: View {
                 .buttonStyle(.plain)
                 .disabled(totalFindings == 0)
             }
+
+            // The AI second opinion, ON THE RESULTS LIST. It used to exist only
+            // inside a photo's detail, after revealing — so from the surface where
+            // the results actually are, the app's AI feature was invisible and
+            // looked missing. It stays visible here and states its prerequisite
+            // instead of vanishing.
+            aiSection
 
             ForEach(scanner.results) { photo in
                 PhotoResultSection(photo: photo, scanner: scanner) {
