@@ -1,0 +1,217 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Android TEST build — an installable APK, on demand.
+#
+# WHY THIS EXISTS SEPARATELY FROM release-android.yml
+#
+# That workflow builds Release, and Release here has NO signing config
+# (`./gradlew :app:signingReport` -> "Variant: release / Config: none"). Android
+# refuses to install an unsigned package, so its artifact cannot be put on a phone
+# — it proves the release build compiles and that telemetry injection works, and
+# that is all it was ever for.
+#
+# Debug IS signed, with the standard debug keystore, so `assembleDebug` produces
+# something installable. That is what this workflow ships.
+#
+# ⚠️ THE SIGNATURE CHANGES BETWEEN RUNS. The debug keystore lives at
+# ~/.android/debug.keystore and is generated per machine. A GitHub runner is
+# ephemeral and starts without one, so AGP creates a fresh key every run and each
+# build is signed by a different identity. Android rejects an in-place update whose
+# signature differs, so `adb install -r` fails on the second build:
+#
+#     adb uninstall com.awslabs.ferretscan     # then install
+#
+# The fix, if this becomes tiresome, is to hold ONE debug keystore as a base64
+# secret and restore it before the build, so every build shares an identity. Not
+# done yet because it is a keystore in a secret, which deserves its own decision.
+#
+# TELEMETRY IN A DEBUG BUILD
+#
+# Normally impossible on purpose: the debug build type pins the App ID to "" so no
+# ordinary dev build ever transmits. But verifying the telemetry pipeline is not
+# "developing the app", and the only alternative would be to ship a release and
+# hope. So app/build.gradle.kts now takes an explicit opt-in, `telemetryInDebug`,
+# which this workflow sets from the `telemetry` input (default ON, since that is
+# the reason to ask for a test build in the first place).
+#
+# Signals from it land in TelemetryDeck's TEST mode, not the production dataset,
+# because Telemetry.configure ties testMode to BuildConfig.DEBUG. Nothing changes
+# for a local `./gradlew assembleDebug`, an IDE run, or the CodeQL compile — none
+# of them pass the flag, so none of them transmit.
+#
+# WHAT THIS CAN AND CANNOT PROVE
+#
+# It verifies with aapt2 that the App ID is really baked into the APK's manifest,
+# which is the build half of "is telemetry working". The other half is signals
+# arriving, and that requires running the app on a device — no CI job can do it.
+# Install the artifact, use the app, and watch the TelemetryDeck test-mode
+# dashboard.
+#
+# NOT ON A SCHEDULE OR ON PUSH, deliberately: this is ~8 minutes and a ~117 MB
+# artifact, and wanting a testable build is an occasional, deliberate act. Adding
+# `push: branches: [main]` is a one-line change if that turns out to be wrong.
+
+name: Android Test Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      telemetry:
+        description: "Inject the App ID so telemetry runs (TelemetryDeck TEST mode)"
+        type: boolean
+        required: false
+        default: true
+      reason:
+        description: "Why this build (recorded in the log)"
+        required: false
+        default: "manual test build"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (Debug, installable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      # Values arrive through `env:` and are expanded quoted, never spliced into the
+      # script body as ${{ ... }}, which would let the text be parsed as shell
+      # (CWE-94). Same form as release-android.yml.
+      - name: Record what this build is
+        env:
+          REASON: ${{ inputs.reason }}
+          TELEMETRY: ${{ inputs.telemetry }}
+        run: |
+          set -euo pipefail
+          {
+            printf 'Reason: %s\n' "$REASON"
+            printf 'Telemetry requested: %s\n' "$TELEMETRY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # All four ABIs, not the CodeQL job's arm64: this APK has to run on whatever
+      # hardware or emulator you point it at, and an x86_64 emulator cannot load an
+      # arm64-only build.
+      - name: Set up the Android build
+        uses: ./.github/actions/setup-android-build
+        with:
+          gomobile-targets: android
+
+      - name: Build (Debug)
+        env:
+          ORG_GRADLE_PROJECT_telemetryDeckAppId: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+          ORG_GRADLE_PROJECT_telemetryInDebug: ${{ inputs.telemetry }}
+          TELEMETRY_DECK_APP_ID_ANDROID: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+          WANT_TELEMETRY: ${{ inputs.telemetry }}
+        run: |
+          set -euo pipefail
+          if [ "$WANT_TELEMETRY" = "true" ] && [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+            echo "::warning title=Telemetry requested but unavailable::TELEMETRY_DECK_APP_ID_ANDROID is not set, so this build is dormant despite the input."
+          fi
+          if [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+            REDACT_VALUE="s|__no_secret_configured__|&|"   # no-op
+          else
+            REDACT_VALUE="s|${TELEMETRY_DECK_APP_ID_ANDROID}|***REDACTED***|g"
+          fi
+          # build.gradle.kts prints the LAST FOUR characters of the ID. Actions masks
+          # only exact matches of the whole secret, so those four would survive it.
+          REDACT_TAIL='s/App ID ends [^)]*/App ID ends ****/'
+          ./gradlew --no-daemon assembleDebug 2>&1 \
+            | sed -E -e "$REDACT_VALUE" -e "$REDACT_TAIL"
+        working-directory: android
+
+      # Asserts what actually landed in the APK, in BOTH directions: the ID present
+      # when asked for, and absent when not — so the default-dormant protection is
+      # tested rather than assumed.
+      - name: Verify the telemetry posture of the APK
+        env:
+          TELEMETRY_DECK_APP_ID_ANDROID: ${{ secrets.TELEMETRY_DECK_APP_ID_ANDROID }}
+          WANT_TELEMETRY: ${{ inputs.telemetry }}
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error title=No APK::nothing under android/app/build/outputs/apk/debug"
+            exit 1
+          fi
+          BT="$ANDROID_HOME/build-tools"
+          AAPT2=$(find "$BT" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          if [ -z "$AAPT2" ]; then
+            echo "::error title=No aapt2::not found under $BT"
+            exit 1
+          fi
+          DUMP=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
+          if ! printf '%s' "$DUMP" | grep -q 'TelemetryDeckAppID'; then
+            echo "::error title=Meta-data missing::the APK manifest carries no TelemetryDeckAppID"
+            exit 1
+          fi
+          BAKED=$(printf '%s' "$DUMP" \
+                    | grep -A5 'TelemetryDeckAppID' \
+                    | grep -m1 ':value' \
+                    | grep -o '="[^"]*"' | head -1 \
+                    | sed 's/^="//; s/"$//' || echo "__EXTRACT_FAILED__")
+          if [ "$BAKED" = "__EXTRACT_FAILED__" ]; then
+            echo "::error title=Unreadable manifest::could not read the meta-data value"
+            exit 1
+          fi
+
+          if [ "$WANT_TELEMETRY" = "true" ] && [ -n "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+            if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID_ANDROID" ]; then
+              echo "::error title=Injection failed::telemetry was requested but the APK's TelemetryDeckAppID does not match the secret."
+              exit 1
+            fi
+            POSTURE="LIVE — telemetry active, reporting to TelemetryDeck TEST mode"
+          else
+            if [ -n "$BAKED" ]; then
+              echo "::error title=Unexpected ID::telemetry was NOT requested, but the APK carries a non-empty TelemetryDeckAppID."
+              exit 1
+            fi
+            POSTURE="DORMANT — no App ID in this APK, nothing will be transmitted"
+          fi
+          echo "Telemetry posture: $POSTURE"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "POSTURE=$POSTURE" >> "$GITHUB_ENV"
+
+      - name: Write install instructions
+        env:
+          APK_PATH: ${{ env.APK_PATH }}
+          POSTURE: ${{ env.POSTURE }}
+        run: |
+          set -euo pipefail
+          SIZE=$(du -h "$APK_PATH" | cut -f1)
+          {
+            echo "## Installable debug APK"
+            echo
+            echo "- **Telemetry:** $POSTURE"
+            echo "- **Size:** $SIZE (bundled OCR model + native engine, four ABIs)"
+            echo
+            echo '```sh'
+            echo "# download and unzip the FerretScan-debug artifact, then:"
+            echo "adb uninstall com.awslabs.ferretscan   # CI re-signs each build"
+            echo "adb install $(basename "$APK_PATH")"
+            echo '```'
+            echo
+            echo "Signals only appear once the app RUNS — install it, use it, then"
+            echo "check the TelemetryDeck dashboard in test mode."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The APK contains the App ID when telemetry is on — that is what shipping
+      # telemetry means, and aapt2 extracts it from any build. Anyone with repo read
+      # access can download this, which is no worse than the shipped app, but worth
+      # knowing before widening artifact access.
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: FerretScan-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
