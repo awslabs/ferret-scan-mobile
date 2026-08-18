@@ -357,7 +357,6 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
     val clean = state.cleanFiles
     val high = state.filesWithHigh
     val otherFindings = state.filesWithFindingsNoHigh
-    val withHits = state.filesWithHits
     val skipped = state.skipped
     // Theme colors resolved in composable scope for the Canvas-free segments.
     val highColor = Confidence.HIGH.color
