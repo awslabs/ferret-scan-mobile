@@ -23,6 +23,6 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device.</string>
 	<key>TelemetryDeckAppID</key>
-	<string>$(TELEMETRY_DECK_APP_ID)</string>
+	<string>$(TELEMETRY_DECK_APP_ID_MACOS)</string>
 </dict>
 </plist>
