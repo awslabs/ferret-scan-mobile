@@ -1,0 +1,60 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# macOS build pipeline for ferret-scan.
+#
+#   make -f Makefile.macos all        # framework + app, launch it
+#   make -f Makefile.macos framework  # just gomobile bind -> build-macos/Mobile.xcframework
+#   make -f Makefile.macos app       # generate project + build the app
+#   make -f Makefile.macos test      # run the macOS unit tests (engine runs natively)
+#   make -f Makefile.macos run       # build + open the app
+#   make -f Makefile.macos clean
+#
+# Prerequisites are the same as Makefile.ios (Xcode, xcodegen, pinned
+# gomobile/gobind — see that file's header). No Simulator is involved: the app
+# and its tests build and run directly on this Mac, which also makes the Mac
+# test bundle the permanent canary for the GOOS=ios+macos-tag build quirk
+# (docs/macos-design.md §3).
+
+BUNDLE_ID := com.awslabs.ferretscan.mac
+FRAMEWORK := build-macos/Mobile.xcframework
+APP := ios/DerivedData/Build/Products/Debug/FerretScanMac.app
+
+.PHONY: all verify framework project app test run clean
+
+all: run
+
+# 0. Same integrity gate as iOS: the engine pin is go.mod + go.sum.
+verify:
+	go mod verify
+	go vet ./mobile-shared/
+
+# 1. Bind mobile-shared/ -> macOS XCFramework. MACOS_MIN must stay in sync
+#    with FerretScanMac's deploymentTarget in ios/project.yml.
+framework: verify
+	./scripts/bind.sh macos
+	@echo "==> Built $(FRAMEWORK)"
+
+# 2. Regenerate the Xcode project (shared with the iOS targets).
+project: verify
+	cd ios && xcodegen generate
+
+# 3. Build the app.
+app: framework project
+	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScanMac \
+		-configuration Debug -destination 'platform=macOS' \
+		-derivedDataPath ios/DerivedData build
+
+# Run the macOS unit tests (executes the Go engine natively on this Mac).
+test: framework project
+	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScanMac \
+		-configuration Debug -destination 'platform=macOS' \
+		-derivedDataPath ios/DerivedData test
+
+# 4. Launch the built app.
+run: app
+	open "$(APP)"
+	@echo "==> Launched Ferret Scan for Mac."
+
+clean:
+	rm -rf $(FRAMEWORK) ios/DerivedData ios/FerretScan.xcodeproj
