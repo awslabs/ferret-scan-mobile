@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Sandbox on in every channel (docs/macos-design.md §6): the
+	     NSOpenPanel/NSSavePanel powerbox grants exactly what the user picks,
+	     OS-enforcing the app's no-standing-access privacy model. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Read-only suffices: scans never modify user files; report exports go
+	     through NSSavePanel, which grants its own per-file write. -->
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<!-- "Remember last folder" (opt-in, default off) persists the grant as an
+	     app-scoped security bookmark. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- NOTE deliberately ABSENT: com.apple.security.network.client. A
+	     telemetry-dormant build has no network entitlement at all, making SPEC
+	     §7.1 ("never send anything off-device") OS-enforced — structurally
+	     stronger than iOS. The telemetry-enabled release lane adds it back
+	     alongside the injected TELEMETRY_DECK_APP_ID. -->
+</dict>
+</plist>

@@ -555,7 +555,7 @@ final class FindingVerifierTests: XCTestCase {
     // MARK: - Coherence guard (reason must not contradict the judgment)
 
     func testCoherenceGuardDropsContradictoryDownRank() throws {
-        guard #available(iOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
+        guard #available(iOS 26.0, macOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
         // The exact screenshot bug: judged likelyTest (would lower to Low) but the
         // reason argues the value is a REAL SSN. Must fall back to .unsure (no change).
         let reason = "This is a US SSN with a 9-digit format, and the scanner's checks confirm its authenticity and normal usage."
@@ -563,7 +563,7 @@ final class FindingVerifierTests: XCTestCase {
     }
 
     func testCoherenceGuardDropsContradictoryUpRank() throws {
-        guard #available(iOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
+        guard #available(iOS 26.0, macOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
         // Judged highRisk (would raise) but the reason says it's placeholder/test.
         XCTAssertEqual(
             FoundationModelsVerifier.coherentAssessment(.highRisk, reason: "This looks like example/placeholder test data."),
@@ -571,7 +571,7 @@ final class FindingVerifierTests: XCTestCase {
     }
 
     func testCoherenceGuardKeepsConsistentJudgments() throws {
-        guard #available(iOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
+        guard #available(iOS 26.0, macOS 26.0, *) else { throw XCTSkip("guard lives on the iOS 26 verifier") }
         // likelyTest with a test-consistent reason is kept.
         XCTAssertEqual(
             FoundationModelsVerifier.coherentAssessment(.likelyTest, reason: "Classic 000-00-0000 placeholder, not a real value."),
@@ -588,7 +588,7 @@ final class FindingVerifierTests: XCTestCase {
     }
 
     func testSanitizeStripsNewlinesAndControlCharsAndCaps() throws {
-        guard #available(iOS 26.0, *) else {
+        guard #available(iOS 26.0, macOS 26.0, *) else {
             throw XCTSkip("sanitize lives on the iOS 26 verifier")
         }
         // Newlines/control chars gone so a value can't forge list items/markers.
@@ -607,7 +607,7 @@ final class FindingVerifierTests: XCTestCase {
     /// became "standardcards"), which the model then misread as a bogus word (the
     /// literal source of the nonsense "the word 'ards'" verdict reason).
     func testSanitizeReplacesNewlinesWithSpaceNotGluingTokens() throws {
-        guard #available(iOS 26.0, *) else {
+        guard #available(iOS 26.0, macOS 26.0, *) else {
             throw XCTSkip("sanitize lives on the iOS 26 verifier")
         }
         let across = "standard\ncards"

@@ -1,0 +1,182 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+import AppKit
+
+/// Routes menu-bar commands and Dock-menu actions into the UI — the Mac analog
+/// of iOS's ShortcutRouter (whose `pending`-then-consume shape it reuses).
+final class MacActionRouter: ObservableObject {
+    static let shared = MacActionRouter()
+
+    enum Action: String {
+        case scanFolder, scanPhotos, scanLastFolder
+        case rescan, refreshFileList, exportReport
+        case openDashboard, openAllFindings, openInsights, openHome, openScan
+    }
+
+    @Published var pending: Action?
+}
+
+/// App delegate: Dock menu (the Quick Actions analog) + terminate-time privacy
+/// cleanup (clipboard + scratch best-effort; the launch reapers are the real
+/// backstop for a crash).
+final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: MacActionRouter.Action, at index: Int? = nil) {
+            let item = NSMenuItem(title: title, action: #selector(dockAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action.rawValue
+            if let index { menu.insertItem(item, at: index) } else { menu.addItem(item) }
+        }
+        add("Scan a Folder", .scanFolder)
+        add("Scan Photos", .scanPhotos)
+        add("Dashboard", .openDashboard)
+        add("Insights", .openInsights)
+        // Exactly the iOS Quick Action rule: shown at slot 0 only when the
+        // opt-in is on AND a bookmark is actually stored.
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: ScanSettings.Keys.rememberFolder),
+           defaults.data(forKey: ScanSettings.Keys.folderBookmark) != nil {
+            add("Scan Last Folder", .scanLastFolder, at: 0)
+        }
+        return menu
+    }
+
+    @objc private func dockAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let action = MacActionRouter.Action(rawValue: raw) else { return }
+        MacActionRouter.shared.pending = action
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Clipboard: the in-process expiry timer dies with us — clear a
+        // still-matching copy on the way out (docs/macos-design.md §5.3).
+        SecureClipboard.clearOnTerminate()
+        // Scratch: best-effort sweep; the launch reaper covers a hard kill.
+        ScanViewModel.purgeScratch()
+    }
+}
+
+@main
+struct FerretScanMacApp: App {
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+
+    // Shared state owned at the App level so the main window AND the Dashboard /
+    // All Findings windows observe the same scan results and history — the Mac
+    // analog of RootTabView's ownership.
+    @StateObject private var settings = ScanSettings()
+    @StateObject private var vm = ScanViewModel()
+    @StateObject private var insightsStore = InsightsStore()
+
+    init() {
+        // Same launch sequence as iOS (FerretScanApp.init), Mac-adjusted:
+        Telemetry.configure()
+        Telemetry.send(.appLaunched, [
+            .flag(.firstLaunch, Telemetry.markFirstLaunchIfNeeded()),
+            .choice(.aiCapability(.init(AIVerifier.capability))),
+            .choice(.detectorsEnabled(Telemetry.detectorsEnabledBucket())),
+        ])
+        // Purge scratch/report leftovers from a prior crash/kill.
+        ScanViewModel.purgeScratch()
+        ScanViewModel.purgeLeftoverReports()
+        // Clipboard launch reaper: clear (or re-arm) a copy a dead process left
+        // pending — the pasteboard analog of the scratch reaper above.
+        SecureClipboard.reapAtLaunch()
+        // Reminder (default on, like iOS). Badge does NOT need this permission
+        // on macOS (NSDockTile), only the reminder notification does.
+        let defaults = UserDefaults.standard
+        let enabled = defaults.object(forKey: ScanSettings.Keys.reminderEnabled) as? Bool ?? true
+        if enabled {
+            NotificationManager.requestPermission()
+            let days = (defaults.object(forKey: ScanSettings.Keys.reminderDays) as? Int) ?? 14
+            let lastScan = defaults.object(forKey: ScanSettings.Keys.lastScanDate) as? Date
+            NotificationManager.scheduleReminderIfNeeded(lastScanDate: lastScan, intervalDays: days)
+        }
+        // DEBUG preview hook: -theme <system|light|dark> presets appearance.
+        if let t = LaunchOptions.theme {
+            UserDefaults.standard.set(t, forKey: ScanSettings.Keys.theme)
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            MacRootView(settings: settings, vm: vm, insightsStore: insightsStore)
+                .frame(minWidth: 900, minHeight: 600)
+        }
+        .commands { MacCommands() }
+
+        // Dashboard and All Findings are real windows (docs/macos-design.md §4
+        // §2.5/§2.11): long-lived browse surfaces, not modal sheets. Their
+        // toolbar "Done" dismisses the window. Both can render revealed values,
+        // so both carry the window capture exclusion.
+        Window("Dashboard", id: MacWindowID.dashboard) {
+            DashboardView(vm: vm, coverageCaveat: settings.coverageCaveat)
+                .macWindowPrivacy()
+        }
+        .defaultSize(width: 660, height: 760)
+
+        Window("All Findings", id: MacWindowID.allFindings) {
+            AllFindingsView(vm: vm)
+                .macWindowPrivacy()
+        }
+        .defaultSize(width: 760, height: 820)
+
+        // The standard macOS Settings scene (⌘,). The iOS "silent re-scan on
+        // Settings dismissal" trigger has no dismissal moment here — MacRootView
+        // debounces settings changes instead.
+        Settings {
+            SettingsView(settings: settings, currentFolder: vm.folder)
+                .frame(minWidth: 560, minHeight: 620)
+        }
+    }
+}
+
+/// Window scene identifiers (openWindow targets).
+enum MacWindowID {
+    static let dashboard = "dashboard"
+    static let allFindings = "allFindings"
+}
+
+/// The menu-bar command set — every entry funnels into the same ScanIntent /
+/// router vocabulary the rest of the app already speaks. Shortcuts follow the
+/// design's keyboard map (§4 §2.0): ⌘O folder, ⇧⌘O photos, ⌘R rescan, ⌥⌘R
+/// refresh (DISTINCT actions), ⇧⌘E export (not ⌘E — "Use Selection for Find"),
+/// ⌘D dashboard, ⇧⌘F all findings, ⌘1/2/3 sections.
+struct MacCommands: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Scan a Folder…") { send(.scanFolder) }
+                .keyboardShortcut("o", modifiers: .command)
+            Button("Scan Photos…") { send(.scanPhotos) }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Divider()
+            Button("Rescan") { send(.rescan) }
+                .keyboardShortcut("r", modifiers: .command)
+            Button("Refresh File List") { send(.refreshFileList) }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+            Divider()
+            Button("Export Report…") { send(.exportReport) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Button("Home") { send(.openHome) }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("Scan") { send(.openScan) }
+                .keyboardShortcut("2", modifiers: .command)
+            Button("Insights") { send(.openInsights) }
+                .keyboardShortcut("3", modifiers: .command)
+            Divider()
+            Button("Dashboard") { send(.openDashboard) }
+                .keyboardShortcut("d", modifiers: .command)
+            Button("All Findings") { send(.openAllFindings) }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+        }
+    }
+
+    private func send(_ action: MacActionRouter.Action) {
+        MacActionRouter.shared.pending = action
+    }
+}

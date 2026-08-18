@@ -126,9 +126,9 @@ struct AllFindingsView: View {
                 }
             }
             .navigationTitle("All Findings")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .ferretLeading) {
                     if !flat.isEmpty {
                         Text(resultsMode == .findings
                              ? pluralized(narrowedFindings.count, "finding")
@@ -137,7 +137,7 @@ struct AllFindingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .ferretTrailing) {
                     if resultsMode == .findings && !revealableItems.isEmpty {
                         Button {
                             if allRevealed { hideAll() } else { revealAll() }
@@ -148,7 +148,7 @@ struct AllFindingsView: View {
                         .accessibilityIdentifier("RevealAll")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .ferretTrailing) {
                     if resultsMode == .findings {
                         Menu {
                             Picker("Group by", selection: $group) {
@@ -187,6 +187,13 @@ struct AllFindingsView: View {
         // and re-masked), forget our reveal tracking so rows re-mask in the UI too.
         .onChange(of: scenePhase) { phase in
             if phase != .active { revealedIDs.removeAll(); materializedPaths.removeAll() }
+        }
+        // Same cleanup keyed to the VM's authoritative flag: on macOS scenePhase
+        // does not reliably fire on app deactivate, but AppLifecycle flips
+        // sceneActive (and re-masks the store) — without this the rows would sit
+        // on a "revealing…" spinner instead of returning to masked.
+        .onChange(of: vm.sceneActive) { active in
+            if !active { revealedIDs.removeAll(); materializedPaths.removeAll() }
         }
     }
 
@@ -257,7 +264,7 @@ struct AllFindingsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ferretListStyle()
     }
 
     // MARK: - Files List
@@ -288,7 +295,7 @@ struct AllFindingsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ferretListStyle()
     }
 
     /// One file row's content (name + finding tally). Extracted so it can be used
@@ -359,6 +366,25 @@ struct AllFindingsView: View {
             externalExpanded: Binding(
                 get: { expandedIDs.contains(item.id) },
                 set: { if $0 { expandedIDs.insert(item.id) } else { expandedIDs.remove(item.id) } }))
+            // Wire the (previously dormant) type/verdict filter chips from a row
+            // context menu — the pointer-native way to say "show me only these"
+            // (parity convergence with Android's Dashboard deep-link filters).
+            .contextMenu {
+                Button {
+                    filterType = item.finding.type
+                } label: {
+                    Label("Filter by \(item.finding.typeTitle)",
+                          systemImage: "line.3.horizontal.decrease.circle")
+                }
+                if !item.finding.verdictLabel.isEmpty {
+                    Button {
+                        filterVerdict = item.finding.verdict
+                    } label: {
+                        Label("Filter by “\(item.finding.verdictLabel)”",
+                              systemImage: "checkmark.shield")
+                    }
+                }
+            }
     }
 
     /// The top-of-list "Double-check revealed with AI" control — runs the on-device

@@ -17,6 +17,11 @@ private enum DashboardDest: Hashable {
     // so the file rows (which used to push a raw String) were inert. Carrying the
     // path as a DashboardDest case keeps every push the same type as the binding.
     case fileDetail(String)
+    // A file's detail scrolled to (and expanded on) ONE finding — used by the
+    // per-type findings drill-down so tapping a finding lands on that exact
+    // finding, not the top of the file (the FileFindingsView.focusFindingID
+    // mechanism, previously dormant; shipped Android behavior).
+    case fileDetailFocused(path: String, focus: String)
 }
 
 struct DashboardView: View {
@@ -55,12 +60,12 @@ struct DashboardView: View {
                 .padding()
             }
             .scrollIndicators(.hidden)
-            .background(Color(.systemGroupedBackground))
+            .background(Color.ferretGroupedBackground)
             .navigationTitle("Dashboard")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .toolbar {
                 if vm.hasScanned {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .ferretLeading) {
                         Button {
                             showingExportChooser = true
                         } label: {
@@ -69,7 +74,7 @@ struct DashboardView: View {
                     }
                 }
                 if vm.hasScanned {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .ferretTrailing) {
                         Button(role: .destructive) {
                             showResetConfirmation = true
                         } label: {
@@ -128,6 +133,8 @@ struct DashboardView: View {
             DrillDownTypeFindingsList(title: Finding.title(forType: type), type: type, vm: vm)
         case .fileDetail(let path):
             FileFindingsView(path: path, vm: vm)
+        case .fileDetailFocused(let path, let focus):
+            FileFindingsView(path: path, vm: vm, focusFindingID: focus)
         }
     }
 
@@ -138,7 +145,7 @@ struct DashboardView: View {
             ZStack {
                 Circle()
                     .trim(from: 0, to: 0.75)
-                    .stroke(Color(.systemGray5), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                    .stroke(Color.ferretGray5, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                     .rotationEffect(.degrees(135))
 
                 Circle()
@@ -260,7 +267,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -307,7 +314,7 @@ struct DashboardView: View {
                             .onTapGesture { navPath.append(.cleanFiles) }
                     }
                     if vm.skipped > 0 {
-                        Rectangle().fill(Color(.systemGray4))
+                        Rectangle().fill(Color.ferretGray4)
                             .frame(width: CGFloat(vm.skipped) / CGFloat(total) * w)
                     }
                 }
@@ -331,14 +338,14 @@ struct DashboardView: View {
                     legendDot(color: .green, label: "\(cleanFiles) clean")
                 }.buttonStyle(.plain)
                 if vm.skipped > 0 {
-                    legendDot(color: Color(.systemGray4), label: "\(vm.skipped) skipped")
+                    legendDot(color: Color.ferretGray4, label: "\(vm.skipped) skipped")
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Color.ferretCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
@@ -430,9 +437,9 @@ private struct DrillDownFileList: View {
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ferretTrailing) {
                 Menu {
                     Picker("Sort", selection: $sort) {
                         ForEach(FileSort.allCases, id: \.self) { s in
@@ -498,7 +505,8 @@ private struct DrillDownTypeFindingsList: View {
             // files with the same-shape finding on the same line would collide and
             // SwiftUI would drop/mis-tap rows.
             ForEach(allFindings, id: \.id) { entry in
-                NavigationLink(value: DashboardDest.fileDetail(entry.filePath)) {
+                NavigationLink(value: DashboardDest.fileDetailFocused(path: entry.filePath,
+                                                                      focus: entry.id)) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.fileName)
@@ -524,9 +532,9 @@ private struct DrillDownTypeFindingsList: View {
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ferretTrailing) {
                 Menu {
                     Picker("Sort", selection: $sort) {
                         ForEach(TypeFindingSort.allCases, id: \.self) { s in

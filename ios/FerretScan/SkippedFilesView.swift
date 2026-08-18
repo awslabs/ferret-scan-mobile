@@ -60,11 +60,11 @@ struct SkippedFilesView: View {
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .ferretListStyle()
                 }
             }
             .navigationTitle("Skipped Files")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

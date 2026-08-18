@@ -1,0 +1,223 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import SwiftUI
+import AppKit
+import WidgetKit
+
+/// The Mac shell: a NavigationSplitView sidebar (Home / Scan / Insights) over
+/// the same shared state the iOS tab shell owns. Also the home of the
+/// cross-cutting behaviors ContentView hosts on iOS — post-scan side effects
+/// (Insights record, badge, widget, reminder), the Dashboard auto-open policy
+/// (window brings-forward, never steals focus from another app), the
+/// debounced silent settings-change rescan, and appearance application.
+struct MacRootView: View {
+    @ObservedObject var settings: ScanSettings
+    @ObservedObject var vm: ScanViewModel
+    @ObservedObject var insightsStore: InsightsStore
+    @ObservedObject private var router = MacActionRouter.shared
+
+    @State private var selectedTab: AppTab = .home
+    @State private var scanIntent: ScanIntent?
+    /// Armed only by user-initiated content scans (Scan section / menu / Dock) —
+    /// the Dashboard window opens once when that scan completes; silent rescans
+    /// never arm it (exact iOS `autoShowDashboardOnScan` semantics).
+    @State private var autoShowDashboardOnScan = false
+    /// InsightsStore.resetGeneration captured when the current scan began, so a
+    /// mid-scan "Clear History" suppresses recording it.
+    @State private var scanStartResetGeneration = 0
+    /// Debounce task for the silent settings-change rescan.
+    @State private var settingsRescanTask: Task<Void, Never>?
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: sidebarSelection) {
+                Label("Home", systemImage: "house.fill").tag(AppTab.home)
+                Label("Scan", systemImage: "magnifyingglass").tag(AppTab.scan)
+                Label("Insights", systemImage: "chart.line.uptrend.xyaxis").tag(AppTab.insights)
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
+        } detail: {
+            switch selectedTab {
+            case .home:
+                HomeView(settings: settings, vm: vm, insightsStore: insightsStore,
+                         selectedTab: $selectedTab, scanIntent: $scanIntent)
+            case .scan:
+                MacScanView(settings: settings, vm: vm, insightsStore: insightsStore,
+                            scanIntent: $scanIntent,
+                            autoShowDashboardOnScan: $autoShowDashboardOnScan)
+            case .insights:
+                InsightsView(store: insightsStore, embedInNavigationStack: true)
+            }
+        }
+        .macWindowPrivacy()
+        .onAppear { onLaunch() }
+        .onChange(of: router.pending) { _ in consumeRouterAction() }
+        // Appearance: one property replaces the whole iOS WindowStyleApplier —
+        // NSApp.appearance is process-wide (all windows, sheets, panels, and
+        // windows created later) and nil reverts to System cleanly.
+        .onChange(of: settings.theme) { _ in applyAppearance() }
+        // The iOS "silent re-scan on Settings dismissal": the Mac Settings scene
+        // has no dismissal moment, so a 750ms-debounced change of any
+        // scan-affecting setting triggers the same silent re-find + re-detect
+        // (never arming the dashboard auto-open). SPEC §5 divergence register.
+        .onChange(of: settings.recursive) { _ in scheduleSilentRescan() }
+        .onChange(of: settings.includeHidden) { _ in scheduleSilentRescan() }
+        .onChange(of: settings.hideLowConfidence) { _ in scheduleSilentRescan() }
+        .onChange(of: settings.disabledChecks) { _ in scheduleSilentRescan() }
+        // Post-scan side effects — the Mac home of ContentView's
+        // onChange(vm.isDetecting) block, kept behavior-identical.
+        .onChange(of: vm.isDetecting) { detecting in
+            if detecting {
+                scanStartResetGeneration = insightsStore.resetGeneration
+                return
+            }
+            handleScanCompleted()
+        }
+    }
+
+    /// List(selection:) wants an Optional; the shell never actually clears it.
+    private var sidebarSelection: Binding<AppTab?> {
+        Binding(get: { selectedTab }, set: { if let v = $0 { selectedTab = v } })
+    }
+
+    // MARK: - Launch
+
+    private func onLaunch() {
+        applyAppearance()
+        vm.insightsStore = insightsStore
+        // Seed a demo folder for previews/UI tests (DEBUG only), else restore a
+        // remembered folder (opt-in, default off) — RootTabView.onAppear parity.
+        if !vm.hasFolder, let demo = LaunchOptions.seedDemoFolder ?? LaunchOptions.demoFolder {
+            applySettingsToVM()
+            vm.selectFolder(demo)
+        } else if !vm.hasFolder, let restored = settings.resolveBookmark() {
+            applySettingsToVM()
+            vm.selectFolder(restored)
+        }
+        consumeRouterAction()
+        // DEBUG launch hooks: jump straight to a section for screenshots/tests.
+        if LaunchOptions.openInsights { selectedTab = .insights }
+        else if LaunchOptions.openDashboard { selectedTab = .scan; scanIntent = .openDashboard }
+        else if LaunchOptions.seedPhotos { selectedTab = .scan; scanIntent = .pickPhotos }
+        else if LaunchOptions.startOnScanTab { selectedTab = .scan }
+    }
+
+    private func applyAppearance() {
+        switch settings.theme {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    // MARK: - Router (menu bar / Dock menu)
+
+    private func consumeRouterAction() {
+        guard let action = router.pending else { return }
+        switch action {
+        case .scanFolder:
+            selectedTab = .scan; scanIntent = .pickFolder
+        case .scanPhotos:
+            selectedTab = .scan; scanIntent = .pickPhotos
+        case .scanLastFolder:
+            selectedTab = .scan; scanIntent = .rescanLastFolder
+        case .rescan:
+            // Rescan = re-run detection over the found documents (arms the
+            // dashboard, like the results-bar Rescan).
+            guard vm.hasFolder, !vm.documents.isEmpty else { break }
+            autoShowDashboardOnScan = true
+            applySettingsToVM()
+            vm.scanContents()
+        case .refreshFileList:
+            // Refresh = re-enumerate the folder (+ re-detect if already
+            // scanned) — DISTINCT from Rescan, matching SPEC §2.8's two actions.
+            guard vm.hasFolder else { break }
+            applySettingsToVM()
+            vm.scan(thenScanContents: vm.hasScanned)
+        case .exportReport:
+            guard vm.hasScanned else { break }
+            selectedTab = .scan
+            NotificationCenter.default.post(name: .macExportRequested, object: nil)
+        case .openDashboard:
+            selectedTab = .scan; scanIntent = .openDashboard
+        case .openAllFindings:
+            openWindow(id: MacWindowID.allFindings)
+        case .openInsights:
+            selectedTab = .insights
+        case .openHome:
+            selectedTab = .home
+        case .openScan:
+            selectedTab = .scan
+        }
+        router.pending = nil
+    }
+
+    // MARK: - Silent settings rescan (debounced)
+
+    private func scheduleSilentRescan() {
+        settingsRescanTask?.cancel()
+        guard vm.hasScanned else { return }
+        settingsRescanTask = Task {
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            guard !Task.isCancelled else { return }
+            applySettingsToVM()
+            // Re-find + re-detect so subfolder/hidden changes are reflected too.
+            // Never arms autoShowDashboardOnScan — silent, like the iOS
+            // Settings-sheet dismissal path.
+            vm.scan(thenScanContents: true)
+        }
+    }
+
+    private func applySettingsToVM() {
+        vm.applySettings(recursive: settings.recursive,
+                         includeHidden: settings.includeHidden,
+                         checks: settings.enabledChecks,
+                         hideLowConfidence: settings.hideLowConfidence,
+                         allDetectorsDisabled: settings.allDetectorsDisabled)
+    }
+
+    // MARK: - Post-scan side effects (iOS ContentView parity)
+
+    private func handleScanCompleted() {
+        // Record into Insights unless history was cleared mid-scan or the user
+        // opted out (preventive — nothing written, not written-then-deleted).
+        if vm.hasScanned, settings.saveScanHistory, let folder = vm.folder,
+           insightsStore.resetGeneration == scanStartResetGeneration {
+            insightsStore.recordScan(
+                folderPath: folder.path,
+                folderName: vm.folderName,
+                totalFiles: vm.documents.count,
+                findingsByPath: vm.findingsByPath)
+        }
+        // Dock badge = current exposure (same number as Home's Overall card and
+        // the widget; NSDockTile — no notification permission involved).
+        NotificationManager.setBadge(insightsStore.currentExposure.total)
+        // Widget snapshot + timeline reload (aggregates only).
+        WidgetData.write(insightsStore.makeWidgetData())
+        WidgetCenter.shared.reloadAllTimelines()
+        settings.lastScanDate = Date()
+        if settings.reminderEnabled {
+            NotificationManager.scheduleReminderIfNeeded(
+                lastScanDate: settings.lastScanDate,
+                intervalDays: settings.reminderDays)
+        }
+        // Dashboard auto-open, Mac-tempered (design §4 §2.11): a user-initiated
+        // scan OPENS (or brings forward) the Dashboard window once; openWindow
+        // never steals focus from another app; silent rescans never arm this.
+        if vm.hasScanned && autoShowDashboardOnScan && !LaunchOptions.noAutoDashboard {
+            openWindow(id: MacWindowID.dashboard)
+        }
+        autoShowDashboardOnScan = false
+        if LaunchOptions.openDashboard { openWindow(id: MacWindowID.dashboard) }
+        if LaunchOptions.openAllFindings { openWindow(id: MacWindowID.allFindings) }
+    }
+}
+
+extension Notification.Name {
+    /// Posted by the router when the Export Report menu command fires; the Scan
+    /// surface (which owns the export chooser UI) listens.
+    static let macExportRequested = Notification.Name("com.awslabs.ferretscan.macExportRequested")
+}
