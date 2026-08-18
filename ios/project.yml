@@ -214,8 +214,9 @@ targets:
         CFBundleDisplayName: Ferret Scan
         # Photo OCR via the Photos-library picker (secondary source on macOS).
         NSPhotoLibraryUsageDescription: "Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device."
-        # Same dormant-by-default telemetry gate as iOS (empty unless injected).
-        TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID)"
+        # macOS is its OWN TelemetryDeck app (separate App ID from iOS), so it
+        # reads a DISTINCT build var. Dormant-by-default (empty unless injected).
+        TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID_MACOS)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.awslabs.ferretscan.mac

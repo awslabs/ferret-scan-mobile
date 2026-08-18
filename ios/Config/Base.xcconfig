@@ -10,8 +10,15 @@
 // is never committed, so the App ID never leaves your local settings. CI /
 // release builds inject the ID via `xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>`
 // instead, which overrides this default at build time.
+//
+// iOS and macOS are SEPARATE TelemetryDeck apps (separate free-tier quotas /
+// dashboards), so they use DISTINCT variables and DISTINCT App IDs. The iOS
+// target's Info.plist reads TELEMETRY_DECK_APP_ID; the macOS target reads
+// TELEMETRY_DECK_APP_ID_MACOS. Both default EMPTY here (dormant); each is
+// injected independently (local override or its own CI secret).
 
 TELEMETRY_DECK_APP_ID =
+TELEMETRY_DECK_APP_ID_MACOS =
 
 // Pull in the local, gitignored override if present. The `optional` include
 // means a fresh clone without the file still builds cleanly (dormant).
