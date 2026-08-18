@@ -36,18 +36,22 @@ enum EngineStdoutGuard {
             // Flush buffered stdio so pre-call output isn't dragged into the
             // redirect window (Go writes fd 1 directly; Swift print is buffered).
             fflush(stdout)
+            // Fail SAFE: only redirect if we captured a copy of fd 1 to restore
+            // afterward. If dup() fails (fd exhaustion), skipping the redirect
+            // leaves stdout working (a possible one-time leak) rather than
+            // pointing fd 1 at /dev/null with no way back (silencing stdout for
+            // the whole process). The redirect is defense-in-depth over the real
+            // fix (upstream LogWriter), so degrading to "no redirect" is correct.
             let saved = dup(STDOUT_FILENO)
+            guard saved >= 0 else { return body() }
             let devnull = open("/dev/null", O_WRONLY)
-            if devnull >= 0 {
-                dup2(devnull, STDOUT_FILENO)
-                close(devnull)
-            }
+            guard devnull >= 0 else { close(saved); return body() }
+            dup2(devnull, STDOUT_FILENO)
+            close(devnull)
             defer {
                 fflush(stdout)
-                if saved >= 0 {
-                    dup2(saved, STDOUT_FILENO)
-                    close(saved)
-                }
+                dup2(saved, STDOUT_FILENO)
+                close(saved)
             }
             return body()
         }

@@ -16,6 +16,10 @@ struct MacScanView: View {
     @ObservedObject var insightsStore: InsightsStore
     @Binding var scanIntent: ScanIntent?
     @Binding var autoShowDashboardOnScan: Bool
+    /// Set by the menu-bar / Dock "Export Report" command (possibly from another
+    /// section); consumed here so the chooser shows even when this surface was
+    /// just mounted by the tab switch.
+    @Binding var exportRequested: Bool
 
     @State private var path: [String] = []                 // navigation: doc paths
     @State private var showingSkipped = false
@@ -131,6 +135,7 @@ struct MacScanView: View {
                 default: break
                 }
                 consumeScanIntent()
+                consumeExportRequest()   // a command may have arrived as this surface mounted
             }
             .onChange(of: scanIntent) { _ in consumeScanIntent() }
             .onChange(of: vm.isScanning) { scanning in
@@ -143,9 +148,7 @@ struct MacScanView: View {
                 }
                 if vm.documents.isEmpty { autoShowDashboardOnScan = false }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .macExportRequested)) { _ in
-                if vm.hasScanned { showingExportChooser = true }
-            }
+            .onChange(of: exportRequested) { _ in consumeExportRequest() }
             // Second door into the same folder-pick flow: drop a folder anywhere
             // on the Scan surface. Dropped URLs carry their own sandbox access;
             // selectFolder's security-scope bracketing tolerates both kinds.
@@ -659,6 +662,12 @@ struct MacScanView: View {
         autoShowDashboardOnScan = true
         applySettingsToVM()
         vm.scanContents()
+    }
+
+    private func consumeExportRequest() {
+        guard exportRequested else { return }
+        exportRequested = false
+        if vm.hasScanned { showingExportChooser = true }
     }
 
     private func consumeScanIntent() {

@@ -45,6 +45,41 @@ final class MacLifecycleTests: XCTestCase {
                        "the masked shape must survive so the row still renders")
     }
 
+    /// REGRESSION (the HIGH bug the review caught): screen lock / screensaver /
+    /// sleep / memory pressure must RE-MASK but must NOT clear `sceneActive` —
+    /// those events have no reliably-paired restorer, so clearing the flag would
+    /// wedge Reveal off for the whole session after the user unlocks (no
+    /// didBecomeActive fires when the app never resigned active). Masking is
+    /// broad; the reveal-persist flag follows only genuine deactivation.
+    func testScreenLockRemasksButDoesNotStickSceneActiveFalse() {
+        let vm = ScanViewModel()
+        let revealed = Finding(type: "SSN", validator: "SSN", confidence: .high,
+                               confidenceScore: 95, line: 1, masked: "•••-••-••••",
+                               matchText: "123-45-6789", rationale: "", verdict: "likely_real")
+        vm.findingsByPath["/tmp/x.txt"] = FileFindings(
+            path: "/tmp/x.txt", name: "x.txt", findingCount: 1,
+            high: 1, medium: 0, low: 0, incomplete: false, error: "", findings: [revealed])
+
+        DistributedNotificationCenter.default().post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        // Distributed notifications deliver on the main runloop — let it turn.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        XCTAssertEqual(vm.findingsByPath["/tmp/x.txt"]?.findings.first?.matchText, "",
+                       "screen lock must re-mask revealed values")
+        XCTAssertTrue(vm.sceneActive,
+                      "screen lock must NOT clear sceneActive — no didBecomeActive follows an "
+                      + "unlock while the app stays frontmost, so clearing it would kill Reveal "
+                      + "for the session (the exact regression this split fixes)")
+    }
+
+    func testSleepClearsAndWakeRestoresSceneActive() {
+        let vm = ScanViewModel()
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertFalse(vm.sceneActive, "genuine suspension (sleep) clears the reveal-persist flag")
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertTrue(vm.sceneActive, "wake restores it — sleep↔wake is a paired trigger")
+    }
+
     func testDidBecomeActiveRestoresSceneActiveOnly() {
         let vm = ScanViewModel()
         NotificationCenter.default.post(

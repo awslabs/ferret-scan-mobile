@@ -73,6 +73,8 @@ final class PhotoOCRScanner: ObservableObject {
     /// across repeated open/close cycles (each [weak self] block no-ops after the
     /// scanner is gone, but they'd never be freed — an unbounded leak).
     private var lifecycleObservers: [LifecycleToken] = []
+    // NOTE: `init()` below assigns lifecycleObservers, so keep this stored
+    // property declared before it.
 
     /// Authoritative re-mask trigger, independent of any view's scenePhase (which
     /// only fires for the view that owns it). Revealing photo values and then
@@ -80,17 +82,17 @@ final class PhotoOCRScanner: ObservableObject {
     /// photo screen isn't the active scenePhase responder. `willResignActive` fires
     /// during .inactive, before the snapshot. Mirrors ScanViewModel + PhotoScanCache.
     init() {
-        // Mask triggers via the AppLifecycle platform seam (iOS: the exact
-        // previous willResignActive + memory-warning set; macOS: deactivate,
-        // lock, screensaver, sleep, memory pressure).
+        // Re-mask on the broad privacy set; clear the reveal-persist guard only
+        // on genuine suspension (paired with a restorer) — same split as
+        // ScanViewModel, so lock/screensaver/memory-pressure re-mask photo
+        // reveals without wedging sceneActive false. See AppLifecycle.
         lifecycleObservers = AppLifecycle.observeMaskTriggers { [weak self] in
-            self?.sceneActive = false
             self?.maskAll()
         }
-        // Restore the flag when the app is active again (never un-masks) — the
-        // photo analog of ScanViewModel's didBecomeActive restorer, needed on
-        // macOS where no view-level scenePhase handler reliably restores it.
-        lifecycleObservers.append(AppLifecycle.observeBecameActive { [weak self] in
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneInactive { [weak self] in
+            self?.sceneActive = false
+        })
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneActive { [weak self] in
             self?.sceneActive = true
         })
     }

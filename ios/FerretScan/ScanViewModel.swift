@@ -180,14 +180,19 @@ final class ScanViewModel: ObservableObject {
     private var lifecycleObservers: [LifecycleToken] = []
 
     init() {
-        // Mask triggers come from the AppLifecycle platform seam — on iOS the
-        // exact previous set (willResignActive + memory warning, pinned by
-        // SceneActiveMemoryWarningTests), on macOS the re-derived set (app
-        // deactivate, screen lock, screensaver, sleep, memory pressure — see
-        // docs/macos-design.md §5.1).
+        // Re-mask on the BROAD privacy set (deactivate, and on macOS also screen
+        // lock / screensaver / sleep / memory pressure — docs/macos-design.md
+        // §5.1). Masking is safe to over-trigger.
         lifecycleObservers.append(contentsOf: AppLifecycle.observeMaskTriggers { [weak self] in
-            self?.sceneActive = false
             self?.maskAllRevealed()
+        })
+        // Clear the reveal-persist guard ONLY on genuine suspension that has a
+        // paired restorer (iOS willResign/memory; macOS deactivate/sleep) — see
+        // observeSceneInactive. Kept separate from masking so lock/screensaver/
+        // memory-pressure can re-mask WITHOUT wedging sceneActive false for the
+        // session (the bug the split fixes).
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneInactive { [weak self] in
+            self?.sceneActive = false
         })
 
         // Restore the flag HERE, not only in a view.
@@ -204,7 +209,7 @@ final class ScanViewModel: ObservableObject {
         // Owning recovery in the VM makes it independent of which view (or tab) is
         // rendered, and pairs each clearer with a restorer on the same layer.
         // Pinned by ios/FerretScanTests/SceneActiveMemoryWarningTests.swift.
-        lifecycleObservers.append(AppLifecycle.observeBecameActive { [weak self] in
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneActive { [weak self] in
             // Only the flag: do NOT un-mask anything. Values stay masked until the
             // user explicitly reveals again, which is the privacy contract.
             self?.sceneActive = true
