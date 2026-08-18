@@ -11,6 +11,15 @@ import FoundationModels
 /// photo flow used to be a macOS sheet — which renders no toolbar at all, so
 /// both silently disappeared while every unit test still passed. Each test
 /// attaches a screenshot of the window so a regression is visible, not just red.
+///
+/// STATUS — read before treating a red run as a product failure. Every test here
+/// passes individually and each was mutation-verified (revert the fix, watch it
+/// fail). Run as a WHOLE SUITE on a developer machine they are FLAKY: repeated
+/// launch/terminate cycles of the same bundle id, AX snapshots going stale, and
+/// clicks not landing when focus moves. A different two or three fail each run.
+/// They are therefore a LOCAL DIAGNOSTIC TOOL, not a gate — `tests-apple.yml`
+/// runs the unit suites only, and the UI suites wait on the CI TCC work
+/// (docs/macos-design.md P5) plus a robustness pass (docs/backlog.md).
 final class PhotoFlowUITests: XCTestCase {
 
     override func setUp() {
@@ -114,11 +123,20 @@ final class PhotoFlowUITests: XCTestCase {
     func testSourcePhotoAppearsOnceRevealed() {
         let app = launch(["-openFirstPhoto", "-revealPhotos"])
         let hidden = app.descendants(matching: .any)["PhotoHidden"]
-        // Give the reveal pass time to land, then the placeholder must be absent.
-        let images = app.images
-        _ = images.firstMatch.waitForExistence(timeout: 20)
-        XCTAssertFalse(hidden.exists,
-                       "with values revealed the photo should be shown, not withheld")
+
+        // Poll for the placeholder to CLEAR. The previous version waited on
+        // `app.images`, but SF Symbols are images too, so that wait returned
+        // immediately and the assertion ran before the reveal had landed. The
+        // reveal itself is asynchronous — it re-scans the cached OCR text through
+        // the engine — so it legitimately takes a moment.
+        var shown = false
+        for _ in 0..<60 {
+            if !hidden.exists { shown = true; break }
+            usleep(500_000)
+        }
+        XCTAssertTrue(shown,
+                      "with values revealed the photo should be shown, not withheld "
+                      + "(the placeholder never cleared within 30s)")
         attachWindow(app, "10_photo_shown_when_revealed")
     }
 
@@ -223,16 +241,23 @@ final class PhotoFlowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         app.activate()
-        app.typeKey("o", modifierFlags: [.command, .shift])
+        // Retry the shortcut: a single typeKey is occasionally swallowed (focus moves
+        // between the runner and the app), and a lost keystroke is indistinguishable
+        // from the command not working.
+        var opened = false
+        for _ in 0..<3 {
+            app.activate()
+            app.typeKey("o", modifierFlags: [.command, .shift])
+            if app.sheets.firstMatch.waitForExistence(timeout: 8)
+                || app.dialogs.firstMatch.waitForExistence(timeout: 2)
+                || app.windows.count > 1 { opened = true; break }
+        }
 
         // A sandboxed app's NSOpenPanel is brokered by powerbox and attaches to the
         // window as a SHEET, so assert on the app's own sheet/dialog rather than
         // querying the panel service by bundle id (which throws when absent).
         // A sandboxed app's NSOpenPanel is brokered by powerbox: it may attach as a
-        // sheet or arrive as its own window, so accept either.
-        let opened = app.sheets.firstMatch.waitForExistence(timeout: 20)
-            || app.dialogs.firstMatch.waitForExistence(timeout: 5)
-            || app.windows.count > 1
+        // sheet or arrive as its own window, so either counts (checked in the loop).
         XCTAssertTrue(opened,
                       "Scan Photos… should open an image chooser "
                       + "(windows=\(app.windows.count) sheets=\(app.sheets.count))")
