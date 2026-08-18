@@ -595,6 +595,9 @@ private struct PhotoResultSection: View {
         (scanner.shownByPhoto[photo.id]?.count ?? 0) == photo.findings.findings.count
     }
 
+    /// At least one value in this photo is currently revealed.
+    private var anyShown: Bool { scanner.anyShown(photo) }
+
     /// Pointer-appropriate verb: you click a Mac, you tap a phone.
     private static var openHint: String {
         #if os(macOS)
@@ -609,11 +612,26 @@ private struct PhotoResultSection: View {
             // Tappable photo header: thumbnail + name + finding tally.
             Button(action: onOpen) {
                 HStack(spacing: 12) {
-                    Image(platformImage: photo.image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 52, height: 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    // Same reveal rule as the detail: the thumbnail is a picture of
+                    // the sensitive text, so it stays withheld while values are
+                    // masked. The row's label already identifies which photo it is.
+                    if allShown || anyShown {
+                        Image(platformImage: photo.image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.secondary.opacity(0.12))
+                            .frame(width: 52, height: 52)
+                            .overlay {
+                                Image(systemName: "eye.slash")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityLabel("Photo hidden until values are revealed")
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(photo.label)
                             .font(.subheadline.bold())
@@ -715,11 +733,39 @@ private struct PhotoDetailView: View {
         #endif
     }
 
+    /// Stands in for the source image while values are masked. Deliberately NOT a
+    /// blur of the photo — a blur is still derived from the sensitive pixels; this
+    /// draws nothing from the image at all.
+    private var hiddenImagePlaceholder: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "eye.slash.circle")
+                .font(.system(size: 34))
+                .foregroundStyle(.secondary)
+            Text("Photo hidden")
+                .font(.subheadline.bold())
+                .foregroundStyle(.secondary)
+            Text("This photo shows the sensitive text itself. \(Self.revealHint) Reveal to see it.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 180)
+        .accessibilityIdentifier("PhotoHidden")
+    }
+
     var body: some View {
         detailContainer {
             List {
-                // Zoomable source image, full-bleed at the top of the list.
+                // Zoomable source image, full-bleed at the top of the list —
+                // but ONLY while values are revealed. The photo is a picture OF
+                // the sensitive text, so showing it beside masked rows defeated
+                // the masking entirely: the key/SSN was plainly legible in the
+                // image while its row read "••••". It follows the same reveal
+                // state as the values, so hiding/backgrounding re-hides it too.
                 Section {
+                    if reveal {
                     Image(platformImage: photo.image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -745,6 +791,9 @@ private struct PhotoDetailView: View {
                         .frame(maxHeight: 240)
                         .clipped()
                         #endif
+                    } else {
+                        hiddenImagePlaceholder
+                    }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.ferretGroupedBackground)
@@ -819,6 +868,7 @@ private struct PhotoDetailView: View {
                         Label("Zoom In", systemImage: "plus.magnifyingglass")
                     }
                     .keyboardShortcut("+", modifiers: .command)
+                    .disabled(!reveal)
                     .help("Zoom in on the source image")
                     Button {
                         withAnimation { scale = max(scale - 0.5, 1) }
@@ -826,7 +876,7 @@ private struct PhotoDetailView: View {
                         Label("Zoom Out", systemImage: "minus.magnifyingglass")
                     }
                     .keyboardShortcut("-", modifiers: .command)
-                    .disabled(scale <= 1)
+                    .disabled(!reveal || scale <= 1)
                     .help("Zoom out")
                     Button {
                         withAnimation { scale = 1 }
@@ -834,7 +884,7 @@ private struct PhotoDetailView: View {
                         Label("Actual Size", systemImage: "1.magnifyingglass")
                     }
                     .keyboardShortcut("0", modifiers: .command)
-                    .disabled(scale == 1)
+                    .disabled(!reveal || scale == 1)
                     .help("Reset zoom")
                 }
                 #endif
