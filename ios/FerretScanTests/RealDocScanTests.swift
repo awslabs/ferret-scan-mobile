@@ -31,10 +31,14 @@ final class RealDocScanTests: XCTestCase {
         print("SWIFT-DECODE byType: \(byType)")
 
         // ── Engine-version-dependent counts (NOW IDENTICAL on iOS AND macOS) ──────
-        // 75 (64 HIGH, 10 MEDIUM, 1 LOW) as of ferret-scan
-        // v2.3.1-0.20260812030445-aed06783cae7 (was 78 at v2.3.0 — a measured
-        // PERSON_NAME recall loss from upstream #282's surname allowlist; see git
-        // history of this file for the "Ashley Borden" analysis).
+        // 75 (64 HIGH, 10 MEDIUM, 1 LOW) as of ferret-scan v2.3.2 — a real release
+        // tag, re-measured on the bump from the previous pseudo-version pin
+        // (v2.3.1-0.20260812030445-aed06783cae7) and UNCHANGED by it, on both
+        // platforms. The count was 78 at v2.3.0; the drop is a measured PERSON_NAME
+        // recall loss from upstream #282's surname allowlist, NOT something the bump
+        // to v2.3.2 caused — see the git history of this file for the
+        // "Ashley Borden" analysis. Treat any movement here as an engine-behaviour
+        // change to investigate before adjusting the number.
         //
         // HISTORY — why both platforms now agree at 75. The P0 canary first showed
         // macOS at 68, and it was ROOT-CAUSED (docs/backlog.md, docs/macos-design.md §5.4):
