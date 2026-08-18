@@ -128,12 +128,12 @@ struct FileFindingsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ferretListStyle()
         .navigationTitle(file.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
         .toolbar {
             if !file.findings.isEmpty && canReveal {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .ferretTrailing) {
                     Button {
                         if allRevealed { hideAllInFile() } else { revealAllInFile() }
                     } label: {

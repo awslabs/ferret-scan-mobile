@@ -4,6 +4,10 @@
 import SwiftUI
 import PhotosUI
 import WidgetKit
+#if os(macOS)
+import AppKit
+import UniformTypeIdentifiers
+#endif
 
 /// "Scan Photos" flow: pick images (screenshots, photos of documents), OCR them
 /// on-device, and run the engine's validators over the extracted text.
@@ -58,7 +62,7 @@ struct PhotoScanView: View {
                 }
             }
             .navigationTitle("Scan Photos")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             // Every detector is off → nothing to scan for. Surface it instead of a
             // confusing "no text found" result. (No Settings jump here — Settings is
             // reached from the other tabs; a clear message is enough.)
@@ -70,7 +74,7 @@ struct PhotoScanView: View {
                 Text("All detectors are turned off, so there’s nothing to scan for. Enable at least one detector in Settings.")
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .ferretLeading) {
                     // Overflow menu, parity with the folder scan's ellipsis menu:
                     // Export the results and Reset the scan. Only shown once a scan
                     // has been attempted (nothing to act on before that).
@@ -173,11 +177,11 @@ struct PhotoScanView: View {
                 // returns here to the photo results so the user can scan more.
                 if !scanner.results.isEmpty { showingDashboard = true }
             }
-            .fullScreenCover(isPresented: $showingDashboard) {
+            .ferretFullScreenCover(isPresented: $showingDashboard) {
                 DashboardView(vm: dashboardVM)
             }
             .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
-            .fullScreenCover(item: $viewingPhoto) { photo in
+            .ferretFullScreenCover(item: $viewingPhoto) { photo in
                 PhotoDetailView(photo: photo, scanner: scanner)
             }
             .onChange(of: scenePhase) { phase in
@@ -192,13 +196,16 @@ struct PhotoScanView: View {
                 // Leaving the photo scan: drop revealed raw values from memory.
                 scanner.maskAll()
             }
+            #if os(iOS)
             .overlay {
                 // Screen-capture / app-switcher protection: this sheet sits ABOVE
                 // ContentView's blur, so it needs its own opaque cover when the app
                 // leaves the foreground (the moment iOS snapshots for the switcher).
+                // macOS has no switcher snapshot — its protections are the
+                // AppLifecycle re-mask + NSWindow.sharingType (design §5.2).
                 if scenePhase != .active {
                     ZStack {
-                        Color(.systemBackground)
+                        Color.ferretBackground
                         Image(systemName: "photo.badge.magnifyingglass")
                             .font(.system(size: 48))
                             .foregroundStyle(.secondary)
@@ -206,6 +213,7 @@ struct PhotoScanView: View {
                     .ignoresSafeArea()
                 }
             }
+            #endif
         }
     }
 
@@ -242,21 +250,95 @@ struct PhotoScanView: View {
                 .foregroundStyle(.tint)
             Text("Scan photos for sensitive data")
                 .font(.headline)
+            #if os(macOS)
+            Text("Screenshots and photos of documents often contain sensitive text — bank details, ID numbers, one-time login codes. Text is read on your device and never leaves your Mac.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            #else
             Text("Screenshots and photos of documents often contain sensitive text — bank details, ID numbers, one-time login codes. Text is read on your device and never leaves your phone.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
+            #endif
 
+            #if os(macOS)
+            // Mac-native primary inputs (design §4 §2.3.1): screenshots live on
+            // the Desktop as FILES, so the open panel + drag-and-drop lead;
+            // the Photos-library picker stays as the secondary source. All
+            // three are doors into the same OCR→scan pipeline.
+            VStack(spacing: 12) {
+                Button {
+                    chooseImageFiles()
+                } label: {
+                    Label("Choose Image Files…", systemImage: "folder.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                PhotosPicker(selection: $pickedItems, maxSelectionCount: 100,
+                             selectionBehavior: .ordered, matching: .images) {
+                    Label("Choose from Photos", systemImage: "photo.on.rectangle.angled")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+
+                Text("…or drop images here")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            #else
             PhotosPicker(selection: $pickedItems, maxSelectionCount: 100,
                          selectionBehavior: .ordered, matching: .images) {
                 Label("Choose Photos", systemImage: "photo.on.rectangle.angled")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        .dropDestination(for: URL.self) { urls, _ in
+            let images = urls.filter { isImageFile($0) }
+            guard !images.isEmpty else { return false }
+            configureAndScan(fileURLs: images)
+            return true
+        }
+        #endif
     }
+
+    #if os(macOS)
+    /// NSOpenPanel restricted to image types — the powerbox grants exactly the
+    /// files chosen, preserving the no-standing-access model.
+    private func chooseImageFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        panel.begin { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            configureAndScan(fileURLs: panel.urls)
+        }
+    }
+
+    private func configureAndScan(fileURLs: [URL]) {
+        scanner.insightsStore = insightsStore
+        scanner.configure(checks: settings.enabledChecks,
+                          hideLowConfidence: settings.hideLowConfidence,
+                          allDetectorsDisabled: settings.allDetectorsDisabled)
+        scanner.scan(fileURLs: fileURLs)
+    }
+
+    private func isImageFile(_ url: URL) -> Bool {
+        guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType else {
+            return false
+        }
+        return type.conforms(to: .image)
+    }
+    #endif
 
     private var scanningState: some View {
         VStack(spacing: 16) {
@@ -335,7 +417,7 @@ struct PhotoScanView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ferretListStyle()
     }
 }
 
@@ -358,7 +440,7 @@ private struct PhotoResultSection: View {
             // Tappable photo header: thumbnail + name + finding tally.
             Button(action: onOpen) {
                 HStack(spacing: 12) {
-                    Image(uiImage: photo.image)
+                    Image(platformImage: photo.image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: 52, height: 52)
@@ -443,7 +525,7 @@ private struct PhotoDetailView: View {
             List {
                 // Zoomable source image, full-bleed at the top of the list.
                 Section {
-                    Image(uiImage: photo.image)
+                    Image(platformImage: photo.image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .scaleEffect(scale)
@@ -453,7 +535,7 @@ private struct PhotoDetailView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .listRowInsets(EdgeInsets())
-                .listRowBackground(Color(.systemGroupedBackground))
+                .listRowBackground(Color.ferretGroupedBackground)
 
                 // On-device AI second opinion, at the TOP (above the findings) to
                 // match the folder detail's layout. Offered only once values are
@@ -485,9 +567,9 @@ private struct PhotoDetailView: View {
                          : "Values are hidden. Tap an eye to reveal them.")
                 }
             }
-            .listStyle(.insetGrouped)
+            .ferretListStyle()
             .navigationTitle(photo.label)
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {

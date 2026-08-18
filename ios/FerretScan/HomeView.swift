@@ -53,20 +53,18 @@ struct HomeView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.ferretGroupedBackground)
             .navigationTitle("Ferret Scan")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .navigationDestination(for: UUID.self) { id in
                 if let record = insightsStore.findingsForRecord(id) {
                     ScanRecordDetailView(record: record, showsDone: false)
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSettings = true } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
+                ToolbarItem(placement: .ferretTrailing) {
+                    FerretSettingsButton(showingSettings: $showingSettings)
+                        .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showingSettings, onDismiss: {
@@ -138,7 +136,7 @@ struct HomeView: View {
             Spacer()
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Color.ferretCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -160,7 +158,7 @@ struct HomeView: View {
             HStack(spacing: 8) {
                 countChip("H", high, .red)
                 countChip("M", medium, .orange)
-                countChip("L", low, Color(.systemGray))
+                countChip("L", low, Color.ferretGray)
             }
             Text(subtitle)
                 .font(.caption2)
@@ -177,7 +175,7 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Color.ferretCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(threat.label). \(high) high, \(medium) medium, \(low) low.")
@@ -235,7 +233,7 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -288,7 +286,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -310,7 +308,7 @@ private struct RiskDonut: View {
         return [
             (Double(high) / t, .red),
             (Double(medium) / t, .orange),
-            (Double(low) / t, Color(.systemGray)),
+            (Double(low) / t, Color.ferretGray),
         ]
     }
 
@@ -318,7 +316,7 @@ private struct RiskDonut: View {
         ZStack {
             if total == 0 {
                 Circle()
-                    .stroke(Color(.systemGray5), lineWidth: 10)
+                    .stroke(Color.ferretGray5, lineWidth: 10)
             } else {
                 // Draw each band as an arc segment around the full circle.
                 let frs = segments
