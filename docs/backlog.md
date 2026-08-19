@@ -121,7 +121,16 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   _why_. Files: `ios/FerretScan/FileFindingsView.swift`, `mobile-shared/scan.go`,
   `mobile-shared/finder.go`.
 
-- **Forward `IncompleteReason` through the facade** — MIS-FILED until now as an
+- ~~**Forward `IncompleteReason` through the facade**~~ — **DONE.** The facade now
+  carries `incompleteReason` (`mobile-shared/scan.go`), the Swift model decodes it
+  `.displaySafe` (the reason can quote a file name), and `FileFindingsView` renders it
+  under the amber banner — one shared view, so iOS AND macOS both gained it.
+  Contract pinned by `mobile-shared/incomplete_reason_test.go`, which states its own
+  coverage limit: it covers the JSON key, NOT the `fr.IncompleteReason = result.…`
+  copy, because provoking a genuinely partial scan needs a fixture that trips an
+  engine limit and none exists here yet. **Open follow-up: build that fixture** so the
+  copy and the banner are both covered end to end.
+  _Original analysis:_ MIS-FILED until now as an
   upstream ask; it needs no engine change. ferret-scan v2.3.2 already exposes the
   field publicly (`pkg/scan/scan.go:215`), and `mobile-shared/scan.go:138` forwards
   only `result.Incomplete`, dropping the reason. Add `IncompleteReason` to the
@@ -131,7 +140,10 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   assumed. Files: `mobile-shared/scan.go`, `ios/FerretScan/ScanModels.swift`,
   `ios/FerretScan/FileFindingsView.swift`.
 
-- **No bidi / Trojan-Source stripping on Android display paths** — a filename or finding
+- **No bidi / Trojan-Source stripping on Android display paths** — filed as **#16**
+  (Android owner). iOS/macOS shipped this in PR #4 (`DisplaySafeText`); detail lives
+  in the issue now.
+  _Original notes:_ — a filename or finding
   value carrying a bidi override (U+202A-202E) or isolate (U+2066-2069) renders
   reordered, so a file can show a benign-looking name in the UI while being something
   else on disk. iOS neutralises this in `ios/FerretScan/Shared/DisplaySafeText.swift`
@@ -195,7 +207,53 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
 ## Cross-cutting / infrastructure
 
-- **Security-audit scope includes `ios/DerivedData*/`** — the 2026-08-19 audit spent
+- **`--generate-suppressions` is a trap at repo scope** — recorded from doing it:
+  run tree-wide it added **868 rules** (85 → 953), and every one landed
+  `enabled: false`, so it suppresses nothing while making the file unreviewable.
+  Scoped to four files with `--confidence high` it added 9, still all disabled, and
+  only for one of the four. Both runs were reverted; the file is pristine at 85 rules.
+  If suppressions are ever the right answer here, they need generating per finding,
+  enabling explicitly, and a written reason each — which is the review this file
+  already needs (item above).
+- **Ferret hook exclusions now cover deliberate-fixture paths** — the hook blocked
+  every `--all-files` run on files whose PURPOSE is to contain fake sensitive data.
+  Added: Swift/Kotlin test naming (`*Tests.swift`, `*Test.kt` — the hook already
+  skipped `test_`/`_test.` for other languages), `scripts/seed-sim-testdata.sh`,
+  `tools/`, `CODE_OF_CONDUCT.md` (AWS's own public conduct address), `ferret.yaml`
+  and `docs/backlog.md` (prose naming detector types), and
+  `ios/FerretScan/Platform/LaunchOptions.swift` (DEBUG-only demo seed data, triaged
+  by both security reviews). LaunchOptions is the only PRODUCTION file in that list —
+  revisit it if the file ever carries anything besides seed data.
+- **The devsecops pre-commit config narrows our own PII scan to 5 of 19 validators**
+  — `.pre-commit-config.yaml:53-54` passes `--config .devsecops/ferret-scan.yaml`,
+  which sets `checks: EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,SECRETS,SOCIAL_MEDIA`.
+  That drops SSN, CREDIT_CARD, PASSPORT, MEDICAL_ID, BANK_ACCOUNT, PERSON_NAME,
+  PHONE, PHYSICAL_ADDRESS, DOB, DRIVERS_LICENSE, OTP, VIN, METADATA and
+  CLOUD_RESOURCES from the hook that guards our commits — i.e. the PII detectors this
+  product exists to provide. The root `ferret.yaml` says the opposite in as many
+  words: "Every validator stays on … never by narrowing detection coverage."
+  Measured, both ways: with `checks: all` the hook BLOCKS on deliberate fixtures
+  (`seed-sim-testdata.sh` OTPAUTH URI + AWS doc keys, `LaunchOptions.swift` DEBUG seed
+  data ×3 HIGH, `PhotoScannerTest.kt` email, `RealOnDeviceAITests.swift`,
+  `DisplaySafeTextTests.swift`, `SecureClipboardMacTests.swift`, `MaskValuesTests.swift`)
+  — so the narrowing is a workaround for missing suppressions, not a policy decision.
+  The config DOES load `.ferret-scan-suppressions.yaml` (`:708`); those rules were
+  generated when fewer checks ran and do not cover the above. Fix: restore
+  `checks: all` and generate the ~15-20 missing suppression rules, reviewing each
+  rather than bulk-accepting. Kept as delivered for now so commits are not blocked.
+- **The devsecops hook already blocks commits that touch our fixtures** — separate
+  from the narrowing above: even as delivered, `SECRETS` catches
+  `seed-sim-testdata.sh:53` (OTPAUTH URI, HIGH), so any commit staging that file is
+  refused. Only unnoticed so far because pre-commit scans staged files and nobody has
+  touched it. Same fix (suppressions), and it is needed regardless of the checks debate.
+- **Two ferret-scan configs now exist** — root `ferret.yaml` (245 lines, repo-curated,
+  `respect_gitignore`, all checks) and `.devsecops/ferret-scan.yaml` (1178-line generic
+  template, 5 checks). The hook uses the latter. Decide which is authoritative and
+  make the other a pointer, or they will drift.
+- **Security-audit scope includes `ios/DerivedData*/`** — the six stale trees are
+  DELETED (~3.1 GB, regenerable); the scope config is still open, so a future build
+  recreates them and the next audit re-reports all 12.
+  _Detail:_ — the 2026-08-19 audit spent
   12 of its 12 HIGH findings on `ios/DerivedData*/SourcePackages/checkouts/SwiftSDK/`
   workflow files: third-party TelemetryDeck SPM checkouts inside gitignored build
   output, which GitHub Actions never executes (only root `.github/workflows` runs).
@@ -215,7 +273,11 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   debug-only lane dispatchable only by a repo-write principal, so low — but it is a
   workflow input influencing build output, unlike the `reason` inputs which only ever
   reach `printf`. Android owner.
-- **Widget could redact when the device is locked** — the Home Screen widget shows
+- ~~**Widget could redact when the device is locked**~~ — **DONE (iOS).** The count
+  and PII-type names are `.privacySensitive()`, so iOS blanks them on the Lock Screen.
+  No macOS equivalent exists yet — the macOS widget target is still the deferred P5
+  item, so this lands there when that does.
+  _Original note:_ — the Home Screen widget shows
   exact finding counts and PII-type names. The audit REJECTED this as a
   vulnerability (the app-icon badge already publishes the count by design, the widget
   is opt-in, and lock-screen visibility is the user's own iOS setting) — recorded here
