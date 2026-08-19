@@ -227,10 +227,6 @@ jobs:
       # still -rwxr-xr-x, the signature still validates, and the app launches.
       - name: Package the app for download
         run: |
-          # NOTE: the printf formats below are single-quoted ON PURPOSE — their
-          # backticks are markdown code spans for the job summary, not command
-          # substitution. shellcheck notes this as SC2016 (info); do not "fix" it by
-          # switching to double quotes, which would try to execute them.
           set -euo pipefail
           APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
           OUT="dist"
@@ -267,12 +263,19 @@ jobs:
           Scanning happens entirely on your Mac. Files never leave the device.
           TXT
           ls -lh "$OUT"
-          {
-            printf '### Download\n\n'
-            printf 'Artifact **FerretScanMac-Release-unsigned** contains `FerretScanMac.zip` and `README.txt`.\n\n'
-            printf 'This build is unsigned/un-notarized, so after unzipping run:\n\n'
-            printf '```\nxattr -dr com.apple.quarantine /path/to/FerretScanMac.app\n```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+          # Heredoc, not printf: the summary is markdown containing backticks, and a
+          # quoted heredoc passes them through verbatim with no shell quoting games.
+          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### Download
+
+          Artifact **FerretScanMac-Release-unsigned** contains `FerretScanMac.zip` and `README.txt`.
+
+          This build is unsigned/un-notarized, so after unzipping run:
+
+          ```
+          xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+          ```
+          MD
 
       - name: Upload the unsigned app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -318,8 +321,6 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          # NOTE: single-quoted printf formats again — markdown code spans, not
-          # command substitution (SC2016 info). See the packaging step above.
           set -euo pipefail
           cd dist
           ls -lh
@@ -363,7 +364,9 @@ jobs:
             FerretScanMac.zip checksums.txt README.txt
 
           {
-            printf '### Draft release\n\n'
-            printf 'Attached `FerretScanMac.zip`, `checksums.txt` and `README.txt` to the **draft** release `%s`.\n' "$TAG"
-            printf 'It is unpublished and marked prerelease — a human decides whether it ships.\n'
+            echo "### Draft release"
+            echo
+            echo "Attached FerretScanMac.zip, checksums.txt and README.txt to the"
+            echo "**draft** release \`$TAG\`."
+            echo "It is unpublished and marked prerelease — a human decides whether it ships."
           } >> "$GITHUB_STEP_SUMMARY"
