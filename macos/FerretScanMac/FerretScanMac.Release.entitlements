@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- RELEASE entitlements: identical to the Debug/default set PLUS the one
+	     capability the anonymous-telemetry feature needs. Split by build config
+	     (docs/macos-design.md §6): the Debug/default build ships WITHOUT
+	     network.client, so a local/dev build is OS-guaranteed unable to send
+	     anything off-device; the Release build (what actually ships) adds it so
+	     TelemetryDeck can send. Even here, telemetry stays dormant unless a real
+	     App ID is injected at build time (TELEMETRY_DECK_APP_ID) — the same
+	     App-ID gate iOS relies on. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- The anonymous-usage-telemetry egress (SPEC §2.14 / §7.1's one sanctioned
+	     exception). Required for any outbound HTTPS from a sandboxed macOS app.
+	     Dormant unless an App ID is injected; the Telemetry choke point can carry
+	     only event names + coarse bucketed counts, never scan content. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+</dict>
+</plist>

@@ -3,6 +3,34 @@
 
 import SwiftUI
 
+/// Why the AI second opinion can't run here, shown in place of
+/// `AIDoubleCheckRow` when the user has the feature ENABLED but the device
+/// can't currently provide it (Apple Intelligence off, model still downloading,
+/// unsupported OS/hardware). Without this the control simply vanished, which
+/// reads as a missing feature rather than an unmet prerequisite.
+struct AIUnavailableNote: View {
+    let capability: AICapability
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("AI second opinion unavailable")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.secondary)
+                Text(capability.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("AIUnavailable")
+    }
+}
+
 /// The "Double-check with AI" control + per-scan Undo, shared by the folder-scan
 /// file detail and the photo detail so both read identically. The caller supplies
 /// the counts (checked / total), the busy flag, the noun for the undo label
@@ -44,6 +72,7 @@ struct AIDoubleCheckRow: View {
             }
             .buttonStyle(.plain)
             .disabled(isVerifying)
+            .accessibilityIdentifier("AIDoubleCheck")
 
             // Honest coverage gap: some revealed findings couldn't be verified.
             // Never silent — offer a retry (the real cross-window recovery).

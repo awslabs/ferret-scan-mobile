@@ -29,7 +29,7 @@ struct FilterChipView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(isSelected ? Color.accentColor.opacity(0.15) : Color(.systemGray6))
+            .background(isSelected ? Color.accentColor.opacity(0.15) : Color.ferretGray6)
             .foregroundStyle(isSelected ? .primary : .secondary)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(isSelected ? Color.accentColor : .clear, lineWidth: 1))

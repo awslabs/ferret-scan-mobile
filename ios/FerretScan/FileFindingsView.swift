@@ -32,7 +32,13 @@ struct FileFindingsView: View {
     /// the user has left it enabled in Settings (defaults on where available).
     private var aiEnabled: Bool {
         guard AIVerifier.isAvailable else { return false }
-        return UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
+        return aiEnabledInSettings
+    }
+
+    /// The Settings opt-in alone (device capability aside), so an unavailable
+    /// device can explain itself instead of the control silently disappearing.
+    private var aiEnabledInSettings: Bool {
+        UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
     }
 
     /// The current findings for this file, looked up live from the store.
@@ -78,15 +84,26 @@ struct FileFindingsView: View {
                 }
             }
 
-            if file.findings.isEmpty && file.error.isEmpty {
+            // NEVER claim clean for a file the engine did not finish reading. The
+            // amber "did not fully complete" banner above is a caveat, not a
+            // retraction: showing both said "results may be partial" and "no
+            // sensitive data detected" at once, and a user reads the green seal.
+            // An incomplete file gets the banner alone.
+            if file.findings.isEmpty && file.error.isEmpty && !file.incomplete {
                 Section {
                     Label("No sensitive data detected in this file.",
                           systemImage: "checkmark.seal")
                         .foregroundStyle(.green)
                 }
             } else {
-                if aiEnabled && anyRevealed {
-                    Section { aiDoubleCheckRow }
+                if anyRevealed {
+                    if aiEnabled {
+                        Section { aiDoubleCheckRow }
+                    } else if aiEnabledInSettings {
+                        // Opted in, but this device can't run it right now — explain
+                        // instead of vanishing (same rule as the photo detail).
+                        Section { AIUnavailableNote(capability: AIVerifier.capability) }
+                    }
                 }
                 Section {
                     ForEach(Array(file.findings.enumerated()), id: \.element.id) { idx, finding in
@@ -128,12 +145,12 @@ struct FileFindingsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .ferretListStyle()
         .navigationTitle(file.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
         .toolbar {
             if !file.findings.isEmpty && canReveal {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .ferretTrailing) {
                     Button {
                         if allRevealed { hideAllInFile() } else { revealAllInFile() }
                     } label: {

@@ -18,10 +18,10 @@
 # The engine pin now lives in go.mod/go.sum like any other dependency, so
 # engine.lock, .engine/ and scripts/check-engine-lock.sh are gone.
 #
-# Usage: scripts/bind.sh ios|android
+# Usage: scripts/bind.sh ios|android|macos
 set -euo pipefail
 
-TARGET="${1:?usage: bind.sh ios|android}"
+TARGET="${1:?usage: bind.sh ios|android|macos}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 GOBIN="$(go env GOPATH)/bin"
@@ -51,6 +51,22 @@ case "$TARGET" in
     OUT="$REPO_ROOT/build-ios/Mobile.xcframework"
     rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
     ( cd "$REPO_ROOT" && gomobile bind -target=ios -o "$OUT" ./mobile-shared )
+    echo "==> Built $OUT"
+    ;;
+  macos)
+    # Native macOS slice (arm64+x86_64, lipo-merged by gomobile). Two things to
+    # know about this target (see docs/macos-design.md §3):
+    #   - Pass -macosversion EXPLICITLY: gomobile only sets the min-version
+    #     compiler flag when the flag is present. Keep it in sync with the
+    #     FerretScanMac deployment target in ios/project.yml.
+    #   - The slice builds with GOOS=ios plus a `macos` build tag
+    #     (go.dev/issue/52299 workaround), so `darwin && !ios` code in the
+    #     engine dependency tree is EXCLUDED. The Mac test bundle's
+    #     Scanner/RealDocScan tests are the permanent canary for fallout.
+    OUT="$REPO_ROOT/build-macos/Mobile.xcframework"
+    MACOS_MIN="${MACOS_MIN:-14.0}"
+    rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
+    ( cd "$REPO_ROOT" && gomobile bind -target=macos -macosversion "$MACOS_MIN" -o "$OUT" ./mobile-shared )
     echo "==> Built $OUT"
     ;;
   android)

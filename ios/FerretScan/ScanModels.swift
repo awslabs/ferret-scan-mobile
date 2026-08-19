@@ -3,7 +3,9 @@
 
 import Foundation
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 import Mobile // MobileScanDocuments, MobileCheckNames
 
 /// App appearance preference. `.system` follows the device setting.
@@ -22,9 +24,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    #if canImport(UIKit)
     /// UIKit interface style, applied at the window level so it cascades to
     /// sheets and covers (which don't reliably inherit SwiftUI's
     /// preferredColorScheme — and can't revert to System once one is set).
+    /// (macOS drives appearance via `NSApp.appearance` in the Mac shell —
+    /// process-wide including sheets/panels, and `nil` reverts to System.)
     var uiStyle: UIUserInterfaceStyle {
         switch self {
         case .system: return .unspecified
@@ -32,6 +37,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .dark: return .dark
         }
     }
+    #endif
 }
 
 /// Coarse confidence band shared with the CLI/engine (HIGH ≥90, MEDIUM ≥60).
@@ -203,7 +209,7 @@ enum Scanner {
               let json = String(data: data, encoding: .utf8) else {
             return []
         }
-        let resp = MobileScanDocuments(json)
+        let resp = EngineStdoutGuard.run { MobileScanDocuments(json) }
         return decode(resp)
     }
 
@@ -217,12 +223,23 @@ enum Scanner {
         let req: [String: Any] = ["paths": [path], "checks": checks, "showMatch": showMatch]
         guard let data = try? JSONSerialization.data(withJSONObject: req),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        guard let decoded = decodeStrict(MobileScanDocuments(json)) else { return nil }
+        guard let decoded = decodeStrict(EngineStdoutGuard.run { MobileScanDocuments(json) }) else { return nil }
         return decoded.first
     }
 
+    /// Tell the engine to use the app's writable temp dir for its transient
+    /// extraction (e.g. pulling embedded images out of Office docs to read their
+    /// EXIF). MUST be called once at launch, before any scan. Fixes a macOS
+    /// App-Sandbox bug where the gomobile Go runtime snapshots a pre-sandbox
+    /// $TMPDIR (`/var/folders/...`) that the sandbox then denies, silently
+    /// dropping every embedded-media metadata finding (see mobile-shared/config.go
+    /// SetScratchDir). Harmless on iOS/native (pins an already-writable path).
+    static func configureScratchDir() {
+        MobileSetScratchDir(FileManager.default.temporaryDirectory.path)
+    }
+
     static func availableChecks() -> [String] {
-        guard let data = MobileCheckNames().data(using: .utf8),
+        guard let data = EngineStdoutGuard.run({ MobileCheckNames() }).data(using: .utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
             return []
         }
