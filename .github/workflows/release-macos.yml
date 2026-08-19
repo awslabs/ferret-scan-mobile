@@ -227,6 +227,10 @@ jobs:
       # still -rwxr-xr-x, the signature still validates, and the app launches.
       - name: Package the app for download
         run: |
+          # NOTE: the printf formats below are single-quoted ON PURPOSE — their
+          # backticks are markdown code spans for the job summary, not command
+          # substitution. shellcheck notes this as SC2016 (info); do not "fix" it by
+          # switching to double quotes, which would try to execute them.
           set -euo pipefail
           APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
           OUT="dist"
@@ -314,6 +318,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
+          # NOTE: single-quoted printf formats again — markdown code spans, not
+          # command substitution (SC2016 info). See the packaging step above.
           set -euo pipefail
           cd dist
           ls -lh
