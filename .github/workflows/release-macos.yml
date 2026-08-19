@@ -55,6 +55,8 @@ on:
         required: false
         default: "manual verification"
 
+# Least privilege: the workflow is read-only. Only the `publish` job below is
+# granted contents: write, and only to create the draft release on a tag.
 permissions:
   contents: read
 
@@ -63,8 +65,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A tag must not be able to produce a downloadable build from untested code, so
+  # the release depends on the same suites a PR runs. Calling the reusable lane
+  # keeps one definition of what "tested" means.
+  tests:
+    uses: ./.github/workflows/tests-apple.yml
+
+
   build:
     name: Build (Release, telemetry injected)
+    needs: tests
     runs-on: macos-latest
     timeout-minutes: 60
 
@@ -267,3 +277,87 @@ jobs:
           path: dist
           retention-days: 14
           if-no-files-found: error
+
+  # Attach the build to a DRAFT release on a tag.
+  #
+  # Separate job on purpose: it is the only thing that needs `contents: write`, so
+  # the build job — which runs third-party toolchains and compiles the engine —
+  # keeps a read-only token.
+  #
+  # DRAFT and PRERELEASE, deliberately. The artifact is ad-hoc signed and not
+  # notarized, so a downloaded copy is quarantined and Gatekeeper refuses it until
+  # the flag is cleared. That is fine for a named testing group and wrong for a
+  # public download, so the release is created unpublished: a human decides whether
+  # it goes out, and it is labelled prerelease if it does. Publishing an unsigned
+  # binary from an AWS Labs repo would teach every downloader to bypass Gatekeeper,
+  # which is the habit notarization exists to prevent.
+  publish:
+    name: Draft release (tag only)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packaged app
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: FerretScanMac-Release-unsigned
+          path: dist
+
+      - name: Attach it to a draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Via env, never interpolated into the script: a tag name is
+          # attacker-controllable by anyone who can push a tag.
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -lh
+          # Checksums, like ferret-scan ships, so a tester can verify the download.
+          shasum -a 256 FerretScanMac.zip > checksums.txt
+          cat checksums.txt
+
+          NOTES=$(cat <<'TXT'
+          ## macOS — unsigned test build
+
+          `FerretScanMac.zip` is an **ad-hoc signed, un-notarized** build for
+          internal testing. macOS quarantines a downloaded copy and refuses to open
+          it until the flag is cleared:
+
+          ```
+          unzip FerretScanMac.zip
+          xattr -dr com.apple.quarantine FerretScanMac.app
+          open FerretScanMac.app
+          ```
+
+          Everything else works normally — the App Sandbox, the entitlements and the
+          on-device scan are unaffected; only Gatekeeper's download check is at
+          stake. Verify the download against `checksums.txt`.
+
+          **Not for distribution outside the testing group.** A build anyone can
+          open without this step needs a Developer ID certificate and notarization,
+          which the pipeline deliberately does not have.
+
+          Scanning happens entirely on the user's Mac. Files never leave the device.
+          TXT
+          )
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating its assets."
+          else
+            gh release create "$TAG" --repo "$REPO" \
+              --draft --prerelease \
+              --title "$TAG" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber \
+            FerretScanMac.zip checksums.txt README.txt
+
+          {
+            printf '### Draft release\n\n'
+            printf 'Attached `FerretScanMac.zip`, `checksums.txt` and `README.txt` to the **draft** release `%s`.\n' "$TAG"
+            printf 'It is unpublished and marked prerelease — a human decides whether it ships.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
