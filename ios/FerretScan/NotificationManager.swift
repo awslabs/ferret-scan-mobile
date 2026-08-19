@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import UserNotifications
+#if os(macOS)
+import AppKit
+#endif
 
 enum NotificationManager {
     private static let reminderID = "scan-reminder"
@@ -15,12 +18,31 @@ enum NotificationManager {
 
     // MARK: - Badge
 
+    /// App-icon badge = current active-findings exposure (same number as Home's
+    /// Overall card and the widget; cumulative until resolved — never cleared on
+    /// open). On macOS this is the Dock tile via `NSDockTile.badgeLabel`, which
+    /// needs NO notification authorization — using `setBadgeCount` there would
+    /// gate the default-on badge behind a permission prompt. A persistent numeric
+    /// Dock badge is louder than an iOS badge, so macOS adds a display-only
+    /// opt-out ("Show exposure badge on Dock icon") — the number and its
+    /// semantics are untouched (SPEC §5 divergence register).
     static func setBadge(_ count: Int) {
+        #if os(macOS)
+        DispatchQueue.main.async {
+            let show = UserDefaults.standard.object(forKey: ScanSettings.Keys.showDockBadge) as? Bool ?? true
+            NSApp.dockTile.badgeLabel = (show && count > 0) ? "\(count)" : nil
+        }
+        #else
         center.setBadgeCount(count)
+        #endif
     }
 
     static func clearBadge() {
+        #if os(macOS)
+        DispatchQueue.main.async { NSApp.dockTile.badgeLabel = nil }
+        #else
         center.setBadgeCount(0)
+        #endif
     }
 
     // MARK: - Scan Reminder

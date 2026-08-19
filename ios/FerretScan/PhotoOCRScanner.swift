@@ -10,7 +10,7 @@ import Vision
 struct PhotoResult: Identifiable {
     let id = UUID()
     let label: String
-    let image: UIImage
+    let image: PlatformImage
     let findings: FileFindings
     /// The OCR'd text, kept in memory (never written to disk) so Reveal can
     /// re-scan the exact same text deterministically — re-running OCR would
@@ -67,12 +67,14 @@ final class PhotoOCRScanner: ObservableObject {
     /// cache raw values — this flag lets the reveal continuation drop them instead.
     var sceneActive: Bool = true
 
-    /// Tokens for the block-based lifecycle observers, removed in deinit. This VM
-    /// is a per-presentation @StateObject (a fresh one per Photo Scan sheet), so
-    /// without removal the observer blocks would accumulate in NotificationCenter
+    /// Tokens for the lifecycle observers (AppLifecycle seam), cancelled in
+    /// deinit. This VM is a per-presentation @StateObject (a fresh one per Photo
+    /// Scan sheet), so without cancellation the observer blocks would accumulate
     /// across repeated open/close cycles (each [weak self] block no-ops after the
     /// scanner is gone, but they'd never be freed — an unbounded leak).
-    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var lifecycleObservers: [LifecycleToken] = []
+    // NOTE: `init()` below assigns lifecycleObservers, so keep this stored
+    // property declared before it.
 
     /// Authoritative re-mask trigger, independent of any view's scenePhase (which
     /// only fires for the view that owns it). Revealing photo values and then
@@ -80,33 +82,49 @@ final class PhotoOCRScanner: ObservableObject {
     /// photo screen isn't the active scenePhase responder. `willResignActive` fires
     /// during .inactive, before the snapshot. Mirrors ScanViewModel + PhotoScanCache.
     init() {
-        for name in [UIApplication.willResignActiveNotification,
-                     UIApplication.didReceiveMemoryWarningNotification] {
-            let token = NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.sceneActive = false
-                    self?.maskAll()
-                }
-            }
-            lifecycleObservers.append(token)
+        // Re-mask on the broad privacy set; clear the reveal-persist guard only
+        // on genuine suspension (paired with a restorer) — same split as
+        // ScanViewModel, so lock/screensaver/memory-pressure re-mask photo
+        // reveals without wedging sceneActive false. See AppLifecycle.
+        lifecycleObservers = AppLifecycle.observeMaskTriggers { [weak self] in
+            self?.maskAll()
         }
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneInactive { [weak self] in
+            self?.sceneActive = false
+        })
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneActive { [weak self] in
+            self?.sceneActive = true
+        })
     }
 
     deinit {
-        // removeObserver is thread-safe, so it's fine from a nonisolated deinit.
-        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        // LifecycleToken.cancel() is thread-safe — fine from a nonisolated deinit.
+        lifecycleObservers.forEach { $0.cancel() }
     }
 
     private(set) var checks: [String] = []
     var hideLowConfidence: Bool = false
 
+    /// The in-flight OCR+scan task, so a long photo scan can be cancelled the
+    /// same way a folder scan can (ScanViewModel.cancelScan). OCR over 100 images
+    /// is minutes of work; without this the only way out was to quit the app.
+    private var scanTask: Task<Void, Never>?
+
     /// Whether the on-device AI second opinion can run here (gated on OS + device
     /// + the user setting), so the photo UI can hide the affordance when it can't.
     var capabilityAvailable: Bool {
-        AIVerifier.isAvailable && (UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true)
+        AIVerifier.isAvailable && aiEnabledInSettings
     }
+
+    /// The user's Settings opt-in, INDEPENDENT of whether the device can run it.
+    /// Lets the UI distinguish "you turned this off" (stay silent) from "your
+    /// device can't do it right now" (explain why) instead of just vanishing.
+    var aiEnabledInSettings: Bool {
+        UserDefaults.standard.object(forKey: ScanSettings.Keys.aiSecondOpinion) as? Bool ?? true
+    }
+
+    /// The current on-device capability, for the explanatory note.
+    var aiCapability: AICapability { AIVerifier.capability }
 
     /// Stable AI-verdict key for a finding position in a photo.
     func aiKey(_ photo: PhotoResult, index: Int) -> String { "\(photo.id.uuidString)#\(index)" }
@@ -206,17 +224,18 @@ final class PhotoOCRScanner: ObservableObject {
         let total = items.count
         let scanStart = Date()
 
-        Task {
+        scanTask = Task {
             var collected: [PhotoResult] = []
             var noText = 0
             var scanned = 0
 
             for (idx, item) in items.enumerated() {
+                if Task.isCancelled { break }
                 let label = "Photo \(idx + 1)"
 
                 guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let cgImage = image.cgImage else {
+                      let image = PlatformImage(data: data),
+                      let cgImage = image.cgImageCompat else {
                     noText += 1
                     self.progress = Double(idx + 1) / Double(total)
                     continue
@@ -260,6 +279,97 @@ final class PhotoOCRScanner: ObservableObject {
         }
     }
 
+    /// Scan image FILES (the Mac-native photo inputs: drag-and-drop and the
+    /// image open panel — docs/macos-design.md §4 §2.3.1). Reads each file's
+    /// bytes and runs the EXACT pipeline `scan(items:)` uses — cache-keyed OCR,
+    /// scratch-file scan, content-hash identity — so all three entry doors feed
+    /// one flow. Capped at 100 inputs, matching the picker.
+    func scan(fileURLs: [URL]) {
+        let urls = Array(fileURLs.prefix(100))
+        guard !urls.isEmpty else { return }
+        guard !allDetectorsDisabled else {
+            scanBlockedMessage = "All detectors are disabled. Enable at least one detector in Settings to scan."
+            return
+        }
+        scanBlockedMessage = nil
+        isScanning = true
+        progress = 0
+        results = []
+        scannedCount = 0
+        noTextCount = 0
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+
+        let checks = self.checks
+        let hideLow = self.hideLowConfidence
+        let total = urls.count
+        let scanStart = Date()
+
+        scanTask = Task {
+            var collected: [PhotoResult] = []
+            var noText = 0
+            var scanned = 0
+
+            for (idx, url) in urls.enumerated() {
+                if Task.isCancelled { break }
+                // Name the result after the FILE the user chose. "Photo 3" is right
+                // for the opaque photo picker, but a dropped/open-panel file has a
+                // real name the user recognizes — and it must survive into the
+                // dashboard, report, and Insights.
+                let label = url.lastPathComponent.displaySafeFileName
+                // Dropped/panel URLs carry their own sandbox access; bracket the
+                // read like every other security-scoped source (a no-op when the
+                // URL isn't scoped).
+                let scoped = url.startAccessingSecurityScopedResource()
+                let data = try? Data(contentsOf: url)
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                guard let data,
+                      let image = PlatformImage(data: data),
+                      let cgImage = image.cgImageCompat else {
+                    noText += 1
+                    self.progress = Double(idx + 1) / Double(total)
+                    continue
+                }
+
+                if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
+                                                  checks: checks, hideLow: hideLow) {
+                    scanned += 1
+                    if result.findings.findingCount > 0 {
+                        collected.append(PhotoResult(label: label, image: image,
+                                                     findings: result.findings, ocrText: result.text))
+                    }
+                } else {
+                    noText += 1
+                }
+                self.progress = Double(idx + 1) / Double(total)
+            }
+
+            self.results = collected
+            self.scannedCount = scanned
+            self.noTextCount = noText
+            self.isScanning = false
+            // Same anonymous, bucketed completion event as scan(items:).
+            let high = collected.reduce(0) { $0 + $1.findings.high }
+            let medium = collected.reduce(0) { $0 + $1.findings.medium }
+            let low = collected.reduce(0) { $0 + $1.findings.low }
+            Telemetry.send(.photoScanCompleted, [
+                .count(.photos, scanned),
+                .count(.findings, self.totalFindings),
+                .count(.high, high),
+                .count(.medium, medium),
+                .count(.low, low),
+                .flag(.hadFindings, self.totalFindings > 0),
+                .flag(.firstScan, Telemetry.markFirstScanIfNeeded()),
+                .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
+                .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
+                .count(.distinctValidatorTypes,
+                       Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
+            ])
+        }
+    }
+
     /// Re-run the engine over the ALREADY-scanned photos' retained OCR text using
     /// the current detector configuration — the photo analog of the folder scan's
     /// "Rescan". No re-OCR (each PhotoResult keeps its `ocrText` in memory), so it's
@@ -294,9 +404,10 @@ final class PhotoOCRScanner: ObservableObject {
         let total = existing.count
         let scanStart = Date()
 
-        Task {
+        scanTask = Task {
             var collected: [PhotoResult] = []
             for (idx, photo) in existing.enumerated() {
+                if Task.isCancelled { break }
                 let text = photo.ocrText
                 let identity = "photo:\(Self.stableHash(text))"
                 let result = await Task.detached(priority: .userInitiated) {
@@ -311,6 +422,13 @@ final class PhotoOCRScanner: ObservableObject {
                 }
                 self.progress = Double(idx + 1) / Double(total)
             }
+            // A cancelled RESCAN must not overwrite the existing results with the
+            // partial pass — unlike a fresh scan (which already cleared them),
+            // that would silently destroy findings the user still has on screen.
+            // A cancelled RESCAN must not overwrite the existing results with the
+            // partial pass — unlike a fresh scan (which already cleared them),
+            // that would silently destroy findings the user still has on screen.
+            guard !Task.isCancelled else { return }
             self.results = collected
             // scannedCount / noTextCount unchanged — the same set of photos was scanned.
             self.isScanning = false
@@ -339,6 +457,17 @@ final class PhotoOCRScanner: ObservableObject {
     /// no scanned text or revealed value lingers. Does NOT touch Insights — a
     /// recorded scan stays in history (only "Clear History" erases it), matching
     /// the folder Reset and answering "does Reset delete Insights?" → no.
+    /// Stop an in-flight photo scan, keeping whatever was already scanned (the
+    /// folder scan's cancel semantics). Progress resets; results stay.
+    func cancelScan() {
+        guard isScanning else { return }
+        scanTask?.cancel()
+        scanTask = nil
+        isScanning = false
+        progress = 0
+        Telemetry.send(.scanCancelled)
+    }
+
     func resetScan() {
         isScanning = false
         progress = 0
@@ -542,7 +671,8 @@ final class PhotoOCRScanner: ObservableObject {
                 if var r = result {
                     if hideLow { r = r.filteringLowConfidence() }
                     if r.findingCount > 0 {
-                        collected.append(PhotoResult(label: label, image: Self.placeholderImage(),
+                        collected.append(PhotoResult(label: label,
+                                                     image: Self.placeholderImage(text: text),
                                                      findings: r, ocrText: text))
                     }
                 }
@@ -555,13 +685,39 @@ final class PhotoOCRScanner: ObservableObject {
         }
     }
 
-    /// A solid-color stand-in image for seeded results (no photo-library access).
-    private static func placeholderImage() -> UIImage {
-        let size = CGSize(width: 120, height: 120)
+    /// A stand-in "screenshot" for seeded results (no photo-library access):
+    /// the SAME text the seed scans, drawn on a light card.
+    ///
+    /// This used to be a blank grey square, which was indistinguishable from an
+    /// image that failed to load — the thumbnail and the detail's source image
+    /// both looked broken, so neither could be sanity-checked by eye. Drawing the
+    /// text makes the fixture look like the screenshot it stands in for.
+    private static func placeholderImage(text: String = "") -> PlatformImage {
+        // Landscape, like a real screenshot — a square hid the aspect-fit behavior.
+        let size = CGSize(width: 480, height: 300)
+        let inset = CGRect(x: 20, y: 16, width: size.width - 40, height: size.height - 32)
+        let body = text.isEmpty ? "Ferret Scan sample" : text
+        #if canImport(UIKit)
         return UIGraphicsImageRenderer(size: size).image { ctx in
-            UIColor.systemGray4.setFill()
+            UIColor.secondarySystemBackground.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
+            (body as NSString).draw(in: inset, withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+                .foregroundColor: UIColor.label,
+            ])
         }
+        #else
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.textBackgroundColor.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        (body as NSString).draw(in: inset, withAttributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+            .foregroundColor: NSColor.textColor,
+        ])
+        image.unlockFocus()
+        return image
+        #endif
     }
     #endif
 

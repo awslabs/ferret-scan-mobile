@@ -175,6 +175,37 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
 ## Cross-cutting / infrastructure
 
+- **UI-test suite robustness + CI TCC** — the Swift UI suites
+  (`FerretScanUITests`, `FerretScanMacUITests`, `ios/FerretScanUITestsShared`)
+  pass test-by-test and are each mutation-verified, but as a whole suite on a
+  developer machine a rotating two or three fail: repeated launch/terminate of
+  the same bundle id, stale AX snapshots, clicks lost when focus moves, and
+  reveal-dependent assertions defeated by the (correct) rule that a reveal
+  resolving while the app is inactive is DISCARDED. `tests-apple.yml` therefore
+  runs unit tests only. To promote them to a gate: (a) a shared
+  activate-then-interact-then-verify helper instead of bare `click()`/`tap()`,
+  (b) poll for the real post-condition rather than a proxy — one test waited on
+  `app.images`, which SF Symbols satisfy instantly, (c) the macOS TCC /
+  Accessibility grant P5 already tracks. Until then, treat a red UI run as
+  "re-run it on an idle machine" and rely on the unit suites.
+- **Demo build for screen sharing (macOS)** — the window carries
+  `NSWindow.sharingType = .none`, so it is invisible to screen recording and to
+  Zoom/Slack sharing. That is the point: it keeps a window full of revealed
+  findings out of another process's capture (§5.2). An `-allowScreenCapture`
+  flag was tried and **rejected** — a demo switch on the one protection whose
+  value is being absolute, on a build that can also open real files. It is now
+  pinned by `WindowCaptureExclusionTests` (behaviour + a source guard that
+  forbids any `LaunchOptions` / `#if DEBUG` bypass in `MacWindowPrivacy`).
+  The need is real though, so if presenting the Mac app is wanted, build a
+  **separate demo target** that can ONLY scan bundled synthetic fixtures — no
+  NSOpenPanel, no drag-and-drop, no Photos access, no bookmark restore — and let
+  THAT target be capture-visible. The protection stays absolute on the shippable
+  app; the demo cannot show anyone's real data because it cannot open any.
+  Alternative if that is too much: present from the iOS app in the simulator, or
+  screen-share a recording made with the built-in screenshot tool (a
+  user-initiated capture is not blocked by `sharingType`, only other processes'
+  capture is).
+
 - **Android parity — remaining after the quick-wins pass:**
   **Photo/OCR scan (ML Kit)** and the **AI second opinion (Gemini Nano /
   ML Kit GenAI, capability-gated)** — deliberately deferred from the items 1-7
@@ -229,6 +260,30 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   Android ports the `ValidatorLabels` entries).
 - Still open: `.pkpass` / `.vcf` / `.ics` format routing in
   `router.CanProcessFile` (pkpass = zip+JSON).
+- ~~**Embedded-media metadata differs in the macOS gomobile slice (75 vs 68)**~~
+  **FIXED (2026-08-18).** macOS now matches iOS at **75** on the reference docx.
+  Root cause, proven by isolation: the engine extracts images embedded in an
+  Office doc to a temp file (`os.CreateTemp("")` → `os.TempDir()`) to read their
+  EXIF. Under the macOS **App Sandbox** the gomobile Go runtime had **snapshotted
+  a pre-sandbox `$TMPDIR`** (`/var/folders/.../T`, the system temp) at load —
+  before the sandbox rewrote `$TMPDIR` to the container tmp — so Go's
+  `os.TempDir()` returned the system path the sandbox then **denied** ("operation
+  not permitted"), and every embedded-image metadata finding was silently dropped
+  (`extractImageToTemp` errors → caller `continue`s). It was NOT a build tag/CGO
+  (nothing reads the `macos` tag; no CGO), NOT concurrency (`GOMAXPROCS` 1/2/14 →
+  75), and NOT the engine source (native `go test` and the iOS slice both = 75;
+  the macos slice even read the SAME images perfectly as *standalone* files).
+  Proven by a direct probe: Go's `os.TempDir()` in the sandboxed slice was
+  `/var/folders/.../T` (create → "operation not permitted") while Swift's
+  `$TMPDIR` was the writable container tmp. **Fix:** `mobile-shared/config.go`
+  `SetScratchDir(path)` → `os.Setenv("TMPDIR", path)` (os.Setenv DOES update Go's
+  own env view; a C setenv after runtime start does not), called at launch via
+  `Scanner.configureScratchDir()` with `FileManager.temporaryDirectory` on both
+  Apple targets. Works **sandboxed** (redirects to the writable container tmp)
+  **and non-sandboxed** (pins the already-writable per-user temp). Tests:
+  `config_test.go` (SetScratchDir redirects `os.TempDir`), `MacHardeningTests`
+  (the handed-off temp is writable in this sandbox mode), and `RealDocScanTests`
+  now asserts 75 on BOTH platforms (end-to-end, fixture-gated).
 - **PII reaches stdout, bypassing `ScanConfig.LogWriter`** — 🟡 **re-ranked: low for
   iOS, real for the desktop agent.** `internal/preprocessors/error_handling.go:309`
   ends in a bare `fmt.Printf("%s\n", message)` (its own comment: "In a real

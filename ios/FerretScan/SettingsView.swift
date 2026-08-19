@@ -28,6 +28,23 @@ struct SettingsView: View {
                     Text("Appearance")
                 }
 
+                #if os(macOS)
+                Section {
+                    Toggle(isOn: $settings.showDockBadge) {
+                        Label("Show exposure badge on Dock icon", systemImage: "app.badge")
+                    }
+                    .onChange(of: settings.showDockBadge) { _ in
+                        // Apply immediately. Off clears the badge; on shows the
+                        // count again on the next badge refresh (scan/launch).
+                        NotificationManager.clearBadge()
+                    }
+                } header: {
+                    Text("Dock")
+                } footer: {
+                    Text("The badge shows your current active-findings count — the same number as Home's Overall card. Display only; turning it off changes nothing else.")
+                }
+                #endif
+
                 Section {
                     Toggle(isOn: $settings.recursive) {
                         Label("Include subfolders", systemImage: "arrow.down.forward.square")
@@ -77,10 +94,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    #if os(macOS)
                     PrivacyInfoRow(
                         icon: "icloud.slash",
                         title: "On-device only",
-                        detail: "Scanning runs entirely on your phone. No file contents, paths, or findings are ever sent over the network.")
+                        detail: "Scanning runs entirely on your Mac. No file contents, paths, or findings are ever sent over the network.")
+                    PrivacyInfoRow(
+                        icon: "clock.arrow.circlepath",
+                        title: "Nothing is kept",
+                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you switch to another app, lock the screen, or close the window.")
+                    PrivacyInfoRow(
+                        icon: "rectangle.on.rectangle.slash",
+                        title: "Screen-capture protected",
+                        detail: "Windows that can show revealed values are excluded from screen recording and screen sharing by other apps.")
+                    #else
+                    PrivacyInfoRow(
+                        icon: "icloud.slash",
+                        title: "On-device only",
+                        detail: "Scanning runs entirely on your device. No file contents, paths, or findings are ever sent over the network.")
                     PrivacyInfoRow(
                         icon: "clock.arrow.circlepath",
                         title: "Nothing is kept",
@@ -89,6 +120,7 @@ struct SettingsView: View {
                         icon: "rectangle.on.rectangle.slash",
                         title: "App-switcher protected",
                         detail: "The screen is obscured when you leave the app so findings and revealed values never appear in the app-switcher thumbnail.")
+                    #endif
                     Picker(selection: $settings.clipboardClearSeconds) {
                         Text("Never").tag(0)
                         Text("30 seconds").tag(30)
@@ -100,9 +132,19 @@ struct SettingsView: View {
                 } header: {
                     Text("Privacy")
                 } footer: {
+                    // HONEST platform difference (SPEC §5 divergence register):
+                    // iOS expiry is OS-enforced and never syncs off-device;
+                    // macOS expiry is app-enforced and macOS offers no
+                    // per-item Universal Clipboard exclusion — say so.
+                    #if os(macOS)
+                    Text(settings.clipboardClearSeconds == 0
+                         ? "Copied values stay on the clipboard until you copy something else or quit Ferret Scan."
+                         : "Cleared by Ferret Scan after this time. Until then, macOS may sync copied values to your other devices via Universal Clipboard — avoid copying raw values near shared devices.")
+                    #else
                     Text(settings.clipboardClearSeconds == 0
                          ? "Copied values stay on the clipboard until you copy something else."
                          : "When you copy a finding's value, it's automatically cleared from the clipboard after this time.")
+                    #endif
                 }
 
                 Section {
@@ -126,7 +168,11 @@ struct SettingsView: View {
                     Text("On-Device AI")
                 } footer: {
                     if AIVerifier.isAvailable {
-                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your iPhone, never leaves the device, and may raise or lower a finding's risk — the scanner's result is always kept.")
+                        #if os(macOS)
+                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your Mac, never leaves the device, and may raise a finding's risk — the scanner's result is always kept.")
+                        #else
+                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your device, never leaves it, and may raise or lower a finding's risk — the scanner's result is always kept.")
+                        #endif
                     }
                 }
 
@@ -234,12 +280,17 @@ struct SettingsView: View {
                 // About / More footer (Terms, Privacy, Licenses, Version, Share).
                 AboutSections()
             }
+            .ferretFormStyle()
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .toolbar {
+                // The Mac Settings scene has no dismissal (⌘, window); Done is
+                // the iOS sheet's exit only.
+                #if os(iOS)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+                #endif
             }
         }
     }

@@ -40,9 +40,9 @@ struct InsightsView: View {
                     content
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.ferretGroupedBackground)
             .navigationTitle("Insights")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .navigationDestination(for: UUID.self) { id in
                 if let record = store.findingsForRecord(id) {
                     ScanRecordDetailView(record: record, showsDone: false)
@@ -55,7 +55,7 @@ struct InsightsView: View {
                     }
                 }
                 if !store.records.isEmpty {
-                    ToolbarItem(placement: .bottomBar) {
+                    ToolbarItem(placement: .ferretBottomBar) {
                         Button(role: .destructive) { showingResetConfirm = true } label: {
                             Label("Clear History", systemImage: "trash")
                         }
@@ -193,7 +193,7 @@ struct InsightsView: View {
             }
             .frame(height: 200)
             .padding(12)
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             HStack(spacing: 16) {
@@ -260,7 +260,7 @@ struct InsightsView: View {
                         }
                     }
                 }
-                .background(Color(.secondarySystemGroupedBackground))
+                .background(Color.ferretCardBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }
@@ -375,7 +375,7 @@ struct InsightsView: View {
                     }
                 }
             }
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             if historyGrouping == .none && store.records.count > 50 {
@@ -571,7 +571,7 @@ struct ScanRecordDetailView: View {
                 }
         }
         .navigationTitle("Scan Detail")
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
         .toolbar {
             if showsDone {
                 ToolbarItem(placement: .confirmationAction) {

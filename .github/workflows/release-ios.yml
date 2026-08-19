@@ -1,14 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# iOS release build — the one place TELEMETRY_DECK_APP_ID is injected.
+# iOS release build — the one place TELEMETRY_DECK_APP_ID_IOS is injected.
 #
 # WHY THIS EXISTS
 #
-# ios/Config/Base.xcconfig commits TELEMETRY_DECK_APP_ID as EMPTY, so every clone,
+# ios/Config/Base.xcconfig commits TELEMETRY_DECK_APP_ID_IOS as EMPTY, so every clone,
 # fork and CI job builds with telemetry fully dormant (Telemetry.configure() returns
 # early on an empty ID — Utilities/Telemetry.swift:268). Its comment says "CI /
-# release builds inject the ID via xcodebuild ... TELEMETRY_DECK_APP_ID=<uuid>",
+# release builds inject the ID via xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>",
 # but until now nothing did — the mechanism was documented and never exercised.
 # This workflow is that injection point.
 #
@@ -29,7 +29,7 @@
 #
 # ABSENT SECRET IS NOT AN ERROR
 #
-# If TELEMETRY_DECK_APP_ID is unset the build still succeeds, dormant, and says so.
+# If TELEMETRY_DECK_APP_ID_IOS is unset the build still succeeds, dormant, and says so.
 # Failing would block release builds for anyone without dashboard access and would
 # punish exactly the fork case the design wants to keep quiet.
 #
@@ -60,8 +60,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Same gate as the macOS lane: a tag must not produce a downloadable build
+  # from code the pipeline never tested. One definition of "tested", shared.
+  tests:
+    uses: ./.github/workflows/tests-apple.yml
+
   build:
     name: Build (Release, telemetry injected)
+    needs: tests
     runs-on: macos-latest
     timeout-minutes: 60
 
@@ -140,7 +146,7 @@ jobs:
       #
       # xcodebuild ECHOES every setting it receives on the command line, under a
       # "Build settings from command line:" header. So `xcodebuild ...
-      # TELEMETRY_DECK_APP_ID=<uuid>` puts the value straight into the build log.
+      # TELEMETRY_DECK_APP_ID_IOS=<uuid>` puts the value straight into the build log.
       # Actions would mask a registered secret to ***, but masking is a backstop:
       # it only catches exact string matches, and anything that transforms the
       # value (case, wrapping, partial echo) slips past it. Better not to emit it.
@@ -152,25 +158,25 @@ jobs:
       # entirely while using the repo's existing, documented mechanism.
       - name: Configure telemetry
         env:
-          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
         run: |
           set -euo pipefail
-          if [ -z "${TELEMETRY_DECK_APP_ID:-}" ]; then
-            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
+          if [ -z "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
+            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID_IOS is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
             exit 0
           fi
           # printf, not echo, and quoted — no interpretation of the value.
-          printf 'TELEMETRY_DECK_APP_ID = %s\n' "$TELEMETRY_DECK_APP_ID" \
+          printf 'TELEMETRY_DECK_APP_ID_IOS = %s\n' "$TELEMETRY_DECK_APP_ID_IOS" \
             > ios/Config/Local.xcconfig
           # Length only. Never the value.
-          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID} chars) — telemetry active in this build."
+          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID_IOS} chars) — telemetry active in this build."
 
       - name: Build (Release)
         env:
-          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
         run: |
           set -euo pipefail
-          # No TELEMETRY_DECK_APP_ID on the command line on purpose: it arrives via
+          # No TELEMETRY_DECK_APP_ID_IOS on the command line on purpose: it arrives via
           # Base.xcconfig's #include? of the Local.xcconfig written above, so it does
           # NOT appear in "Build settings from command line:" (verified: 0 hits).
           #
@@ -180,7 +186,7 @@ jobs:
           # writes EngineVersion.swift). That dump includes every build setting, so
           # the ID lands in the raw xcodebuild output regardless of how it was
           # supplied. Measured: exactly 1 occurrence, on the `export
-          # TELEMETRY_DECK_APP_ID=` line of that phase.
+          # TELEMETRY_DECK_APP_ID_IOS=` line of that phase.
           #
           # Two independent controls cover it:
           #   1. Actions masks a registered secret to *** anywhere in the log. This
@@ -188,8 +194,8 @@ jobs:
           #   2. The sed below redacts the value before it is ever written, so the
           #      raw stream does not contain it even if masking were to miss (it
           #      only matches exact strings). pipefail keeps xcodebuild's exit status.
-          if [ -n "${TELEMETRY_DECK_APP_ID:-}" ]; then
-            REDACT="s|${TELEMETRY_DECK_APP_ID}|***REDACTED***|g"
+          if [ -n "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
+            REDACT="s|${TELEMETRY_DECK_APP_ID_IOS}|***REDACTED***|g"
           else
             REDACT="s|__no_secret_configured__|&|"   # no-op
           fi
@@ -211,7 +217,7 @@ jobs:
       # result in a form that reveals it.
       - name: Verify the injection landed
         env:
-          TELEMETRY_DECK_APP_ID: ${{ secrets.TELEMETRY_DECK_APP_ID }}
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
         run: |
           set -euo pipefail
           APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
@@ -220,7 +226,7 @@ jobs:
           BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
                     "$APP/Info.plist" 2>/dev/null || echo "")
 
-          if [ -z "${TELEMETRY_DECK_APP_ID:-}" ]; then
+          if [ -z "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
             if [ -n "$BAKED" ]; then
               echo "::error title=Unexpected ID::No secret was provided, but the built app carries a non-empty TelemetryDeckAppID. Something is injecting an ID outside this workflow."
               exit 1
@@ -237,7 +243,7 @@ jobs:
             echo "::error title=Placeholder ID::The built app carries the all-zeros placeholder from Local.xcconfig.example, not a real App ID."
             exit 1
           fi
-          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID" ]; then
+          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID_IOS" ]; then
             echo "::error title=Mismatch::The built app's TelemetryDeckAppID does not match the secret."
             exit 1
           fi

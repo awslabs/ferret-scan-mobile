@@ -3,7 +3,6 @@
 
 import Foundation
 import SwiftUI
-import UIKit
 
 /// Drives the folder scan + delete flow and publishes state to the UI.
 @MainActor
@@ -54,7 +53,10 @@ final class ScanViewModel: ObservableObject {
     /// on scenePhase changes. An async reveal that lands AFTER the app backgrounds
     /// must NOT persist raw values — this flag lets the reveal continuation drop
     /// them instead, so a late-landing reveal can't retain a secret while suspended.
-    var sceneActive: Bool = true
+    /// `@Published` so multi-window surfaces (All Findings) can clear their local
+    /// reveal tracking when the app deactivates — on macOS scenePhase doesn't
+    /// reliably fire on deactivate, so views observe this instead.
+    @Published var sceneActive: Bool = true
 
     /// True once a scan-for-contents pass has run over the current folder.
     var hasScanned: Bool { !findingsByPath.isEmpty }
@@ -170,26 +172,28 @@ final class ScanViewModel: ObservableObject {
     /// snapshot (during .inactive), so revealed secrets are gone before iOS
     /// captures the thumbnail — same guarantee the scenePhase handler intended,
     /// now independent of the view hierarchy. Mirrors PhotoScanCache's observer.
-    /// Tokens for the block-based lifecycle observers, so they can be removed in
-    /// deinit. Block observers are keyed by the returned token (NOT by `self`), so
-    /// without this they'd linger in NotificationCenter after the VM is gone —
+    /// Tokens for the lifecycle observers (via the AppLifecycle platform seam),
+    /// so they can be cancelled in deinit. Observers are keyed by the returned
+    /// token (NOT by `self`), so without this they'd linger after the VM is gone —
     /// harmless (the [weak self] block no-ops) but an unbounded leak for any VM
     /// created more than once (e.g. the per-presentation photo dashboard VM).
-    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var lifecycleObservers: [LifecycleToken] = []
 
     init() {
-        for name in [UIApplication.willResignActiveNotification,
-                     UIApplication.didReceiveMemoryWarningNotification] {
-            let token = NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.sceneActive = false
-                    self?.maskAllRevealed()
-                }
-            }
-            lifecycleObservers.append(token)
-        }
+        // Re-mask on the BROAD privacy set (deactivate, and on macOS also screen
+        // lock / screensaver / sleep / memory pressure — docs/macos-design.md
+        // §5.1). Masking is safe to over-trigger.
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeMaskTriggers { [weak self] in
+            self?.maskAllRevealed()
+        })
+        // Clear the reveal-persist guard ONLY on genuine suspension that has a
+        // paired restorer (iOS willResign/memory; macOS deactivate/sleep) — see
+        // observeSceneInactive. Kept separate from masking so lock/screensaver/
+        // memory-pressure can re-mask WITHOUT wedging sceneActive false for the
+        // session (the bug the split fixes).
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneInactive { [weak self] in
+            self?.sceneActive = false
+        })
 
         // Restore the flag HERE, not only in a view.
         //
@@ -205,16 +209,11 @@ final class ScanViewModel: ObservableObject {
         // Owning recovery in the VM makes it independent of which view (or tab) is
         // rendered, and pairs each clearer with a restorer on the same layer.
         // Pinned by ios/FerretScanTests/SceneActiveMemoryWarningTests.swift.
-        let becameActive = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // Only the flag: do NOT un-mask anything. Values stay masked until the
-                // user explicitly reveals again, which is the privacy contract.
-                self?.sceneActive = true
-            }
-        }
-        lifecycleObservers.append(becameActive)
+        lifecycleObservers.append(contentsOf: AppLifecycle.observeSceneActive { [weak self] in
+            // Only the flag: do NOT un-mask anything. Values stay masked until the
+            // user explicitly reveals again, which is the privacy contract.
+            self?.sceneActive = true
+        })
     }
 
     /// Re-mask every file that currently has revealed raw values. Idempotent and
@@ -224,8 +223,9 @@ final class ScanViewModel: ObservableObject {
     }
 
     deinit {
-        // removeObserver is thread-safe, so it's fine from a nonisolated deinit.
-        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        // LifecycleToken.cancel() is thread-safe, so it's fine from a
+        // nonisolated deinit.
+        lifecycleObservers.forEach { $0.cancel() }
         ScanViewModel.purgeScratch()
     }
 

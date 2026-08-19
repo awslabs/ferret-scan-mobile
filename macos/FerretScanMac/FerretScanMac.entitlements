@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Sandbox on in every channel (docs/macos-design.md §6): the
+	     NSOpenPanel/NSSavePanel powerbox grants exactly what the user picks,
+	     OS-enforcing the app's no-standing-access privacy model. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Read-only suffices: scans never modify user files; report exports go
+	     through NSSavePanel, which grants its own per-file write. -->
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<!-- "Remember last folder" (opt-in, default off) persists the grant as an
+	     app-scoped security bookmark. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- This is the DEBUG/default set: com.apple.security.network.client is
+	     deliberately ABSENT, so a local/dev build is OS-guaranteed unable to send
+	     anything off-device (SPEC §7.1 becomes structurally enforced — stronger
+	     than iOS, which has no such entitlement to omit). The shipping telemetry
+	     lane is FerretScanMac.Release.entitlements, which adds network.client;
+	     project.yml selects it for the Release configuration. To exercise
+	     telemetry locally, build Release with an injected TELEMETRY_DECK_APP_ID. -->
+</dict>
+</plist>

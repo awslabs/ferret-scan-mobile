@@ -92,8 +92,13 @@ enum AboutContent {
         return "\(short) (\(build))"
     }
 
+    #if os(macOS)
     static let shareText =
-        "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your phone."
+        "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your Mac."
+    #else
+    static let shareText =
+        "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your device."
+    #endif
 
     static let terms = """
     **Ferret Scan — Terms & Conditions**
@@ -123,6 +128,45 @@ enum AboutContent {
     // sentences false for a build with a TelemetryDeck App ID injected, so the
     // scanning promise is now stated precisely (nothing a scan touches leaves) and
     // the one exception is disclosed rather than contradicted.
+    // Precision-worded per platform: every sentence MUST stay factually true of
+    // the SHIPPED build. The macOS text differs where the platform genuinely
+    // does (clipboard expiry is app-enforced with no Universal Clipboard
+    // exclusion; at-rest protection is FileVault + owner-only permissions, not
+    // iOS Data Protection classes) — the honest-downgrade rule from
+    // docs/macos-design.md §5.
+    #if os(macOS)
+    static let privacy = """
+    **Ferret Scan — Privacy Policy**
+
+    **The short version: nothing a scan touches ever leaves your device.**
+
+    - **On-device scanning.** All detection runs locally on your Mac. File \
+    contents, photos, file names, folder paths, and findings are never uploaded \
+    or sent off-device.
+    - **No account, no backend.** The app has no login, and no server holds your \
+    data.
+    - **What's stored on your Mac.** Your scan history (masked findings and \
+    the folders you scanned) and your settings are stored locally in the app's \
+    private container with owner-only permissions, excluded from Time Machine \
+    backups. Turn on FileVault to encrypt them (and everything else) at rest. \
+    You can clear the history at any time from the Insights screen.
+    - **Revealed values.** A raw value is only shown when you explicitly click \
+    Reveal, is kept in memory only, and is cleared when you switch to another \
+    app, lock the screen, or close the window. Copied values are cleared from \
+    the clipboard by the app after your chosen interval; until then macOS may \
+    sync them to your other devices via Universal Clipboard.
+    - **Anonymous usage statistics.** This build may send anonymous, aggregated \
+    usage statistics (TelemetryDeck) so we can see which features are used and \
+    where errors happen: event names, coarse count ranges (for example \
+    "11-25 files"), and yes/no flags. It can never include file names, folder \
+    paths, photo content, or anything a scan finds — the app has no way to put \
+    that data into a statistic. No IP addresses are stored and there is no \
+    cross-app tracking. Settings shows whether this build has it active.
+
+    Beyond those anonymous statistics, there is no personal data for us to \
+    access, sell, or share.
+    """
+    #else
     static let privacy = """
     **Ferret Scan — Privacy Policy**
 
@@ -152,6 +196,7 @@ enum AboutContent {
     Beyond those anonymous statistics, there is no personal data for us to \
     access, sell, or share.
     """
+    #endif
 }
 
 /// Renders a block of Markdown-ish text as a simple scrollable legal page.
@@ -167,7 +212,7 @@ private struct LegalTextView: View {
                 .padding()
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
     }
 }
 
@@ -195,6 +240,6 @@ private struct LicensesView: View {
             }
         }
         .navigationTitle("Licenses")
-        .navigationBarTitleDisplayMode(.inline)
+        .ferretInlineTitle()
     }
 }

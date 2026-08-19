@@ -11,5 +11,9 @@
 // Get an App ID at https://dashboard.telemetrydeck.com (free tier). The App ID
 // is a write-only ingest identifier (not a secret), but we keep it local by
 // convention so dev/CI/fork builds stay dormant unless explicitly configured.
+//
+// iOS and macOS are SEPARATE TelemetryDeck apps → DISTINCT vars, DISTINCT IDs.
+// Set whichever platform(s) you build locally; leave the other empty (dormant).
 
-TELEMETRY_DECK_APP_ID = 00000000-0000-0000-0000-000000000000
+TELEMETRY_DECK_APP_ID_IOS = 00000000-0000-0000-0000-000000000000
+TELEMETRY_DECK_APP_ID_MACOS = 00000000-0000-0000-0000-000000000000

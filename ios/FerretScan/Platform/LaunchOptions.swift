@@ -1,0 +1,149 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+
+/// DEBUG-only launch hooks used to preview screens and drive UI tests without
+/// the system folder picker (e.g. `-seedLarge -autoScan -openAllFindings`).
+///
+/// These exist ONLY so screenshots and XCUITests can reach deep screens
+/// deterministically. Every accessor reads from `debugArgs`, which is empty in
+/// Release builds — so in a shipped app all of these are inert no-ops and the
+/// demo-seeding code below is compiled out entirely.
+enum LaunchOptions {
+    /// Launch arguments, but ONLY in DEBUG. In Release this is always empty, so
+    /// every hook returns its "off" value and cannot be triggered.
+    private static var debugArgs: [String] {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments
+        #else
+        return []
+        #endif
+    }
+
+    private static func value(after flag: String) -> String? {
+        let args = debugArgs
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    /// -demoFolder <path> opens a folder on launch (the app's own Documents
+    /// container is not security-scoped, so no bracketing is needed there).
+    static var demoFolder: URL? { value(after: "-demoFolder").map { URL(fileURLWithPath: $0) } }
+
+    /// -autoScan runs the content scan automatically once the demo folder loads.
+    static var autoScan: Bool { debugArgs.contains("-autoScan") }
+
+    /// -openFile <name> pushes the detail view for a file after auto-scan.
+    static var openFile: String? { value(after: "-openFile") }
+
+    /// -reveal turns on raw-value reveal in the auto-opened detail view.
+    static var reveal: Bool { debugArgs.contains("-reveal") }
+
+    /// -expandFirst expands the first finding row in the detail view.
+    static var expandFirst: Bool { debugArgs.contains("-expandFirst") }
+
+    /// -openSkipped / -openAllFindings auto-present those sheets; -openDashboard /
+    /// -openInsights jump to that tab (consumed in RootTabView).
+    static var openSkipped: Bool { debugArgs.contains("-openSkipped") }
+    static var openAllFindings: Bool { debugArgs.contains("-openAllFindings") }
+    static var openDashboard: Bool { debugArgs.contains("-openDashboard") }
+    static var openInsights: Bool { debugArgs.contains("-openInsights") }
+
+    /// -seedDemo/-seedLarge imply the Scan tab (the document-list flow the demo
+    /// data drives), so tests land on the right screen after the tab refactor.
+    static var startOnScanTab: Bool {
+        debugArgs.contains("-seedDemo") || debugArgs.contains("-seedLarge")
+            || debugArgs.contains("-openAllFindings") || debugArgs.contains("-openSkipped")
+    }
+
+    /// -seedPhotos auto-presents the Photo Scan sheet and injects synthetic scanned
+    /// results into it — the ONLY way to UI-test the photo flow, since the system
+    /// PhotosPicker is out-of-process and XCUITest can't drive it. The Scan tab
+    /// hosts the sheet, so this also implies starting there. Inert in Release.
+    static var seedPhotos: Bool { debugArgs.contains("-seedPhotos") }
+
+    /// -openFirstPhoto (with -seedPhotos, macOS): once the seeded results land,
+    /// push the first photo's detail — reaches the pushed-detail state for
+    /// screenshot verification without UI scripting (which needs Accessibility).
+    static var openFirstPhoto: Bool { debugArgs.contains("-openFirstPhoto") }
+
+    /// -revealPhotos (with -openFirstPhoto): auto-reveal the first photo's
+    /// findings, the precondition for the AI second-opinion row.
+    static var revealPhotos: Bool { debugArgs.contains("-revealPhotos") }
+
+    /// -aiStub: install a canned FindingVerifier so the AI second-opinion UI
+    /// renders deterministically without Apple Intelligence being enabled.
+    static var aiStub: Bool { debugArgs.contains("-aiStub") }
+
+    /// -aiStubUnavailable: force an UNAVAILABLE AI capability, so the
+    /// "why it can't run" explanation is testable on any machine.
+    static var aiStubUnavailable: Bool { debugArgs.contains("-aiStubUnavailable") }
+
+    /// -forceLaunchPad: show Home's "Scan Something" tiles even when history
+    /// exists (on macOS they are first-run onboarding and hide afterwards). Purely
+    /// presentational, so a test can exercise the tile route without touching the
+    /// machine's real scan history.
+    static var forceLaunchPad: Bool { debugArgs.contains("-forceLaunchPad") }
+
+    /// -centerWindow (macOS): ignore the restored window frame and center on the
+    /// MAIN screen. A frame persisted on a secondary display otherwise makes
+    /// screenshot verification capture that display's contents instead.
+    static var centerWindow: Bool { debugArgs.contains("-centerWindow") }
+
+    /// -noAutoDashboard suppresses the post-scan dashboard so UI tests can assert
+    /// on the document list directly (production always auto-opens it).
+    static var noAutoDashboard: Bool { debugArgs.contains("-noAutoDashboard") }
+
+    /// -groupBy <type|findings> presets the group mode (preview only).
+    static var groupBy: String? { value(after: "-groupBy") }
+
+    /// -theme <system|light|dark> presets appearance (preview only).
+    static var theme: String? { value(after: "-theme") }
+
+    /// -seedDemo writes a self-contained demo folder into the app's temp dir and
+    /// returns its URL. Used by UI tests so they don't depend on external paths.
+    /// -seedLarge writes a bigger, varied folder to exercise grouping/search.
+    /// Compiled out of Release builds entirely.
+    static var seedDemoFolder: URL? {
+        #if DEBUG
+        let args = debugArgs
+        let large = args.contains("-seedLarge")
+        guard large || args.contains("-seedDemo") else { return nil }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DemoDocs", isDirectory: true)
+        let fm = FileManager.default
+        try? fm.removeItem(at: dir)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // NOTE: these are AWS-reserved documentation example values (the same
+        // AKIAIOSFODNN7EXAMPLE key AWS uses in its own docs), not real secrets —
+        // they exist so the demo has something for the scanner to detect.
+        var files: [String: String] = [
+            "contacts.csv": "name,email,card\nJordan,jordan@example.com,5500-0000-0000-0004\n",
+            "config.yaml": "db:\n  password: hunter2\n", // pragma: allowlist secret
+            "secrets.json": "{\"apiKey\":\"AKIAIOSFODNN7EXAMPLE\"}\n", // pragma: allowlist secret
+            "plain.txt": "ordinary harmless text\n",
+            "archive.zip": "PK\u{03}\u{04}binary",     // skipped (unsupported)
+            "clip.mkv": "\u{00}\u{00}video bytes",       // skipped (unsupported)
+        ]
+
+        if large {
+            // A spread of types + sizes so grouping and sorting are visible.
+            for i in 1...12 { files["report-\(i).txt"] = String(repeating: "lorem ipsum ", count: i * 20) }
+            for i in 1...6 { files["data-\(i).csv"] = "a,b,c\n" + String(repeating: "1,2,3\n", count: i * 5) }
+            for i in 1...5 { files["notes-\(i).md"] = "# Note \(i)\ncall 206-555-01\(i)3\n" }
+            for i in 1...4 { files["service-\(i).go"] = "package main // token AKIAIOSFODNN7EXAMPLE\n" } // pragma: allowlist secret
+            for i in 1...4 { files["settings-\(i).json"] = "{\"i\":\(i)}\n" }
+            for i in 1...3 { files["deploy-\(i).yaml"] = "env: prod\nkey: value\(i)\n" }
+        }
+
+        for (name, body) in files {
+            try? body.data(using: .utf8)?.write(to: dir.appendingPathComponent(name))
+        }
+        return dir
+        #else
+        return nil
+        #endif
+    }
+}

@@ -13,7 +13,12 @@ struct HomeView: View {
     @Binding var scanIntent: ScanIntent?
 
     @State private var showingSettings = false
+    #if os(iOS)
+    /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
+    /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
+    /// leaving it would invite the modal route back in.
     @State private var showingPhotoScan = false
+    #endif
 
     private var hasHistory: Bool { !insightsStore.records.isEmpty }
 
@@ -48,25 +53,23 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     riskCards
-                    launchPad
+                    if showLaunchPad { launchPad }
                     if !recentLocations.isEmpty { recentSection }
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.ferretGroupedBackground)
             .navigationTitle("Ferret Scan")
-            .navigationBarTitleDisplayMode(.inline)
+            .ferretInlineTitle()
             .navigationDestination(for: UUID.self) { id in
                 if let record = insightsStore.findingsForRecord(id) {
                     ScanRecordDetailView(record: record, showsDone: false)
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSettings = true } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
+                ToolbarItem(placement: .ferretTrailing) {
+                    FerretSettingsButton(showingSettings: $showingSettings)
+                        .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showingSettings, onDismiss: {
@@ -83,9 +86,11 @@ struct HomeView: View {
             }) {
                 SettingsView(settings: settings, currentFolder: vm.folder)
             }
+            #if os(iOS)
             .sheet(isPresented: $showingPhotoScan) {
                 PhotoScanView(settings: settings, insightsStore: insightsStore)
             }
+            #endif
         }
     }
 
@@ -138,7 +143,7 @@ struct HomeView: View {
             Spacer()
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Color.ferretCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -160,7 +165,7 @@ struct HomeView: View {
             HStack(spacing: 8) {
                 countChip("H", high, .red)
                 countChip("M", medium, .orange)
-                countChip("L", low, Color(.systemGray))
+                countChip("L", low, Color.ferretGray)
             }
             Text(subtitle)
                 .font(.caption2)
@@ -177,7 +182,7 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Color.ferretCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(threat.label). \(high) high, \(medium) medium, \(low) low.")
@@ -196,6 +201,27 @@ struct HomeView: View {
 
     // MARK: - Launch pad
 
+    /// Whether to offer the "Scan Something" tiles.
+    ///
+    /// On macOS they are ONBOARDING, not navigation: the sidebar (Files / Photos,
+    /// ⌘2 / ⌘3) is always on screen and is where a desktop user expects to switch
+    /// surfaces, so once there is history the tiles are a third duplicate route to
+    /// somewhere already one click away. They stay for a first run, when Home is
+    /// otherwise an empty set of dials and the user needs a way in.
+    ///
+    /// On iOS they are the PRIMARY affordance — there is no persistent sidebar, so
+    /// they always show.
+    private var showLaunchPad: Bool {
+        #if os(macOS)
+        #if DEBUG
+        if LaunchOptions.forceLaunchPad { return true }
+        #endif
+        return !hasHistory
+        #else
+        return true
+        #endif
+    }
+
     private var launchPad: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Scan Something")
@@ -204,11 +230,20 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 launchTile(title: "Photos", subtitle: "Screenshots, IDs",
                            icon: "photo.on.rectangle.angled", color: .purple) {
+                    #if os(macOS)
+                    // Photos is a SIBLING SECTION on the desktop, so select it —
+                    // never present it modally. A macOS sheet renders no window
+                    // toolbar, so this route silently lost the reveal and overflow
+                    // controls, and it built its OWN scanner: a scan started from
+                    // Home was then invisible in the Photos section.
+                    selectedTab = .photos
+                    #else
                     // Present the photo scan right here on Home (rather than jumping
                     // to the Scan tab) so dismissing it returns to Home, where the
                     // risk cards immediately reflect the new results — no stranding
                     // on the unrelated folder view.
                     showingPhotoScan = true
+                    #endif
                 }
                 launchTile(title: "Folder", subtitle: "Files & documents",
                            icon: "folder.badge.plus", color: .blue) {
@@ -235,10 +270,11 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("LaunchTile_\(title)")
     }
 
     // MARK: - Recent
@@ -288,7 +324,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -310,7 +346,7 @@ private struct RiskDonut: View {
         return [
             (Double(high) / t, .red),
             (Double(medium) / t, .orange),
-            (Double(low) / t, Color(.systemGray)),
+            (Double(low) / t, Color.ferretGray),
         ]
     }
 
@@ -318,7 +354,7 @@ private struct RiskDonut: View {
         ZStack {
             if total == 0 {
                 Circle()
-                    .stroke(Color(.systemGray5), lineWidth: 10)
+                    .stroke(Color.ferretGray5, lineWidth: 10)
             } else {
                 // Draw each band as an arc segment around the full circle.
                 let frs = segments
