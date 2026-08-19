@@ -90,6 +90,42 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   _why_. Files: `ios/FerretScan/FileFindingsView.swift`, `mobile-shared/scan.go`,
   `mobile-shared/finder.go`.
 
+- **Revealed clipboard value survives process death (Android)** — `SecureClipboard.copy`
+  schedules its only clear with `mainHandler.postDelayed`
+  (`SecureClipboard.kt:63-67`), so the timer dies with the process. Swipe the app away,
+  or let a low-memory kill land, inside the auto-clear window and the raw revealed
+  secret stays on the system clipboard indefinitely — readable by any app that looks,
+  and by the next paste anywhere. `EXTRA_IS_SENSITIVE` (API 33+, `:52-54`) hides the
+  preview toast; it does not clear anything. Verified by reading: `postDelayed` is the
+  only path to `clearIfOurs`, and no other file in the app touches `ClipboardManager`.
+  Android is the only one of the three targets with no survival mechanism — iOS uses
+  OS-enforced `.expirationDate` + `.localOnly` (`SecureClipboard.swift:21-30`), macOS
+  has terminate-clear plus a launch reaper. The app already reaps orphaned scratch files
+  at launch for precisely this failure mode (`MainActivity.kt:86-90`); the clipboard was
+  left out of that sweep.
+  Fix: clear on stop/process exit and reap at launch, mirroring macOS. Note the launch
+  reaper **cannot** use the existing token — `counter` is in-process state and resets, so
+  a restarted process cannot recognise its own clip by token. Match on `LABEL` (or on
+  `TOKEN_KEY` being present) instead, so a value the user copied from another app in the
+  interim is still left untouched. Files:
+  `android/app/src/main/java/com/awslabs/ferretscan/SecureClipboard.kt`,
+  `MainActivity.kt`.
+
+- **No bidi / Trojan-Source stripping on Android display paths** — a filename or finding
+  value carrying a bidi override (U+202A-202E) or isolate (U+2066-2069) renders
+  reordered, so a file can show a benign-looking name in the UI while being something
+  else on disk. iOS neutralises this in `ios/FerretScan/Shared/DisplaySafeText.swift`
+  (commit `94cfeb1`); Android has no analog — no bidi handling anywhere in
+  `android/app/src/main/java/`.
+  The one sanitizer that exists is not a substitute. `AIVerifier.sanitize`
+  (`AIVerifier.kt:218-225`) maps `Char.isISOControl()` plus U+2028/2029, and
+  `isISOControl()` covers only U+0000-001F and U+007F-009F — the override and isolate
+  ranges are category Cf and fall straight through. It is also a _prompt_ sanitizer, so
+  it is the wrong hook for display regardless.
+  Fix: port `DisplaySafeText` as `DisplaySafeText.kt` and route rendered filenames and
+  finding values through it. Carried over from the 2026-08-17 pass; the 2026-08-19 pass
+  did not re-flag it because `SafImporter.kt` was out of slice, not because it was fixed.
+
 - ~~**`sceneActive` wedged false after a memory warning, silently disabling Reveal**~~
   **FIXED.** `ScanViewModel.init` now observes `UIApplication.didBecomeActiveNotification`
   and restores `sceneActive = true` itself, so recovery no longer depends on
@@ -211,6 +247,15 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   fd 1 is the device log"; that was asserted without testing and is wrong. The exposure
   is real for the planned **desktop agent**, where stdout is a terminal. Ask upstream to
   route it through the configured writer (or drop it) — a one-line fix.
+  **Android status (2026-08-19):** the genuinely open question is narrower than "Android
+  lacks a guard". There is no guard on _any_ platform, because none was needed once the
+  write was measured to go nowhere. What is unchecked is whether Android's native fd 1/2
+  reaches logcat or a bugreport — one measurement: scan a file whose name carries PII,
+  then `adb logcat -d | grep`. Until someone runs it this stays 🟡, at the same rank as
+  iOS, for the same reason. A scan on 2026-08-19 re-raised it as HIGH citing a missing
+  `EngineStdoutGuard`; no such symbol exists anywhere in this repo, and the exposure
+  question had already been answered by the measurement above — which is the same mistake
+  the retraction two paragraphs up exists to prevent.
 
 - **Expose `IncompleteReason` across the bind boundary** — the CLI can say _why_ a
   scan was partial; the facade only forwards the boolean, so the app cannot explain
