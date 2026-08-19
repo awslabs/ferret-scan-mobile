@@ -126,6 +126,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Reap a revealed value left on the clipboard by a clear that never landed — the
+    // app was backgrounded when its timer fired, or the process died first.
+    //
+    // This hook rather than onCreate/onResume, and it is not a stylistic choice:
+    // clearing the clipboard requires WINDOW FOCUS on Android 10+
+    // (ClipboardService.clearPrimaryClip gates on clipboardAccessAllowed and otherwise
+    // silently returns), and focus is exactly what this callback reports. In onCreate
+    // the window has none yet, so the clear would no-op and the secret would survive
+    // the very sweep meant to remove it. See SecureClipboard's class comment.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) SecureClipboard.reapIfDue(this)
+    }
+
     // A shortcut tapped while the app is already running (launchMode=singleTop) is
     // delivered here rather than as a fresh onCreate. Update the backing intent and
     // surface the route so the running composition navigates.
