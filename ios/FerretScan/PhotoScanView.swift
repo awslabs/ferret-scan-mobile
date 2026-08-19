@@ -501,7 +501,7 @@ struct PhotoScanContent: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             #else
-            Text("Screenshots and photos of documents often contain sensitive text — bank details, ID numbers, one-time login codes. Text is read on your device and never leaves your phone.")
+            Text("Screenshots and photos of documents often contain sensitive text — bank details, ID numbers, one-time login codes. Text is read on your device and never leaves it.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

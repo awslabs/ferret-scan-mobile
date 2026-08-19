@@ -97,7 +97,7 @@ enum AboutContent {
         "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your Mac."
     #else
     static let shareText =
-        "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your phone."
+        "Ferret Scan — find sensitive data (PII, secrets, credit cards, SSNs) in your files and photos, entirely on-device. No account, no network, nothing leaves your device."
     #endif
 
     static let terms = """

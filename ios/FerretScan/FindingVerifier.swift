@@ -109,7 +109,7 @@ enum AICapability: Equatable {
             #if os(macOS)
             return "This Mac doesn’t support Apple Intelligence."
             #else
-            return "This iPhone doesn’t support Apple Intelligence."
+            return "This device doesn’t support Apple Intelligence."
             #endif
         case .appleIntelligenceNotEnabled:
             #if os(macOS)

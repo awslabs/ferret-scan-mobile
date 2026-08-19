@@ -111,7 +111,7 @@ struct SettingsView: View {
                     PrivacyInfoRow(
                         icon: "icloud.slash",
                         title: "On-device only",
-                        detail: "Scanning runs entirely on your phone. No file contents, paths, or findings are ever sent over the network.")
+                        detail: "Scanning runs entirely on your device. No file contents, paths, or findings are ever sent over the network.")
                     PrivacyInfoRow(
                         icon: "clock.arrow.circlepath",
                         title: "Nothing is kept",
@@ -171,7 +171,7 @@ struct SettingsView: View {
                         #if os(macOS)
                         Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your Mac, never leaves the device, and may raise a finding's risk — the scanner's result is always kept.")
                         #else
-                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your iPhone, never leaves the device, and may raise or lower a finding's risk — the scanner's result is always kept.")
+                        Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your device, never leaves it, and may raise or lower a finding's risk — the scanner's result is always kept.")
                         #endif
                     }
                 }

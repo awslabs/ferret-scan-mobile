@@ -799,7 +799,7 @@ private struct EmptyStateView: View {
                 .controlSize(.large)
             }
             .padding(.horizontal, 40)
-            Label("Everything is scanned on your device. Your files never leave your phone.",
+            Label("Everything is scanned on your device. Your files never leave it.",
                   systemImage: "lock.shield")
                 .font(.caption)
                 .foregroundStyle(.secondary)
