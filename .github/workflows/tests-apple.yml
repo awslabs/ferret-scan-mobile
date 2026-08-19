@@ -58,6 +58,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # Callable, so a RELEASE can depend on it: tagging must not be able to produce a
+  # downloadable build from code the pipeline never tested. The release lanes call
+  # this instead of duplicating the matrix, and calling it (rather than adding a
+  # `tags:` trigger here) keeps a tag from starting two independent runs.
+  workflow_call:
 
 permissions:
   contents: read
