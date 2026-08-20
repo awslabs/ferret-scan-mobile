@@ -429,12 +429,24 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   fd 1 is the device log"; that was asserted without testing and is wrong. The exposure
   is real for the planned **desktop agent**, where stdout is a terminal. Ask upstream to
   route it through the configured writer (or drop it) — a one-line fix.
-  **Android status (2026-08-19):** the genuinely open question is narrower than "Android
-  lacks a guard". There is no guard on _any_ platform, because none was needed once the
-  write was measured to go nowhere. What is unchecked is whether Android's native fd 1/2
-  reaches logcat or a bugreport — one measurement: scan a file whose name carries PII,
-  then `adb logcat -d | grep`. Until someone runs it this stays 🟡, at the same rank as
-  iOS, for the same reason. A scan on 2026-08-19 re-raised it as HIGH for the absence of
+  **Android status (2026-08-20): MEASURED, and inert.** The open question was never
+  "Android lacks a guard" — it was whether Android's native fd 1/2 reaches logcat, which
+  nobody had checked. It has now been run: scanning a file named
+  `i9probe-SSN-449-87-4100-jane.doe@example.com.jpg` in the real app process on an
+  emulator (Pixel 8 AVD, Android 16 / API 36, arm64) produced **zero** occurrences of
+  the engine's message and **zero** of the PII-carrying filename across the captured
+  log, from 332 lines of logcat — so the buffer was not merely empty. Consistent with
+  `log.redirect-stdio` being unset, which is the default under which an app process's
+  stdout and stderr go to /dev/null.
+  Pinned by `android/app/src/androidTest/.../EngineLogExposureTest.kt` rather than
+  recorded only here, because this answer can go stale without anyone touching this
+  repo: the leaking write already MOVED from stdout to stderr between engine pins, and a
+  future platform or OEM build could redirect app stdio. A doc goes stale silently; a
+  test fails. Not run by CI — GitHub's runners have no device — so re-run it with
+  `make -f Makefile.android test` after an engine bump.
+  Caveat worth keeping: this was an EMULATOR, not physical hardware, and an OEM build
+  could differ. It is the same class of scoping the iOS result carries.
+  An earlier scan re-raised it as HIGH for the absence of
   an `EngineStdoutGuard` equivalent. Correcting an earlier rebuttal here, which claimed
   no such symbol exists in this repo: it DOES —
   `ios/FerretScan/Platform/EngineStdoutGuard.swift`, tracked, and since PR #12 it dup2's
