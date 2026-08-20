@@ -171,6 +171,10 @@ struct FileFindings: Identifiable {
     var medium: Int
     var low: Int
     var incomplete: Bool
+    /// WHY the scan was partial, from the engine. Defaulted so the many
+    /// existing initializer call sites (tests, fixtures, filtering) keep
+    /// compiling; only the decode path and the banner need to know about it.
+    var incompleteReason: String = ""
     var error: String
     var findings: [Finding]
 
@@ -192,7 +196,8 @@ struct FileFindings: Identifiable {
             high: kept.filter { $0.confidence == .high }.count,
             medium: kept.filter { $0.confidence == .medium }.count,
             low: 0,
-            incomplete: incomplete, error: error, findings: kept
+            incomplete: incomplete, incompleteReason: incompleteReason,
+            error: error, findings: kept
         )
     }
 }
@@ -316,6 +321,9 @@ enum Scanner {
                 medium: r["medium"] as? Int ?? 0,
                 low: r["low"] as? Int ?? 0,
                 incomplete: r["incomplete"] as? Bool ?? false,
+                // displaySafe: the reason can quote a file name, which is
+                // untrusted text (bidi/invisible-char spoofing).
+                incompleteReason: (r["incompleteReason"] as? String ?? "").displaySafe,
                 error: (r["error"] as? String ?? "").displaySafe,   // may quote a file name
                 findings: findings
             )

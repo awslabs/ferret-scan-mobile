@@ -4,6 +4,16 @@
 import WidgetKit
 import SwiftUI
 
+// Lock Screen redaction: the finding COUNT and the PII-type names are marked
+// .privacySensitive(), so iOS blanks them while the device is locked and renders
+// them normally once unlocked. The 2026-08-19 audit REJECTED this as a
+// vulnerability and that reading is right — the app-icon badge already publishes
+// the same count to the Home Screen by design (ContentView sets it from
+// currentExposure.total), the widget is opt-in, and lock-screen visibility is the
+// user's own iOS setting. It is taken as the cheap hardening it is: the snapshot
+// never holds raw values (threat-model I-3), and now the aggregates do not sit on a
+// locked screen either.
+
 @main
 struct FerretScanWidgetBundle: WidgetBundle {
     var body: some Widget {
@@ -81,6 +91,7 @@ struct FerretScanWidgetEntryView: View {
                     .foregroundStyle(threat.color)
             }
             Text(entry.data.totalFindings > 0 ? "\(entry.data.totalFindings)" : threat.label)
+                .privacySensitive()
                 .font(entry.data.totalFindings > 0 ? .title2.bold().monospacedDigit() : .caption.bold())
                 .foregroundStyle(threat.color)
             if let date = entry.data.lastScanDate {
@@ -112,6 +123,7 @@ struct FerretScanWidgetEntryView: View {
                     .foregroundStyle(threat.color)
                 if entry.data.totalFindings > 0 {
                     Text("\(entry.data.totalFindings) active")
+                        .privacySensitive()
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -144,6 +156,7 @@ struct FerretScanWidgetEntryView: View {
                             .fill(threat.color)
                             .frame(width: 3, height: 12)
                         Text(WidgetData.friendlyType(item.type))
+                            .privacySensitive()
                             .font(.system(size: 10))
                             .lineLimit(1)
                         Spacer()
@@ -187,6 +200,7 @@ struct FerretScanWidgetEntryView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 0) {
                     Text("\(entry.data.totalFindings)")
+                        .privacySensitive()
                         .font(.system(size: 34, weight: .bold).monospacedDigit())
                         .foregroundStyle(threat.color)
                     Text("active")
@@ -217,6 +231,7 @@ struct FerretScanWidgetEntryView: View {
                             .fill(threat.color.opacity(0.7))
                             .frame(width: 3, height: 14)
                         Text(WidgetData.friendlyType(item.type))
+                            .privacySensitive()
                             .font(.caption)
                             .lineLimit(1)
                         Spacer()

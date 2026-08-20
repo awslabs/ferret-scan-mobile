@@ -8,6 +8,30 @@ Working list of outstanding and proposed work. Feature tiers/status live in
 
 ## Recently shipped (iOS)
 
+- **Native macOS app (PR #12, merged 2026-08-19)** — SwiftUI-on-AppKit, sharing the
+  iOS sources and the gomobile-bound engine: sidebar shell (Home / Files / Photos /
+  Insights, ⌘1–⌘4), sortable document `Table`, Dashboard + All Findings windows,
+  NSOpenPanel + drag-and-drop, menu bar + Dock menu, macOS clipboard/file-protection/
+  window-capture forks, PDF export, AI second opinion. Also in that PR:
+  - engine pinned to the published **v2.3.2** tag (was a pseudo-version); the docx
+    golden holds at 75/64 on both platforms.
+  - **⌘C bypass closed** — a revealed value was selectable, so the keyboard copied it
+    straight to the pasteboard with no expiry/reaper. Selection is now gated on
+    whether the raw value is showing. NOT platform-guarded: iOS had the same hole.
+  - **stderr added to the I-9 guard** — v2.3.2 moved the leaking write from stdout to
+    stderr, out from under a stdout-only redirect. Both fds are guarded now, plus a
+    Go tripwire that fails if the write moves again or is fixed upstream.
+  - **false-clean fixed** — an INCOMPLETE file with 0 findings claimed "No sensitive
+    data detected" alongside the partial-scan banner. Shared view, so both platforms.
+  - **photo source image withheld until reveal** — the photo IS a picture of the
+    sensitive text; showing it beside masked rows defeated the masking.
+  - **iOS copy says "device", not "phone"/"iPhone"** — the app is universal, so those
+    six strings were false on iPad. Pinned by `DeviceNeutralCopyTests`.
+  - **CI: `tests-apple.yml`** runs the iOS + macOS unit suites and the Go tests on
+    every PR. Nothing ran them before, which is how several of the above shipped.
+  - **macOS release lane packages a launchable download** (`ditto` zip + README with
+    the quarantine step); ad-hoc signed, internal-testing only.
+
 - **UX / navigation redesign** — 3-tab shell (Home / Scan / Insights) with a
   persistent Home landing (risk cards + "Scan Something" launch pad + recent
   scans), Settings in Home's nav bar. Cross-area moves are 1 tap; post-scan lands
@@ -55,6 +79,13 @@ Working list of outstanding and proposed work. Feature tiers/status live in
 
 ## Recently shipped (Android)
 
+- ~~**Revealed clipboard value survives process death**~~ — FIXED in PR #14
+  (merged 2026-08-19). `SecureClipboard` now persists a wall-clock deadline and
+  `MainActivity` calls `reapIfDue` on focus, so a clip that outlived its timer is
+  cleared at next launch — the macOS pattern. NOTE: the 2026-08-19 security audit
+  still lists this as a confirmed HIGH; that audit ran at 13:42Z, ~6 hours BEFORE the
+  fix merged, so it is stale on this item, not wrong.
+
 - **Parity quick-wins (items 1-7)** — clipboard copy with auto-clear
   (`SecureClipboard.kt`, EXTRA_IS_SENSITIVE), confidence badge shows band only,
   engine `contextBefore/After` decoded (stripped on re-mask), pull-to-refresh +
@@ -73,45 +104,65 @@ Working list of outstanding and proposed work. Feature tiers/status live in
 
 Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
-- **False "No sensitive data" on container formats the finder accepts but cannot
-  extract** — the finder offers `.rtf` / `.pages` / `.epub` / `.tmp` as scannable, the
-  scan then returns `findingCount: 0, incomplete: true, error: ""`, and
-  `FileFindingsView` renders the green "No sensitive data detected in this file"
-  Section **and** the amber "Scan did not fully complete" Section, because they are two
-  independent `if`s (`FileFindingsView.swift:77` and `:81`). Verified: a file
-  containing `449-87-4100` in plain text reports **0 findings under a green badge**.
-  That is a false negative wearing a reassuring label, not just a cosmetic clash.
-  Engine-side behaviour is correct — the CLI warns on the same file; the facade
-  discards `IncompleteReason` at the bind boundary, and `mobile-shared/finder.go:123`
-  builds its gate with `NewFileRouter(false)` (no preprocessor instances) while
-  passing `enablePreprocessors: true` to `CanProcessFile`, so the finder promises
-  extraction the scan cannot deliver. Fix: suppress the green banner whenever
-  `incomplete` is set, and forward the engine's reason so the amber line can say
-  _why_. Files: `ios/FerretScan/FileFindingsView.swift`, `mobile-shared/scan.go`,
-  `mobile-shared/finder.go`.
+- **The EXPORTED report still makes the unqualified clean claim the UI no longer
+  makes** — `ReportGenerator.drawReportBody` ends with
+  `if filesWithFindings.isEmpty { drawBody("No sensitive data found.", .green) }`
+  (`ios/FerretScan/ReportGenerator.swift:232`) with no regard for `incomplete`, and its
+  summary line asserts "N files scanned" for files that were never read (`:209`). The
+  CSV is worse: it emits a row only per finding (`:39-56`), so a file the engine could
+  not read produces **no row at all** — it vanishes from the report rather than
+  carrying a caveat. Both platforms are affected: `drawReportBody` is shared by the
+  UIKit (`:106`) and AppKit (`:167`) PDF paths.
+  This is the same false-clean class fixed in `FileFindingsView`, and worse in an
+  export, because a PDF gets forwarded as evidence long after the screen is gone.
+  Fix: gate the green line on no file being incomplete, list incomplete files with
+  their reason, and give the CSV an explicit row or column for them.
+  Files: `ios/FerretScan/ReportGenerator.swift` (shared), and the Android
+  `ReportBuilder` equivalent is **Android's to check** — file it there, do not edit it.
 
-- **Revealed clipboard value survives process death (Android)** — `SecureClipboard.copy`
-  schedules its only clear with `mainHandler.postDelayed`
-  (`SecureClipboard.kt:63-67`), so the timer dies with the process. Swipe the app away,
-  or let a low-memory kill land, inside the auto-clear window and the raw revealed
-  secret stays on the system clipboard indefinitely — readable by any app that looks,
-  and by the next paste anywhere. `EXTRA_IS_SENSITIVE` (API 33+, `:52-54`) hides the
-  preview toast; it does not clear anything. Verified by reading: `postDelayed` is the
-  only path to `clearIfOurs`, and no other file in the app touches `ClipboardManager`.
-  Android is the only one of the three targets with no survival mechanism — iOS uses
-  OS-enforced `.expirationDate` + `.localOnly` (`SecureClipboard.swift:21-30`), macOS
-  has terminate-clear plus a launch reaper. The app already reaps orphaned scratch files
-  at launch for precisely this failure mode (`MainActivity.kt:86-90`); the clipboard was
-  left out of that sweep.
-  Fix: clear on stop/process exit and reap at launch, mirroring macOS. Note the launch
-  reaper **cannot** use the existing token — `counter` is in-process state and resets, so
-  a restarted process cannot recognise its own clip by token. Match on `LABEL` (or on
-  `TOKEN_KEY` being present) instead, so a value the user copied from another app in the
-  interim is still left untouched. Files:
-  `android/app/src/main/java/com/awslabs/ferretscan/SecureClipboard.kt`,
-  `MainActivity.kt`.
+- ~~**False "No sensitive data" on a file the scan could not extract**~~ — **FIXED.**
+  The green badge is now gated on all three of
+  `findings.isEmpty && error.isEmpty && !incomplete` (`FileFindingsView.swift:104`), so
+  an unreadable file gets the amber banner alone, now with the engine's reason.
+  Covered end to end by `TestPartialScanForwardsTheEngineReasonForAFalseCleanFile`.
+  **Two claims in the original entry were wrong, corrected by measurement:**
+  `.rtf` holding an SSN scans fine as text (`incomplete: false`, 1 finding), and
+  `.pages` returns an explicit `Unsupported file type` **error** rather than the
+  false-clean shape — and the green badge was already gated on `error.isEmpty`, so
+  neither extension ever produced it. The shape needs a file the extractor opens and
+  finds nothing in: a deflated zip with no OOXML body part, named `.docx`.
+  Still open, and the reason this is not fully closed: the **finder** half.
+  `mobile-shared/finder.go:123` builds its gate with `NewFileRouter(false)` (no
+  preprocessor instances) while passing `enablePreprocessors: true` to
+  `CanProcessFile`, so it still offers files the scan cannot extract. The user is no
+  longer misled about the result, but is still invited to scan files that cannot be
+  read. Files: `mobile-shared/finder.go`.
 
-- **No bidi / Trojan-Source stripping on Android display paths** — a filename or finding
+- ~~**Forward `IncompleteReason` through the facade**~~ — **DONE.** The facade now
+  carries `incompleteReason` (`mobile-shared/scan.go`), the Swift model decodes it
+  `.displaySafe` (the reason can quote a file name), and `FileFindingsView` renders it
+  under the amber banner — one shared view, so iOS AND macOS both gained it.
+  Contract pinned by `mobile-shared/incomplete_reason_test.go`. The coverage gap this
+  entry used to declare is **closed**: `TestPartialScanForwardsTheEngineReasonForAFalseCleanFile`
+  scans a real fixture and asserts the reason reaches the wire, that it explains
+  itself, that the shape is the false-clean one, and that the reason never quotes file
+  contents. Mutation-checked — deleting `fr.IncompleteReason = result.IncompleteReason`
+  fails it. The fixture also documents three near-misses that look like they should
+  work and do not (see the test's comment), so nobody re-derives them.
+  _Original analysis:_ MIS-FILED until now as an
+  upstream ask; it needs no engine change. ferret-scan v2.3.2 already exposes the
+  field publicly (`pkg/scan/scan.go:215`), and `mobile-shared/scan.go:138` forwards
+  only `result.Incomplete`, dropping the reason. Add `IncompleteReason` to the
+  `fileResult` JSON, decode it, and render it — that is what lets the incomplete
+  banner say WHY instead of just "results may be partial", and it unblocks the
+  false-"No sensitive data" defect above. Verified against the pinned module, not
+  assumed. Files: `mobile-shared/scan.go`, `ios/FerretScan/ScanModels.swift`,
+  `ios/FerretScan/FileFindingsView.swift`.
+
+- **No bidi / Trojan-Source stripping on Android display paths** — filed as **#16**
+  (Android owner). iOS/macOS shipped this in PR #4 (`DisplaySafeText`); detail lives
+  in the issue now.
+  _Original notes:_ — a filename or finding
   value carrying a bidi override (U+202A-202E) or isolate (U+2066-2069) renders
   reordered, so a file can show a benign-looking name in the UI while being something
   else on disk. iOS neutralises this in `ios/FerretScan/Shared/DisplaySafeText.swift`
@@ -175,6 +226,82 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
 ## Cross-cutting / infrastructure
 
+- **`--generate-suppressions` is a trap at repo scope** — recorded from doing it:
+  run tree-wide it added **868 rules** (85 → 953), and every one landed
+  `enabled: false`, so it suppresses nothing while making the file unreviewable.
+  Scoped to four files with `--confidence high` it added 9, still all disabled, and
+  only for one of the four. Both runs were reverted; the file is pristine at 85 rules.
+  If suppressions are ever the right answer here, they need generating per finding,
+  enabling explicitly, and a written reason each — which is the review this file
+  already needs (item above).
+- **Ferret hook exclusions now cover deliberate-fixture paths** — the hook blocked
+  every `--all-files` run on files whose PURPOSE is to contain fake sensitive data.
+  Added: Swift/Kotlin test naming (`*Tests.swift`, `*Test.kt` — the hook already
+  skipped `test_`/`_test.` for other languages), `scripts/seed-sim-testdata.sh`,
+  `tools/`, `CODE_OF_CONDUCT.md` (AWS's own public conduct address), `ferret.yaml`
+  and `docs/backlog.md` (prose naming detector types), and
+  `ios/FerretScan/Platform/LaunchOptions.swift` (DEBUG-only demo seed data, triaged
+  by both security reviews). LaunchOptions is the only PRODUCTION file in that list —
+  revisit it if the file ever carries anything besides seed data.
+- **The devsecops pre-commit config narrows our own PII scan to 5 of 19 validators**
+  — `.pre-commit-config.yaml:53-54` passes `--config .devsecops/ferret-scan.yaml`,
+  which sets `checks: EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,SECRETS,SOCIAL_MEDIA`.
+  That drops SSN, CREDIT_CARD, PASSPORT, MEDICAL_ID, BANK_ACCOUNT, PERSON_NAME,
+  PHONE, PHYSICAL_ADDRESS, DOB, DRIVERS_LICENSE, OTP, VIN, METADATA and
+  CLOUD_RESOURCES from the hook that guards our commits — i.e. the PII detectors this
+  product exists to provide. The root `ferret.yaml` says the opposite in as many
+  words: "Every validator stays on … never by narrowing detection coverage."
+  Measured, both ways: with `checks: all` the hook BLOCKS on deliberate fixtures
+  (`seed-sim-testdata.sh` OTPAUTH URI + AWS doc keys, `LaunchOptions.swift` DEBUG seed
+  data ×3 HIGH, `PhotoScannerTest.kt` email, `RealOnDeviceAITests.swift`,
+  `DisplaySafeTextTests.swift`, `SecureClipboardMacTests.swift`, `MaskValuesTests.swift`)
+  — so the narrowing is a workaround for missing suppressions, not a policy decision.
+  The config DOES load `.ferret-scan-suppressions.yaml` (`:708`); those rules were
+  generated when fewer checks ran and do not cover the above. Fix: restore
+  `checks: all` and generate the ~15-20 missing suppression rules, reviewing each
+  rather than bulk-accepting. Kept as delivered for now so commits are not blocked.
+- **The devsecops hook already blocks commits that touch our fixtures** — separate
+  from the narrowing above: even as delivered, `SECRETS` catches
+  `seed-sim-testdata.sh:53` (OTPAUTH URI, HIGH), so any commit staging that file is
+  refused. Only unnoticed so far because pre-commit scans staged files and nobody has
+  touched it. Same fix (suppressions), and it is needed regardless of the checks debate.
+- **Two ferret-scan configs now exist** — root `ferret.yaml` (245 lines, repo-curated,
+  `respect_gitignore`, all checks) and `.devsecops/ferret-scan.yaml` (1178-line generic
+  template, 5 checks). The hook uses the latter. Decide which is authoritative and
+  make the other a pointer, or they will drift.
+- **Security-audit scope includes `ios/DerivedData*/`** — the six stale trees are
+  DELETED (~3.1 GB, regenerable); the scope config is still open, so a future build
+  recreates them and the next audit re-reports all 12.
+  _Detail:_ — the 2026-08-19 audit spent
+  12 of its 12 HIGH findings on `ios/DerivedData*/SourcePackages/checkouts/SwiftSDK/`
+  workflow files: third-party TelemetryDeck SPM checkouts inside gitignored build
+  output, which GitHub Actions never executes (only root `.github/workflows` runs).
+  Every run will re-report them. Two fixes, both cheap: exclude `ios/DerivedData*/`
+  in the audit tool's scope config (`ferret.yaml` already excludes it for
+  ferret-scan itself, so this is the other scanner), and delete the stale trees —
+  six of them, ~3.1 GB, all regenerable by a build.
+- **`.ferret-scan-suppressions.yaml` needs an independent review** — ~82 self-declared
+  rules. Two consecutive audits verified it stores only one-way digests
+  (`hash:`/`context_hash:`/`match_text_hash:`, no `value:`/`match_text:` field exists)
+  and that the sampled reasons match real placeholders, so this is hygiene rather than
+  exposure — but a suppression DB is exactly the file that should not be self-attested
+  forever. Read the rules against current tree contents and prune dead ones.
+- **`test-build-android.yml` gates telemetry injection on a dispatch input** — the one
+  place CKV_GHA_7 fired correctly across four sites: the `telemetry` boolean
+  (`:60`) reaches `ORG_GRADLE_PROJECT_telemetryInDebug` (`:112`). Bounded to a
+  debug-only lane dispatchable only by a repo-write principal, so low — but it is a
+  workflow input influencing build output, unlike the `reason` inputs which only ever
+  reach `printf`. Android owner.
+- ~~**Widget could redact when the device is locked**~~ — **DONE (iOS).** The count
+  and PII-type names are `.privacySensitive()`, so iOS blanks them on the Lock Screen.
+  No macOS equivalent exists yet — the macOS widget target is still the deferred P5
+  item, so this lands there when that does.
+  _Original note:_ — the Home Screen widget shows
+  exact finding counts and PII-type names. The audit REJECTED this as a
+  vulnerability (the app-icon badge already publishes the count by design, the widget
+  is opt-in, and lock-screen visibility is the user's own iOS setting) — recorded here
+  as the hardening it is: `.privacySensitive()` so the values redact on the Lock
+  Screen while the widget still renders.
 - **UI-test suite robustness + CI TCC** — the Swift UI suites
   (`FerretScanUITests`, `FerretScanMacUITests`, `ios/FerretScanUITestsShared`)
   pass test-by-test and are each mutation-verified, but as a whole suite on a
@@ -307,15 +434,18 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   write was measured to go nowhere. What is unchecked is whether Android's native fd 1/2
   reaches logcat or a bugreport — one measurement: scan a file whose name carries PII,
   then `adb logcat -d | grep`. Until someone runs it this stays 🟡, at the same rank as
-  iOS, for the same reason. A scan on 2026-08-19 re-raised it as HIGH citing a missing
-  `EngineStdoutGuard`; no such symbol exists anywhere in this repo, and the exposure
-  question had already been answered by the measurement above — which is the same mistake
-  the retraction two paragraphs up exists to prevent.
+  iOS, for the same reason. A scan on 2026-08-19 re-raised it as HIGH for the absence of
+  an `EngineStdoutGuard` equivalent. Correcting an earlier rebuttal here, which claimed
+  no such symbol exists in this repo: it DOES —
+  `ios/FerretScan/Platform/EngineStdoutGuard.swift`, tracked, and since PR #12 it dup2's
+  fd 1 **and** fd 2 around every engine call (v2.3.2 moved the leaking write to stderr).
+  It is Swift, so it covers the iOS/macOS targets only; `android/` has no analog, which
+  is the finding's actual and correct point. What the finding does NOT establish is
+  exposure: the iOS "measured inert" result was scoped to a gomobile framework's wiring
+  and does not transfer to Android's JNI/bionic binding by inspection. So the rank still
+  turns on the one measurement below, not on the missing guard — but do not dismiss the
+  finding on the false premise that the guard is absent everywhere.
 
-- **Expose `IncompleteReason` across the bind boundary** — the CLI can say _why_ a
-  scan was partial; the facade only forwards the boolean, so the app cannot explain
-  it (see the false-"No sensitive data" defect above). Ask: surface the reason string
-  on the result so a mobile consumer can render it.
 
 ## Ideas to investigate
 
