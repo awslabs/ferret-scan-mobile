@@ -1189,7 +1189,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     // never keep asserting values were revealed when they weren't.
                     return@update it.copy(
                         revealingPaths = nextRevealing,
-                        errorMessage = "Couldn't read “${entry?.displayName ?: path.substringAfterLast('/')}” " +
+                        errorMessage = "Couldn't read “${entry?.displayName ?: path.displaySafeFileName}” " +
                             "to reveal values. The file may have moved or changed — try rescanning.",
                     )
                 }
