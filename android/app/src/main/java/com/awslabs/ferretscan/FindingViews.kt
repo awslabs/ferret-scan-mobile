@@ -224,10 +224,18 @@ fun FileFindingsScreen(
                 item { Notice(file.error, Icons.Default.Warning, Confidence.MEDIUM.color) }
             }
             if (file.incomplete) {
-                item { Notice("Scan did not fully complete — results may be partial.",
+                // Say WHY when the engine told us. "no document body part was found in
+                // the archive" is actionable; "results may be partial" is not.
+                val why = file.incompleteReason.ifBlank { "results may be partial" }
+                item { Notice("Scan did not fully complete — $why.",
                     Icons.Default.Schedule, Confidence.MEDIUM.color) }
             }
-            if (file.findings.isEmpty() && file.error.isEmpty()) {
+            // `!file.incomplete` is load-bearing, not defensive. A file the engine
+            // could not read comes back with 0 findings and an EMPTY error, so nothing
+            // but `incomplete` distinguishes it from a genuinely clean file — and
+            // without this gate it drew the amber caveat and a green check together.
+            // A user reads the green seal. Same shape iOS fixed in FileFindingsView.
+            if (file.findings.isEmpty() && file.error.isEmpty() && !file.incomplete) {
                 item { Notice("No sensitive data detected in this file.",
                     Icons.Default.CheckCircle, BrandSuccess) }
             } else {
