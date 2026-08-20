@@ -21,10 +21,11 @@ import TelemetryDeck
 ///   (https://telemetrydeck.com/privacy)
 ///
 /// Dormant until configured: reads the App ID from Info.plist key
-/// `TelemetryDeckAppID` — when the key is absent or empty (e.g. local builds,
-/// CI, forks), every call is a no-op and the SDK is never initialized, so no
-/// connection is ever attempted. DEBUG builds and UI tests send to
-/// TelemetryDeck's test mode / nothing at all.
+/// `TelemetryDeckAppID` — when that value is not a usable App ID (absent, empty,
+/// the all-zeros template placeholder, or not a UUID — e.g. local builds, CI,
+/// forks), every call is a no-op and the SDK is never initialized, so no
+/// connection is ever attempted. See `isConfiguredAppID`. DEBUG builds and UI
+/// tests send to TelemetryDeck's test mode / nothing at all.
 enum Telemetry {
 
     /// The closed set of events the app may report. Add cases here (with review)
@@ -283,13 +284,48 @@ enum Telemetry {
     /// True once configure() found an App ID and initialized the SDK.
     private(set) static var isActive = false
 
+    /// The all-zeros value in `ios/Config/Local.xcconfig.example`, which the setup
+    /// instructions tell developers to copy. `Base.xcconfig` includes that file
+    /// unconditionally, so an unedited copy OVERRIDES the empty default and gets
+    /// baked into Info.plist — meaning "any non-empty string" was never a safe test
+    /// for "configured". Android neutralizes the same constant in build.gradle.kts;
+    /// iOS did not, so the two platforms disagreed and only one honoured the
+    /// documented dormant-by-default posture (SPEC §2.14).
+    private static let placeholderAppID = "00000000-0000-0000-0000-000000000000"
+
+    /// Whether an Info.plist App ID means "configured", i.e. may initialize the SDK.
+    ///
+    /// Fails CLOSED — anything not recognizably a real App ID leaves the app
+    /// dormant. For this product that asymmetry is the whole point: silently sending
+    /// nothing costs a metric, silently sending something breaks the premise that
+    /// nothing leaves the device.
+    ///
+    /// Rejects two classes. The exact template placeholder is the one that actually
+    /// happens (copy the example, forget to edit it). The UUID check is broader than
+    /// Android's build-time equality test *on purpose*: it also catches a stand-in
+    /// like "TODO" or a truncated paste, which would otherwise initialize the SDK on
+    /// a value that cannot be valid. The cost of being stricter than Android is a
+    /// non-UUID real App ID going dormant — acceptable, because TelemetryDeck issues
+    /// UUIDs and both release lanes already verify the shipped plist value.
+    ///
+    /// A separate function rather than inline in `configure()` because `configure()`
+    /// self-guards under XCTest (it must never send from a test), so the decision is
+    /// unreachable there and would go untested inline.
+    static func isConfiguredAppID(_ appID: String?) -> Bool {
+        guard let appID, !appID.isEmpty,
+              appID != placeholderAppID,
+              UUID(uuidString: appID) != nil else { return false }
+        return true
+    }
+
     /// Call once at app launch. No-ops (SDK never initialized, no connection
-    /// attempted) when no App ID is configured or when running tests.
+    /// attempted) when no usable App ID is configured — absent, empty, the template
+    /// placeholder, or not a UUID — or when running tests.
     static func configure() {
         #if canImport(TelemetryDeck)
         guard !isActive else { return }
         guard let appID = Bundle.main.object(forInfoDictionaryKey: "TelemetryDeckAppID") as? String,
-              !appID.isEmpty else { return }
+              isConfiguredAppID(appID) else { return }
         // UI tests / unit tests must never send.
         let env = ProcessInfo.processInfo.environment
         guard env["XCTestConfigurationFilePath"] == nil,

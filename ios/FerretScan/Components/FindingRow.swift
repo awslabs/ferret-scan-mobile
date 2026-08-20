@@ -47,6 +47,24 @@ struct FindingRow: View {
     }
 
     private var showingRaw: Bool { reveal && !finding.matchText.isEmpty }
+
+    /// What "Copy" puts on the pasteboard, and how the menu item labels itself.
+    ///
+    /// Gated on `showingRaw` — what the row IS showing — never on whether
+    /// `matchText` merely happens to be populated. Those differ: reveal is
+    /// per-entry in the UI but per-FILE in the model, because `revealValues(for:)`
+    /// re-scans the whole file with `showMatch: true` and stores the result for
+    /// every finding in it. So a sibling row can hold plaintext while rendering the
+    /// mask and the label "Hidden" — and copying on mere presence handed out that
+    /// row's secret while the UI said it was hidden.
+    ///
+    /// Exposed (not private) as the seam these two are pinned by: the copy lives in
+    /// a `.contextMenu` closure that a unit test cannot invoke, so the decision has
+    /// to be readable from outside the view or it goes untested. `RevealCopyGateTests`
+    /// fails if either reverts to keying off `matchText`.
+    var copyPayload: String { showingRaw ? finding.matchText : finding.masked }
+    var copyLabel: String { showingRaw ? "Copy Value" : "Copy Masked Value" }
+
     /// Confidence to display: the AI's adjusted value if present, else the engine's.
     private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
 
@@ -90,14 +108,13 @@ struct FindingRow: View {
                     .disabled(!canToggle || (isRevealing && !showingRaw))
                     .accessibilityLabel(showingRaw ? "Hide value" : "Reveal value")
                     .contextMenu {
-                        // Copy the real value when it's available (revealed);
-                        // otherwise the mask is all we have in memory.
-                        let hasRaw = !finding.matchText.isEmpty
+                        // Both the value and the label come from the reveal-gated
+                        // properties above — see `copyPayload` for why this must not
+                        // key off `finding.matchText` being populated.
                         Button {
-                            SecureClipboard.copy(hasRaw ? finding.matchText : finding.masked)
+                            SecureClipboard.copy(copyPayload)
                         } label: {
-                            Label(hasRaw ? "Copy Value" : "Copy Masked Value",
-                                  systemImage: "doc.on.doc")
+                            Label(copyLabel, systemImage: "doc.on.doc")
                         }
                         .accessibilityIdentifier("CopyValue")
                     }
