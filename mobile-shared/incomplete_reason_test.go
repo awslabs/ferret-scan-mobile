@@ -4,7 +4,13 @@
 package mobile
 
 import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,13 +23,10 @@ import (
 // UI say "results may be partial" but never why — which is the difference between a
 // caveat a user can act on ("file too large") and one they cannot.
 //
-// COVERAGE LIMIT, stated rather than implied: these assert the WIRE CONTRACT
-// (the JSON key and that a complete scan carries no stale reason). They do NOT
-// cover the copy `fr.IncompleteReason = result.IncompleteReason` — deleting that
-// line still compiles and these still pass. Provoking a genuinely partial scan
-// deterministically needs a fixture that trips an engine limit, which does not
-// exist here yet; the removal-of-the-field case IS caught, since this file then
-// fails to build. Tracked in docs/backlog.md.
+// These two assert the WIRE CONTRACT (the JSON key, and that a complete scan
+// carries no stale reason). The end-to-end copy out of the engine result is
+// covered by TestPartialScanForwardsTheEngineReason below, which needed a fixture
+// that genuinely trips an engine limit — see there for what that turned out to be.
 func TestIncompleteReasonIsCarriedInTheJSONContract(t *testing.T) {
 	// The wire contract is what the apps decode, so assert on the tag rather than
 	// on a scan: a partial scan is hard to provoke deterministically, and a silent
@@ -48,4 +51,109 @@ func TestCompleteScanCarriesNoReason(t *testing.T) {
 	if !strings.Contains(string(b), `"incompleteReason":""`) {
 		t.Fatalf("a complete scan should carry an empty reason; got %s", string(b))
 	}
+}
+
+// A genuinely partial scan forwards the engine's reason all the way to the wire,
+// AND reproduces the false-clean shape the UI has to defend against.
+//
+// This closes the coverage gap the two tests above used to carry: they pin the JSON
+// key, but deleting `fr.IncompleteReason = result.IncompleteReason` still compiled
+// and still passed them. What was missing was a fixture the engine genuinely reports
+// partial for.
+//
+// Finding one took measuring rather than reasoning, and the near-misses are worth
+// recording because they look right and are not:
+//   - plain text in a .docx        → incomplete, but the engine's raw-text fallback
+//     still FINDS the SSN, so findingCount is 1
+//   - a .rtf holding an SSN        → scanned fine as text; incomplete is false
+//   - a .pages file               → explicit "Unsupported file type" error, not
+//     incomplete (the UI already gates the green
+//     badge on error being empty)
+//
+// So a real DEFLATED zip with no OOXML body part, named .docx, is the fixture: the
+// extractor opens the archive, finds no `word/document.xml`, and reports an empty
+// extraction; the compressed bytes hide the SSN from the raw fallback. Result: a
+// file that demonstrably contains an SSN, reported with zero findings.
+//
+// That last part is why the shape is asserted explicitly — findingCount 0, error
+// EMPTY, incomplete true. All three at once are why FileFindingsView's green
+// "No sensitive data detected" needs `&& !file.incomplete`: with an empty error
+// there is nothing else in the payload to tell the user the file was never read.
+func TestPartialScanForwardsTheEngineReasonForAFalseCleanFile(t *testing.T) {
+	const secret = "449-87-4100" // a valid-form SSN the engine flags when it can see it
+	path := filepath.Join(t.TempDir(), "payroll.docx")
+	if err := os.WriteFile(path, zipHidingASecret(t, secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := json.Marshal(map[string]any{"paths": []string{path}, "checks": []string{"all"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Results []fileResult `json:"results"`
+		Error   string       `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(ScanDocuments(string(req))), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Error != "" {
+		t.Fatalf("scan failed outright: %s", resp.Error)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("want 1 result, got %d", len(resp.Results))
+	}
+	r := resp.Results[0]
+
+	if !r.Incomplete {
+		t.Fatal("a file whose body was never extracted must be reported incomplete")
+	}
+	if r.IncompleteReason == "" {
+		t.Fatal("the engine's reason must reach the wire — the facade used to drop it, " +
+			"which is the regression this test exists to catch")
+	}
+	// The reason is the user-facing caveat, so it has to explain itself.
+	if !strings.Contains(r.IncompleteReason, "no text extracted") {
+		t.Errorf("the reason should say what went wrong; got %q", r.IncompleteReason)
+	}
+	// The false-clean shape: only `incomplete` separates this from a clean file.
+	if r.FindingCount != 0 || r.Error != "" {
+		t.Errorf("expected the false-clean shape (0 findings, empty error); got count=%d error=%q",
+			r.FindingCount, r.Error)
+	}
+
+	// The engine documents this reason as payload-free. Verify rather than trust: it
+	// is rendered in the UI, so an engine change that began quoting file CONTENT
+	// would put a real SSN on screen under a diagnostic label.
+	if strings.Contains(r.IncompleteReason, secret) {
+		t.Errorf("the reason must never quote file contents; got %q", r.IncompleteReason)
+	}
+}
+
+// A deflated zip containing `secret`, with no OOXML body part. Padding is included
+// so the compressor definitely does not store the entry literally — otherwise the
+// SSN would survive as plaintext in the bytes and the raw-text fallback would find
+// it, which would quietly turn the false-clean fixture above into a found-it case.
+func zipHidingASecret(t *testing.T, secret string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(w, flate.BestCompression)
+	})
+	entry, err := zw.Create("notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("SSN " + secret + " " + strings.Repeat("padding ", 200))); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Guard the guard: if the SSN is visible in the raw bytes the fixture is invalid.
+	if bytes.Contains(buf.Bytes(), []byte(secret)) {
+		t.Fatal("fixture is not compressed — the secret is plaintext in the archive bytes")
+	}
+	return buf.Bytes()
 }

@@ -104,32 +104,51 @@ Working list of outstanding and proposed work. Feature tiers/status live in
 
 Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
-- **False "No sensitive data" on container formats the finder accepts but cannot
-  extract** — the finder offers `.rtf` / `.pages` / `.epub` / `.tmp` as scannable, the
-  scan then returns `findingCount: 0, incomplete: true, error: ""`, and
-  `FileFindingsView` renders the green "No sensitive data detected in this file"
-  Section **and** the amber "Scan did not fully complete" Section, because they are two
-  independent `if`s (`FileFindingsView.swift:77` and `:81`). Verified: a file
-  containing `449-87-4100` in plain text reports **0 findings under a green badge**.
-  That is a false negative wearing a reassuring label, not just a cosmetic clash.
-  Engine-side behaviour is correct — the CLI warns on the same file; the facade
-  discards `IncompleteReason` at the bind boundary, and `mobile-shared/finder.go:123`
-  builds its gate with `NewFileRouter(false)` (no preprocessor instances) while
-  passing `enablePreprocessors: true` to `CanProcessFile`, so the finder promises
-  extraction the scan cannot deliver. Fix: suppress the green banner whenever
-  `incomplete` is set, and forward the engine's reason so the amber line can say
-  _why_. Files: `ios/FerretScan/FileFindingsView.swift`, `mobile-shared/scan.go`,
-  `mobile-shared/finder.go`.
+- **The EXPORTED report still makes the unqualified clean claim the UI no longer
+  makes** — `ReportGenerator.drawReportBody` ends with
+  `if filesWithFindings.isEmpty { drawBody("No sensitive data found.", .green) }`
+  (`ios/FerretScan/ReportGenerator.swift:232`) with no regard for `incomplete`, and its
+  summary line asserts "N files scanned" for files that were never read (`:209`). The
+  CSV is worse: it emits a row only per finding (`:39-56`), so a file the engine could
+  not read produces **no row at all** — it vanishes from the report rather than
+  carrying a caveat. Both platforms are affected: `drawReportBody` is shared by the
+  UIKit (`:106`) and AppKit (`:167`) PDF paths.
+  This is the same false-clean class fixed in `FileFindingsView`, and worse in an
+  export, because a PDF gets forwarded as evidence long after the screen is gone.
+  Fix: gate the green line on no file being incomplete, list incomplete files with
+  their reason, and give the CSV an explicit row or column for them.
+  Files: `ios/FerretScan/ReportGenerator.swift` (shared), and the Android
+  `ReportBuilder` equivalent is **Android's to check** — file it there, do not edit it.
+
+- ~~**False "No sensitive data" on a file the scan could not extract**~~ — **FIXED.**
+  The green badge is now gated on all three of
+  `findings.isEmpty && error.isEmpty && !incomplete` (`FileFindingsView.swift:104`), so
+  an unreadable file gets the amber banner alone, now with the engine's reason.
+  Covered end to end by `TestPartialScanForwardsTheEngineReasonForAFalseCleanFile`.
+  **Two claims in the original entry were wrong, corrected by measurement:**
+  `.rtf` holding an SSN scans fine as text (`incomplete: false`, 1 finding), and
+  `.pages` returns an explicit `Unsupported file type` **error** rather than the
+  false-clean shape — and the green badge was already gated on `error.isEmpty`, so
+  neither extension ever produced it. The shape needs a file the extractor opens and
+  finds nothing in: a deflated zip with no OOXML body part, named `.docx`.
+  Still open, and the reason this is not fully closed: the **finder** half.
+  `mobile-shared/finder.go:123` builds its gate with `NewFileRouter(false)` (no
+  preprocessor instances) while passing `enablePreprocessors: true` to
+  `CanProcessFile`, so it still offers files the scan cannot extract. The user is no
+  longer misled about the result, but is still invited to scan files that cannot be
+  read. Files: `mobile-shared/finder.go`.
 
 - ~~**Forward `IncompleteReason` through the facade**~~ — **DONE.** The facade now
   carries `incompleteReason` (`mobile-shared/scan.go`), the Swift model decodes it
   `.displaySafe` (the reason can quote a file name), and `FileFindingsView` renders it
   under the amber banner — one shared view, so iOS AND macOS both gained it.
-  Contract pinned by `mobile-shared/incomplete_reason_test.go`, which states its own
-  coverage limit: it covers the JSON key, NOT the `fr.IncompleteReason = result.…`
-  copy, because provoking a genuinely partial scan needs a fixture that trips an
-  engine limit and none exists here yet. **Open follow-up: build that fixture** so the
-  copy and the banner are both covered end to end.
+  Contract pinned by `mobile-shared/incomplete_reason_test.go`. The coverage gap this
+  entry used to declare is **closed**: `TestPartialScanForwardsTheEngineReasonForAFalseCleanFile`
+  scans a real fixture and asserts the reason reaches the wire, that it explains
+  itself, that the shape is the false-clean one, and that the reason never quotes file
+  contents. Mutation-checked — deleting `fr.IncompleteReason = result.IncompleteReason`
+  fails it. The fixture also documents three near-misses that look like they should
+  work and do not (see the test's comment), so nobody re-derives them.
   _Original analysis:_ MIS-FILED until now as an
   upstream ask; it needs no engine change. ferret-scan v2.3.2 already exposes the
   field publicly (`pkg/scan/scan.go:215`), and `mobile-shared/scan.go:138` forwards
