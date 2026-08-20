@@ -70,8 +70,31 @@ EOF
 Meeting notes: ship the release, update the changelog, thank the team.
 Nothing sensitive here.
 EOF
+
+  # A file the scanner CANNOT read, for testing the partial-scan caveat. It is a
+  # real zip (so the .docx extractor opens it) with no word/document.xml (so the
+  # extraction yields nothing), and its payload is DEFLATED so the SSN inside is
+  # not visible to the raw-text fallback either.
+  #
+  # That combination is the point: the scan comes back findingCount 0, error EMPTY,
+  # incomplete TRUE — a file that demonstrably contains an SSN, reported with zero
+  # findings. It is the only shape where nothing but the `incomplete` flag stands
+  # between the user and a green "No sensitive data detected" badge, so it is what
+  # you scan to check that the amber banner appears, that it names a reason, and
+  # that the green badge does NOT.
+  #
+  # Plain text in a .docx does NOT work for this: the engine's raw-text fallback
+  # still finds the SSN, so you get a finding instead of the clean-looking case.
+  local partial="$WORK/partial"
+  mkdir -p "$partial"
+  python3 -c "open('$partial/notes.txt','w').write('SSN 449-87-4100 ' + 'padding '*200)"
+  (cd "$partial" && zip -9 -q unreadable-payroll.docx notes.txt)
+  cp "$partial/unreadable-payroll.docx" "$docs/"
+
   echo "✅ files -> $docs"
   echo "   In the app: Scan a Folder > On My iPhone > Ferret Scan > FerretTestFiles"
+  echo "   unreadable-payroll.docx should show the AMBER 'did not fully complete'"
+  echo "   banner with a reason, and NO green 'No sensitive data detected' badge."
 }
 
 seed_images() {

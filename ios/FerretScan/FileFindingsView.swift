@@ -77,10 +77,22 @@ struct FileFindingsView: View {
 
             if file.incomplete {
                 Section {
-                    Label("Scan did not fully complete — results may be partial.",
-                          systemImage: "clock.badge.exclamationmark")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Scan did not fully complete — results may be partial.",
+                              systemImage: "clock.badge.exclamationmark")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                        // Say WHY when the engine tells us. A caveat a user can act on
+                        // ("file too large", "timed out") beats one they cannot. The
+                        // engine does not always supply a reason, hence the check.
+                        if !file.incompleteReason.isEmpty {
+                            Text(file.incompleteReason)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("IncompleteReason")
+                        }
+                    }
                 }
             }
 

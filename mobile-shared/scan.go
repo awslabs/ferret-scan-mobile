@@ -47,15 +47,21 @@ type finding struct {
 
 // fileResult groups the findings for a single scanned file.
 type fileResult struct {
-	Path         string    `json:"path"`
-	Name         string    `json:"name"`
-	FindingCount int       `json:"findingCount"`
-	High         int       `json:"high"`
-	Medium       int       `json:"medium"`
-	Low          int       `json:"low"`
-	Incomplete   bool      `json:"incomplete"` // scan did not fully complete
-	Error        string    `json:"error"`      // per-file error; empty on success
-	Findings     []finding `json:"findings"`
+	Path         string `json:"path"`
+	Name         string `json:"name"`
+	FindingCount int    `json:"findingCount"`
+	High         int    `json:"high"`
+	Medium       int    `json:"medium"`
+	Low          int    `json:"low"`
+	Incomplete   bool   `json:"incomplete"` // scan did not fully complete
+	// Why the scan was partial, verbatim from the engine. The boolean alone lets
+	// the UI say "results may be partial" but not WHY, which is the difference
+	// between a caveat a user can act on and one they cannot. Empty when
+	// Incomplete is false, and possibly empty even when true — the engine does
+	// not guarantee a reason for every partial scan.
+	IncompleteReason string    `json:"incompleteReason"`
+	Error            string    `json:"error"` // per-file error; empty on success
+	Findings         []finding `json:"findings"`
 }
 
 // scanResponse is the JSON returned by ScanDocuments.
@@ -136,6 +142,7 @@ func ScanDocuments(reqJSON string) (out string) {
 		}
 
 		fr.Incomplete = result.Incomplete
+		fr.IncompleteReason = result.IncompleteReason
 
 		// Emit findings in a DETERMINISTIC, content-derived order. The engine
 		// aggregates matches in concurrent-validator-goroutine completion order
