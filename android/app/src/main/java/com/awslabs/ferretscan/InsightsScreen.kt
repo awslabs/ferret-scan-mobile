@@ -599,7 +599,9 @@ fun ScanRecordDetailScreen(record: ScanRecord, onBack: () -> Unit) {
             }
             byFile.forEach { (path, sigs) ->
                 item(key = "loc:$path") {
-                    FileLocationGroup(path.substringAfterLast('/'), sigs)
+                    // displaySafeFileName, not a bare substringAfterLast: this name
+                    // comes from a path, so it never passed through Bridge's decode.
+                    FileLocationGroup(path.displaySafeFileName, sigs)
                 }
             }
         }
