@@ -57,6 +57,25 @@ name: Android Test Build
 on:
   workflow_dispatch:
     inputs:
+      # ⚠️ THIS INPUT GATES BUILD OUTPUT, DELIBERATELY. checkov's CKV_GHA_7 flags a
+      # workflow_dispatch input that influences the build, and here it is correct to:
+      # `telemetry` reaches Gradle as ORG_GRADLE_PROJECT_telemetryInDebug below, which
+      # decides whether the debug APK carries a real TelemetryDeck App ID.
+      #
+      # Kept rather than derived, and safe for three reasons worth stating so the next
+      # audit triages it in seconds instead of re-deriving them:
+      #   1. it is a BOOLEAN, so it cannot carry text — nothing here is spliced into a
+      #      shell or a template, only compared;
+      #   2. dispatching this workflow requires repo write, so the principal who could
+      #      set it can already change what the build does by pushing;
+      #   3. the effect is telemetry in a DEBUG build, whose signals land in
+      #      TelemetryDeck's TEST mode (Telemetry.configure ties testMode to
+      #      BuildConfig.DEBUG). The production dataset is not reachable from here.
+      #
+      # The blast radius is therefore "a maintainer produces a debug build that reports
+      # test-mode telemetry", which is the entire purpose of the lane. Choosing per-run
+      # is the point — a test build with telemetry off is how you check the app is
+      # dormant by default. See issue #17.
       telemetry:
         description: "Inject the App ID so telemetry runs (TelemetryDeck TEST mode)"
         type: boolean
