@@ -29,7 +29,21 @@ object ReportBuilder {
         val totalFindings: Int,
         val filesWithFindings: Int,
         val highRisk: Int,
+        /**
+         * Files the engine could not fully read. Carried on the summary rather than
+         * passed alongside the findings because a file with zero findings has no
+         * [FlatFinding] to ride on — which is exactly how it used to vanish from the
+         * report entirely. Defaulted so existing callers and tests still compile.
+         */
+        val incompleteFiles: List<IncompleteFile> = emptyList(),
     )
+
+    /**
+     * A file that was scanned but not fully read, and the engine's reason. Present in
+     * a report so a file that could not be examined is visible as a caveat instead of
+     * being silently absent.
+     */
+    data class IncompleteFile(val name: String, val reason: String)
 
     /** One finding's report-safe projection — masked fields only. */
     data class Row(
@@ -55,7 +69,14 @@ object ReportBuilder {
         val groups: List<FileGroup>,
         // Shown in place of the file sections when nothing was found — a security
         // app must state a clean result explicitly rather than render a blank page.
+        // NULL whenever any file was incomplete: an unqualified clean claim over a
+        // partial scan is the same false-clean defect this report used to print.
         val emptyMessage: String?,
+        // The partial-scan caveat and one line per unread file. A PDF gets forwarded
+        // as evidence long after the screen is gone, so the qualification has to
+        // travel with it.
+        val incompleteNote: String? = null,
+        val incompleteLines: List<String> = emptyList(),
     )
 
     const val TITLE = "Ferret Scan Report"
@@ -81,7 +102,10 @@ object ReportBuilder {
      * Files are ordered by name (case-insensitive); findings keep their in-file
      * order. Every text cell is quoted and internal quotes are doubled, per RFC 4180.
      */
-    fun csv(findings: List<FlatFinding>): String {
+    fun csv(
+        findings: List<FlatFinding>,
+        incompleteFiles: List<IncompleteFile> = emptyList(),
+    ): String {
         val sb = StringBuilder()
         sb.append("File,Finding Type,Confidence,Score,Line,Masked Value,Detector,Assessment\n")
         findings
@@ -96,6 +120,20 @@ object ReportBuilder {
                     .append(q(r.masked)).append(',')
                     .append(q(r.validator)).append(',')
                     .append(q(r.assessment)).append('\n')
+            }
+        // A row per file the engine could not fully read. Without these, a file with
+        // zero findings produces NO row — so an unreadable file disappeared from the
+        // export rather than carrying a caveat, which reads as "nothing found in it".
+        // The type column says so explicitly, so a spreadsheet filter surfaces them.
+        incompleteFiles
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .forEach { f ->
+                sb.append(q(f.name)).append(',')
+                    .append(q("(not fully scanned)")).append(',')
+                    .append(",,,,")     // confidence, score, line, masked: none apply
+                    .append(',')
+                    .append(q(f.reason.ifBlank { "Scan did not fully complete" }))
+                    .append('\n')
             }
         return sb.toString()
     }
@@ -112,9 +150,17 @@ object ReportBuilder {
             .map { (_, vals) -> FileGroup(vals.first().fileName, vals.map(::row)) }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.fileName })
 
-        val summaryLine = "${summary.filesScanned} files scanned · " +
-            "${summary.totalFindings} findings in ${summary.filesWithFindings} files · " +
-            "${summary.highRisk} high-risk"
+        val incomplete = summary.incompleteFiles
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+        // "N files scanned" counted files that were never read, which overstates the
+        // scan's coverage. Say how many were not fully read, right next to the count.
+        val summaryLine = buildString {
+            append("${summary.filesScanned} files scanned")
+            if (incomplete.isNotEmpty()) append(" (${incomplete.size} not fully read)")
+            append(" · ${summary.totalFindings} findings in ${summary.filesWithFindings} files")
+            append(" · ${summary.highRisk} high-risk")
+        }
 
         return PdfModel(
             title = TITLE,
@@ -122,7 +168,19 @@ object ReportBuilder {
             dateLine = "Date: $dateLine",
             summaryLine = summaryLine,
             groups = groups,
-            emptyMessage = if (groups.isEmpty()) "No sensitive data found." else null,
+            // Only claim a clean result when the whole scan actually completed. With
+            // any file unread this stays null and the caveat below speaks instead —
+            // "No sensitive data found." over a partial scan is a false negative
+            // wearing a reassuring label, and a PDF outlives the screen that showed it.
+            emptyMessage =
+                if (groups.isEmpty() && incomplete.isEmpty()) "No sensitive data found." else null,
+            incompleteNote = if (incomplete.isEmpty()) null else
+                "${incomplete.size} file(s) could not be fully read and may contain " +
+                    "undetected sensitive data:",
+            incompleteLines = incomplete.map { f ->
+                val why = f.reason.ifBlank { "scan did not fully complete" }
+                "${f.name} — $why"
+            },
         )
     }
 
