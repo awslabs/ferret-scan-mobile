@@ -101,7 +101,7 @@ struct FileFindingsView: View {
             // retraction: showing both said "results may be partial" and "no
             // sensitive data detected" at once, and a user reads the green seal.
             // An incomplete file gets the banner alone.
-            if file.findings.isEmpty && file.error.isEmpty && !file.incomplete {
+            if file.isVerifiedClean {
                 Section {
                     Label("No sensitive data detected in this file.",
                           systemImage: "checkmark.seal")

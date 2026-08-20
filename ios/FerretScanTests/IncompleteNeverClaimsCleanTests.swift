@@ -13,6 +13,13 @@ import SwiftUI
 /// together. The banner is a caveat, not a retraction, and a user reads the seal —
 /// which is exactly the false-clean claim docs/macos-design.md forbids. The view
 /// is shared, so this shipped on both platforms.
+///
+/// That view was then found to be the ONLY one of nine surfaces checking all three
+/// conditions; the rest keyed off `findingCount == 0` alone. The rule now lives in
+/// `FileFindings.isVerifiedClean` and this suite guards the *plumbing* — that the
+/// predicate still encodes all three conditions, and that the surfaces route through
+/// it instead of re-deriving it. The behaviour of the predicate itself, and of the
+/// list/filter/count surfaces, is covered by `CleanDefinitionTests`.
 @MainActor
 final class IncompleteNeverClaimsCleanTests: XCTestCase {
 
@@ -23,37 +30,69 @@ final class IncompleteNeverClaimsCleanTests: XCTestCase {
                      incomplete: incomplete, error: error, findings: findings)
     }
 
-    /// The rule, stated as the view's own condition: the clean claim requires no
-    /// findings, no error, AND a complete scan.
-    private func claimsClean(_ f: FileFindings) -> Bool {
-        f.findings.isEmpty && f.error.isEmpty && !f.incomplete
-    }
+    // MARK: - The rule
+
+    // Asserted through the shipping predicate, NOT a copy of it. This suite used to
+    // re-state the condition in a local `claimsClean` helper, which meant the test
+    // could keep passing while the view drifted — the same duplication that let eight
+    // other surfaces disagree in the first place.
 
     func testIncompleteFileWithNoFindingsIsNotClaimedClean() {
-        XCTAssertFalse(claimsClean(file(incomplete: true)),
+        XCTAssertFalse(file(incomplete: true).isVerifiedClean,
                        "an incomplete scan with 0 findings must not be presented as clean")
     }
 
     func testCompleteFileWithNoFindingsIsClaimedClean() {
-        XCTAssertTrue(claimsClean(file(incomplete: false)),
+        XCTAssertTrue(file(incomplete: false).isVerifiedClean,
                       "a complete scan with 0 findings is genuinely clean")
     }
 
     func testErroredFileIsNotClaimedClean() {
-        XCTAssertFalse(claimsClean(file(incomplete: false, error: "unreadable")),
+        XCTAssertFalse(file(incomplete: false, error: "unreadable").isVerifiedClean,
                        "a file that errored must not be presented as clean")
     }
 
-    /// The view must actually encode the rule — a regression here is a silent
-    /// false-negative, so pin the source condition too.
-    func testViewSourceGatesTheCleanClaimOnIncomplete() throws {
-        let url = URL(fileURLWithPath: #filePath)
+    // MARK: - The plumbing
+
+    private func source(_ relativePath: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()      // FerretScanTests
             .deletingLastPathComponent()      // ios
-            .appendingPathComponent("FerretScan/FileFindingsView.swift")
-        let source = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(
-            source.contains("file.findings.isEmpty && file.error.isEmpty && !file.incomplete"),
-            "the clean claim must be gated on !file.incomplete")
+        return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
+    }
+
+    /// The predicate must still require all three conditions. Without this, pointing
+    /// every surface at `isVerifiedClean` would be worthless the moment the predicate
+    /// itself lost a term — one edit could then re-break all nine at once, which is
+    /// the risk you take on by centralizing.
+    func testThePredicateStillRequiresAllThreeConditions() throws {
+        let s = try source("FerretScan/ScanModels.swift")
+        XCTAssertTrue(s.contains("var isVerifiedClean: Bool { findingCount == 0 && error.isEmpty && !incomplete }"),
+                      "isVerifiedClean must require no findings AND no error AND a complete scan")
+    }
+
+    /// Each surface that renders a clean claim must go through the predicate. These
+    /// are source checks because the claims live inside SwiftUI view builders that a
+    /// unit test cannot evaluate.
+    func testTheCleanClaimSurfacesRouteThroughThePredicate() throws {
+        for (path, what) in [
+            ("FerretScan/FileFindingsView.swift", "the file-detail green seal"),
+            ("FerretScan/ResultsFilter.swift", "the Clean-only filter"),
+            ("FerretScan/DashboardView.swift", "the Clean Files drill-down"),
+            ("FerretScan/ContentView.swift", "the per-row Clean label"),
+            ("../macos/FerretScanMac/MacScanView.swift", "the macOS row labels"),
+        ] {
+            XCTAssertTrue(try source(path).contains("isVerifiedClean"),
+                          "\(what) (\(path)) must use isVerifiedClean, not findingCount == 0")
+        }
+    }
+
+    /// The dashboard must not go back to inferring clean by subtraction: that counted
+    /// every unreadable and partially-read file as clean, because arithmetic cannot
+    /// tell "nothing to find" from "could not look".
+    func testTheDashboardDoesNotInferCleanBySubtraction() throws {
+        let s = try source("FerretScan/DashboardView.swift")
+        XCTAssertFalse(s.contains("vm.documents.count - vm.filesWithHits"),
+                       "clean must be COUNTED (vm.filesVerifiedClean), never derived by subtraction")
     }
 }
