@@ -162,10 +162,20 @@ object ReportBuilder {
      * here so all columns are covered.
      */
     private fun q(value: String): String {
+        // displaySafe FIRST, and it is not redundant with the decode boundary: this is
+        // a separate sink. A spreadsheet honours bidi overrides in a cell exactly as
+        // Compose does, so a name that was neutralized for the screen must also be
+        // neutralized on the way into the file — and `q` is reached by report rows
+        // built from more than the decoded model. It also collapses any CR/LF to a
+        // space, which stops a value forging an extra CSV row; quoting alone does not
+        // prevent that for every consumer.
+        val safe = value.displaySafe
+        // The formula-injection guard runs on the neutralized text, so a leading
+        // `=` that was hidden behind a zero-width character is still caught.
         val guarded =
-            if (value.isNotEmpty() && value.first() in charArrayOf('=', '+', '-', '@', '\t', '\r'))
-                "'$value"
-            else value
+            if (safe.isNotEmpty() && safe.first() in charArrayOf('=', '+', '-', '@', '\t', '\r'))
+                "'$safe"
+            else safe
         return "\"" + guarded.replace("\"", "\"\"") + "\""
     }
 }

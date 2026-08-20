@@ -63,25 +63,26 @@ object DocumentFinder {
         val obj = runCatching { JSONObject(json) }.getOrNull()
             ?: return FindResult(fatalError = "Could not decode finder response.")
 
-        val fatal = obj.optString("error").ifBlank { null }
+        val fatal = obj.safeString("error").ifBlank { null }
         return FindResult(
             documents = obj.optJSONArray("documents").mapObjects { d ->
                 FoundDocument(
+                    // path stays RAW — see safeString's note.
                     path = d.optString("path"),
-                    name = d.optString("name"),
-                    ext = d.optString("ext"),
+                    name = d.safeString("name"),
+                    ext = d.safeString("ext"),
                     size = d.optLong("size"),
-                    sizeHuman = d.optString("sizeHuman"),
+                    sizeHuman = d.safeString("sizeHuman"),
                 )
             },
             skippedFiles = obj.optJSONArray("skippedFiles").mapObjects { s ->
                 SkippedFile(
                     path = s.optString("path"),
-                    name = s.optString("name"),
-                    ext = s.optString("ext"),
+                    name = s.safeString("name"),
+                    ext = s.safeString("ext"),
                     size = s.optLong("size"),
-                    sizeHuman = s.optString("sizeHuman"),
-                    reason = s.optString("reason").ifBlank { "Unsupported" },
+                    sizeHuman = s.safeString("sizeHuman"),
+                    reason = s.safeString("reason").ifBlank { "Unsupported" },
                 )
             },
             totalFiles = obj.optInt("totalFiles"),
@@ -147,13 +148,15 @@ object Scanner {
                     confidence = Confidence.from(f.optString("confidence")),
                     confidenceScore = f.optInt("confidenceScore"),
                     line = f.optInt("line"),
-                    masked = f.optString("masked"),
-                    matchText = f.optString("matchText"),
-                    rationale = f.optString("rationale"),
+                    // Everything below is lifted verbatim out of file CONTENTS, so it
+                    // is the other half of the untrusted-text surface alongside names.
+                    masked = f.safeString("masked"),
+                    matchText = f.safeString("matchText"),
+                    rationale = f.safeString("rationale"),
                     verdict = f.optString("verdict"),
                     // Present only on a showMatch (reveal) scan; empty otherwise.
-                    contextBefore = f.optString("contextBefore"),
-                    contextAfter = f.optString("contextAfter"),
+                    contextBefore = f.safeString("contextBefore"),
+                    contextAfter = f.safeString("contextAfter"),
                     ordinal = idx,
                 )
             }.sortedWith(
@@ -163,13 +166,13 @@ object Scanner {
 
             FileFindings(
                 path = r.optString("path"),
-                name = r.optString("name"),
+                name = r.safeString("name"),
                 findingCount = r.optInt("findingCount"),
                 high = r.optInt("high"),
                 medium = r.optInt("medium"),
                 low = r.optInt("low"),
                 incomplete = r.optBoolean("incomplete"),
-                error = r.optString("error"),
+                error = r.safeString("error"),
                 findings = findings,
             )
         }
@@ -177,6 +180,19 @@ object Scanner {
 }
 
 // --- small JSON helpers so the decoders above read cleanly ---
+
+/**
+ * [JSONObject.optString] with the result neutralized for display — this decode is the
+ * boundary where engine- and filesystem-derived text enters the app, so it is the one
+ * place a bidi override or zero-width character can be removed once instead of at
+ * every render site (see [displaySafe]).
+ *
+ * Deliberately NOT used for `path`. A path is a functional identifier here: the key
+ * of `visibleFindingsByPath`, the argument to opening the file. Rewriting it would
+ * break lookups and file access while protecting nothing, because no screen renders a
+ * raw path — the ones that need a name from a path use [displaySafeFileName].
+ */
+private fun JSONObject.safeString(key: String): String = optString(key).displaySafe
 
 private inline fun <T> JSONArray?.mapObjects(transform: (JSONObject) -> T): List<T> {
     if (this == null) return emptyList()

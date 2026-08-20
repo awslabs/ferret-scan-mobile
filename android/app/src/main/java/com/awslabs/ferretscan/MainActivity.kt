@@ -997,7 +997,9 @@ private fun shareApp(ctx: android.content.Context) {
 /** A readable label for a picked SAF tree URI. */
 private fun folderLabel(uri: Uri): String {
     val last = uri.lastPathSegment ?: return "Selected folder"
-    return last.substringAfterLast(':').substringAfterLast('/').ifBlank { "Selected folder" }
+    // The user picked the folder, but its NAME still comes from the filesystem, so
+    // it is neutralized like any other untrusted display string.
+    return last.substringAfterLast(':').displaySafeFileName.ifBlank { "Selected folder" }
 }
 
 // MARK: - Navigation drawer
