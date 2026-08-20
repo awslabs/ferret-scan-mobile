@@ -172,6 +172,10 @@ object Scanner {
                 medium = r.optInt("medium"),
                 low = r.optInt("low"),
                 incomplete = r.optBoolean("incomplete"),
+                // Forwarded by the shared facade (mobile-shared/scan.go). safeString,
+                // not optString: the engine builds this by interpolating the scanned
+                // path, so it is untrusted display text.
+                incompleteReason = r.safeString("incompleteReason"),
                 error = r.safeString("error"),
                 findings = findings,
             )

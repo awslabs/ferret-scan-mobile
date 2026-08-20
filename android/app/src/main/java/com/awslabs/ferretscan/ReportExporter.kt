@@ -67,7 +67,9 @@ object ReportExporter {
         out: OutputStream,
     ): Boolean = runCatching {
         when (format) {
-            Format.CSV -> out.write(ReportBuilder.csv(findings).toByteArray(Charsets.UTF_8))
+            Format.CSV -> out.write(
+                ReportBuilder.csv(findings, summary.incompleteFiles).toByteArray(Charsets.UTF_8),
+            )
             Format.PDF -> writePdf(ReportBuilder.pdf(summary, findings, dateLine(nowMillis)), out)
         }
         out.flush()
@@ -96,6 +98,20 @@ object ReportExporter {
         ctx.gap(2f)
         ctx.text(model.summaryLine, size = 12f, gray = true)
         ctx.gap(18f)
+
+        // The partial-scan caveat, ABOVE the findings: a reader who stops after the
+        // summary must still see that the scan was incomplete. Drawn in the amber the
+        // on-screen notice uses rather than green, for the same reason.
+        if (model.incompleteNote != null) {
+            ctx.text("Incomplete", size = 16f, bold = true)
+            ctx.gap(2f)
+            ctx.text(model.incompleteNote, size = 12f, gray = true)
+            model.incompleteLines.forEach { line ->
+                ctx.ensureRoom(24f)
+                ctx.text("  $line", size = 10f, gray = true)
+            }
+            ctx.gap(18f)
+        }
 
         if (model.emptyMessage != null) {
             ctx.text(model.emptyMessage, size = 12f, green = true)
@@ -301,12 +317,22 @@ fun ExportAction(
  * [Finding]s, and [ReportBuilder] projects only masked fields off them.
  */
 fun exportDataFrom(state: ScanUiState): Pair<ReportBuilder.Summary, List<FlatFinding>> {
+    // Files the engine could not fully read. Taken from visibleFindingsByPath like
+    // every other export number — it is a mapValues over the real results, so a file
+    // with zero findings is still present as a key and does not fall out here.
+    // Ordered by the document list so the report follows the same order as the UI.
+    val incomplete = state.documents.mapNotNull { doc ->
+        state.visibleFindingsByPath[doc.path]
+            ?.takeIf { it.incomplete }
+            ?.let { ReportBuilder.IncompleteFile(doc.name, it.incompleteReason) }
+    }
     val summary = ReportBuilder.Summary(
         folderName = state.folderName,
         filesScanned = state.documents.size,
         totalFindings = state.totalFindings,
         filesWithFindings = state.filesWithHits,
         highRisk = state.totalHigh,
+        incompleteFiles = incomplete,
     )
     val flat = FindingsOrganizer.flatten(state.documents, state.visibleFindingsByPath)
     return summary to flat

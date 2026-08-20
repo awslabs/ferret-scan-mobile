@@ -77,6 +77,15 @@ data class FileFindings(
     val medium: Int,
     val low: Int,
     val incomplete: Boolean,
+    /**
+     * WHY the scan was partial, straight from the engine — "file too large", "no
+     * document body part was found in the archive". Empty when the engine gave no
+     * reason, or on an older facade.
+     *
+     * Untrusted display text: the engine builds it by interpolating the scanned
+     * path, so it is neutralized at [Bridge]'s decode like any other engine string.
+     */
+    val incompleteReason: String = "",
     val error: String,
     val findings: List<Finding>,
 ) {
