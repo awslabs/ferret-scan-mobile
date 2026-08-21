@@ -274,10 +274,16 @@ struct MacScanView: View {
             .width(min: 70, ideal: 90, max: 120)
             TableColumn("Findings", value: \.findingCount) { row in
                 if let f = row.findings {
-                    if f.findingCount == 0 {
+                    if f.isVerifiedClean {
                         Label("Clean", systemImage: "checkmark.seal")
                             .font(.caption)
                             .foregroundStyle(.green)
+                    } else if f.findingCount == 0 {
+                        // Zero findings but the engine did not finish reading it —
+                        // no verdict, so do not print a green seal.
+                        Label("Not fully examined", systemImage: "clock.badge.exclamationmark")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     } else {
                         HStack(spacing: 8) {
                             CountChip(count: f.high, confidence: .high)
@@ -501,7 +507,12 @@ struct MacScanView: View {
             Button { openWindow(id: MacWindowID.allFindings) } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        if vm.totalFindings == 0 {
+                        if vm.totalFindings == 0 && vm.filesNotFullyExamined > 0 {
+                            Label("No findings — \(pluralized(vm.filesNotFullyExamined, "file")) not fully examined",
+                                  systemImage: "clock.badge.exclamationmark")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.orange)
+                        } else if vm.totalFindings == 0 {
                             Label("No sensitive data found", systemImage: "checkmark.seal.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.green)
@@ -716,10 +727,16 @@ private struct MacDocListRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(doc.name).lineLimit(1)
                 if let f = findings {
-                    if f.findingCount == 0 {
+                    if f.isVerifiedClean {
                         Label("Clean", systemImage: "checkmark.seal")
                             .font(.caption)
                             .foregroundStyle(.green)
+                    } else if f.findingCount == 0 {
+                        // Zero findings but the engine did not finish reading it —
+                        // no verdict, so do not print a green seal.
+                        Label("Not fully examined", systemImage: "clock.badge.exclamationmark")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     } else {
                         HStack(spacing: 10) {
                             CountChip(count: f.high, confidence: .high)

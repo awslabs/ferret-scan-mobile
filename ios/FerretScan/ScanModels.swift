@@ -180,6 +180,33 @@ struct FileFindings: Identifiable {
 
     var id: String { path }
 
+    /// Whether this file can honestly be called clean.
+    ///
+    /// THE definition, deliberately in one place. "No findings" on its own is not
+    /// clean — it is also what a file the engine could not read looks like, because
+    /// a failed extraction still returns `findingCount: 0` with an EMPTY error. A
+    /// deflated `.docx` with no `word/document.xml` demonstrably containing an SSN
+    /// comes back `findingCount: 0, error: "", incomplete: true`, so `incomplete` is
+    /// the only thing standing between it and a green seal.
+    ///
+    /// This exists because the app had NINE independent surfaces open-coding
+    /// `findingCount == 0` — the dashboard tile and its arithmetic, the stacked bar,
+    /// the legend, the drill-down list, the "Clean only" filter, the results-list
+    /// bucket, the per-row label on both platforms, and the export — and only the
+    /// file-detail screen checked all three conditions. Nine copies of a predicate
+    /// is nine chances to drift, and every one of them was drifting the unsafe way.
+    /// Route new clean claims through here rather than re-deriving it.
+    var isVerifiedClean: Bool { findingCount == 0 && error.isEmpty && !incomplete }
+
+    /// The file was attempted but not fully read, so the report says nothing
+    /// trustworthy about its contents — distinct from "not scanned" (never
+    /// attempted) and from "clean" (read, nothing found).
+    ///
+    /// Note this can be true for a file that ALSO has findings: a partial scan can
+    /// return matches and still have stopped early, in which case the findings are
+    /// real but possibly not all of them.
+    var notFullyExamined: Bool { !error.isEmpty || incomplete }
+
     /// The strongest band present, used to color the file row.
     var topConfidence: Confidence {
         if high > 0 { return .high }

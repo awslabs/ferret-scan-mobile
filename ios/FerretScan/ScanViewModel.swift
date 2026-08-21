@@ -115,6 +115,42 @@ final class ScanViewModel: ObservableObject {
         }
     }
     var filesWithFindingsNoHigh: Int { filesWithHits - filesWithHigh }
+
+    /// Files the engine could honestly clear — counted, not inferred by subtraction.
+    ///
+    /// The dashboard used `documents.count - filesWithHits`, which silently counted
+    /// every unreadable or partially-read file as clean: arithmetic cannot tell the
+    /// difference between "nothing to find" and "could not look". See
+    /// `FileFindings.isVerifiedClean`.
+    var filesVerifiedClean: Int { findingsByPath.values.filter { $0.isVerifiedClean }.count }
+
+    /// Files that were attempted but not fully read (engine error or partial
+    /// coverage). Used for messaging, where overlap does not matter: a file can have
+    /// findings AND be incomplete.
+    var filesNotFullyExamined: Int { findingsByPath.values.filter { $0.notFullyExamined }.count }
+
+    /// The subset with NO findings — the ones that would otherwise pass for clean.
+    ///
+    /// Separate from the count above because the dashboard's stacked bar needs
+    /// mutually exclusive tiers or it overflows its own width. A file with findings
+    /// that was also cut short stays in the findings tiers: the matches it did
+    /// surface are the more actionable fact, and the file's own detail screen still
+    /// carries the partial-coverage caveat.
+    var filesNotExaminedWithoutFindings: Int {
+        findingsByPath.values.filter { $0.findingCount == 0 && $0.notFullyExamined }.count
+    }
+
+    /// Files offered for scanning that produced no result at all — the `.unreadable`
+    /// outcome, which is recorded in `skippedFiles` but never lands in
+    /// `findingsByPath`.
+    ///
+    /// These are why the dashboard could not keep inferring clean by subtraction.
+    /// `documents.count - filesWithHits` swept them into the green tier, which is
+    /// precisely what the fail-loud comment on the `.unreadable` branch says must not
+    /// happen ("must NOT be silently dropped (which would count it as clean)") — the
+    /// branch did its job and the dashboard arithmetic undid it. Surfaced with the
+    /// skipped tier so the bar still sums to the file total.
+    var filesWithNoResult: Int { max(0, documents.count - findingsByPath.count) }
     var totalHigh: Int { effectiveCount(.high) }
     var totalMedium: Int { effectiveCount(.medium) }
     var totalLow: Int { effectiveCount(.low) }
