@@ -35,7 +35,17 @@ struct DashboardView: View {
     @State private var showingExportChooser = false
     @State private var showResetConfirmation = false
 
-    private var cleanFiles: Int { vm.documents.count - vm.filesWithHits }
+    /// Counted, never `documents.count - filesWithHits`: that subtraction treats
+    /// every unreadable or partially-read file as clean, because arithmetic cannot
+    /// tell "nothing to find" from "could not look".
+    private var cleanFiles: Int { vm.filesVerifiedClean }
+    /// Attempted but not fully read AND with no findings — its own tier, so it stops
+    /// being folded into the green one. The no-findings restriction keeps the bar's
+    /// tiers mutually exclusive; see ScanViewModel.filesNotExaminedWithoutFindings.
+    private var notExaminedFiles: Int { vm.filesNotExaminedWithoutFindings }
+    /// Skipped at find time, PLUS files that produced no result at all. The latter
+    /// used to be absorbed into the green tier by subtraction.
+    private var unscannedFiles: Int { vm.skipped + vm.filesWithNoResult }
 
     private var threatLevel: ThreatLevel { vm.threatLevel }
 
@@ -124,7 +134,7 @@ struct DashboardView: View {
         case .highRiskFiles:
             DrillDownFileList(title: "High-Risk Files", vm: vm, filter: { $0.high > 0 })
         case .cleanFiles:
-            DrillDownFileList(title: "Clean Files", vm: vm, filter: { $0.findingCount == 0 })
+            DrillDownFileList(title: "Clean Files", vm: vm, filter: { $0.isVerifiedClean })
         case .filesWithFindings:
             // The "Total Findings" tile routes here — to the files that contain the
             // findings, the useful destination for acting on them.
@@ -289,7 +299,9 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
 
             // Proportional stacked bar: high-risk (red) · other findings (orange) ·
-            // clean (green) · skipped (gray). GeometryReader so it fills the card
+            // not fully examined (yellow) · clean (green) · skipped (gray). The
+            // yellow tier is carved OUT of green rather than added on top, so the
+            // segments still sum to `total`. GeometryReader so it fills the card
             // width on any device (a fixed width could clip or look absent).
             GeometryReader { geo in
                 let total = max(vm.documents.count + vm.skipped, 1)
@@ -307,15 +319,19 @@ struct DashboardView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { navPath.append(.filesWithFindings) }
                     }
+                    if notExaminedFiles > 0 {
+                        Rectangle().fill(Color.yellow)
+                            .frame(width: CGFloat(notExaminedFiles) / CGFloat(total) * w)
+                    }
                     if cleanFiles > 0 {
                         Rectangle().fill(Color.green)
                             .frame(width: CGFloat(cleanFiles) / CGFloat(total) * w)
                             .contentShape(Rectangle())
                             .onTapGesture { navPath.append(.cleanFiles) }
                     }
-                    if vm.skipped > 0 {
+                    if unscannedFiles > 0 {
                         Rectangle().fill(Color.ferretGray4)
-                            .frame(width: CGFloat(vm.skipped) / CGFloat(total) * w)
+                            .frame(width: CGFloat(unscannedFiles) / CGFloat(total) * w)
                     }
                 }
             }
@@ -334,11 +350,14 @@ struct DashboardView: View {
                         legendDot(color: .orange, label: "\(vm.filesWithFindingsNoHigh) with findings")
                     }.buttonStyle(.plain)
                 }
+                if notExaminedFiles > 0 {
+                    legendDot(color: .yellow, label: "\(notExaminedFiles) not fully examined")
+                }
                 Button { navPath.append(.cleanFiles) } label: {
                     legendDot(color: .green, label: "\(cleanFiles) clean")
                 }.buttonStyle(.plain)
-                if vm.skipped > 0 {
-                    legendDot(color: Color.ferretGray4, label: "\(vm.skipped) skipped")
+                if unscannedFiles > 0 {
+                    legendDot(color: Color.ferretGray4, label: "\(unscannedFiles) not scanned")
                 }
             }
             .font(.caption)

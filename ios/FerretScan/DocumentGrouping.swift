@@ -80,7 +80,7 @@ struct DocumentSection: Identifiable {
 /// Pure, testable grouping/sorting/filtering of the document list.
 enum DocumentOrganizer {
     /// Findings-risk buckets, worst first.
-    private static let findingsBuckets = ["Needs review", "Low confidence", "Clean", "Not scanned"]
+    private static let findingsBuckets = ["Needs review", "Low confidence", "Not fully examined", "Clean", "Not scanned"]
 
     static func organize(
         _ documents: [FoundDocument],
@@ -145,6 +145,12 @@ enum DocumentOrganizer {
         guard let f = findings[doc.path] else { return "Not scanned" }
         if f.high > 0 || f.medium > 0 { return "Needs review" }
         if f.low > 0 { return "Low confidence" }
+        // A file with no findings is NOT automatically clean: a failed extraction
+        // also yields zero findings, with an EMPTY error, so nothing else in the
+        // payload distinguishes it. Checked after the findings tiers on purpose — a
+        // partial scan can still have surfaced real matches, and those matter more
+        // to the user than the caveat. See FileFindings.isVerifiedClean.
+        if f.notFullyExamined { return "Not fully examined" }
         return "Clean"
     }
 
@@ -152,6 +158,7 @@ enum DocumentOrganizer {
         switch name {
         case "Needs review": return "exclamationmark.triangle.fill"
         case "Low confidence": return "questionmark.circle"
+        case "Not fully examined": return "clock.badge.exclamationmark"
         case "Clean": return "checkmark.seal.fill"
         default: return "magnifyingglass"
         }

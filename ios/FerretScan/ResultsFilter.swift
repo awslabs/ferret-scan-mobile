@@ -53,7 +53,9 @@ enum ResultsFilterer {
             switch health {
             case .all: return true
             case .withFindings: return (row.findings?.findingCount ?? 0) > 0
-            case .cleanOnly: return row.findings != nil && row.findings!.findingCount == 0
+            // isVerifiedClean, not findingCount == 0: filtering to "Clean only"
+            // must not quietly include files the engine could not read.
+            case .cleanOnly: return row.findings?.isVerifiedClean == true
             case .highRisk: return (row.findings?.high ?? 0) > 0
             }
         }

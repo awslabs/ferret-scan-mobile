@@ -682,7 +682,14 @@ private struct ResultsSummaryBar: View {
             Button(action: onViewAll) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        if vm.totalFindings == 0 {
+                        // Zero findings is not enough to claim the folder is clean —
+                        // a file the engine could not read also contributes zero.
+                        if vm.totalFindings == 0 && vm.filesNotFullyExamined > 0 {
+                            Label("No findings — \(pluralized(vm.filesNotFullyExamined, "file")) not fully examined",
+                                  systemImage: "clock.badge.exclamationmark")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.orange)
+                        } else if vm.totalFindings == 0 {
                             Label("No sensitive data found", systemImage: "checkmark.seal.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.green)
@@ -750,10 +757,15 @@ private struct DocumentRow: View {
 
     @ViewBuilder
     private func findingSummary(_ f: FileFindings) -> some View {
-        if f.findingCount == 0 {
+        if f.isVerifiedClean {
             Label("Clean", systemImage: "checkmark.seal")
                 .font(.caption)
                 .foregroundStyle(.green)
+        } else if f.findingCount == 0 {
+            // Read failed or stopped early: no findings, but no verdict either.
+            Label("Not fully examined", systemImage: "clock.badge.exclamationmark")
+                .font(.caption)
+                .foregroundStyle(.orange)
         } else {
             HStack(spacing: 10) {
                 CountChip(count: f.high, confidence: .high)
