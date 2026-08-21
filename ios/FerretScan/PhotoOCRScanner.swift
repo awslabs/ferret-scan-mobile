@@ -15,6 +15,10 @@ struct PhotoResult: Identifiable {
     /// The OCR'd text, kept in memory (never written to disk) so Reveal can
     /// re-scan the exact same text deterministically — re-running OCR would
     /// produce slightly different output and break finding-id matching.
+    ///
+    /// Lifetime: for as long as the result is in `results`, INCLUDING while the app
+    /// is backgrounded. `maskAll()` does not clear it (see there for why), so unlike
+    /// revealed values this is not re-masked on leaving the foreground.
     let ocrText: String
 }
 
@@ -627,6 +631,19 @@ final class PhotoOCRScanner: ObservableObject {
 
     /// Drop ALL revealed raw values + AI verdicts (call on background / leaving the
     /// screen so no revealed secret or opinion is retained while suspended).
+    ///
+    /// DELIBERATELY NOT dropped: each `PhotoResult.ocrText`. The recognized text of
+    /// every scanned photo stays in memory across backgrounding, because Rescan and
+    /// Reveal both re-scan that exact string — see `rescan()` and the `ocrText`
+    /// property. Wiping it here would make Rescan re-scan an empty string (there is
+    /// no re-OCR fallback and no empty guard on that path), which would report every
+    /// scanned photo as clean and write the lowered exposure to Insights.
+    ///
+    /// So this is a re-mask, not a purge: what leaves is the plaintext the USER asked
+    /// to see plus the model's opinions about it. The OCR text itself is a retained
+    /// memory-only exposure, bounded by the capture protections and by never being
+    /// written to disk, and is recorded as such in docs/threat-model.md rather than
+    /// described as wiped.
     func maskAll() {
         revealedByPhoto = [:]
         shownByPhoto = [:]

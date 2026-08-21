@@ -12,6 +12,13 @@ import Foundation
 /// SECURITY: OCR text is scan content, so the cache is **in-memory only, never
 /// persisted**, wiped when the app leaves the foreground (matching the
 /// revealed-value posture) and on memory pressure, and size-capped.
+///
+/// SCOPE OF THAT WIPE — read this before relying on it: `wipe()` empties THIS
+/// dictionary. It does not reach the same text held per-photo in
+/// `PhotoResult.ocrText`, which is deliberately retained across backgrounding so
+/// Rescan and Reveal stay deterministic (see `PhotoOCRScanner.maskAll`). So
+/// "OCR text is gone when the app backgrounds" is NOT true of the app as a whole,
+/// only of this cache.
 /// (AI verdicts are cached separately and surface-agnostically — see
 /// `AIVerdictCache` / `CachingVerifier`.)
 @MainActor
