@@ -54,6 +54,26 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # DEBUG-ONLY IN PRACTICE, enforced by the release lane rather than here.
+        # These publish the app's Documents container to the Files app and to host
+        # file sharing. They exist for ONE reason: scripts/seed-sim-testdata.sh
+        # writes its fixture corpus there and the documented manual test path is
+        # "Scan a Folder > On My iPhone > Ferret Scan > FerretTestFiles".
+        #
+        # A shipped build must NOT carry them — an app that handles SSNs and bank
+        # statements should not expose a read/write container to anyone who can
+        # browse the device or pair with it, and a write there is an
+        # unauthenticated input into the scan pipeline.
+        #
+        # They cannot be made per-configuration HERE: this Info.plist is GENERATED
+        # from these properties by xcodegen, so plist preprocessing (#ifdef) is not
+        # expressible, and INFOPLIST_KEY_* build settings are ignored because
+        # GENERATE_INFOPLIST_FILE is NO — measured, not assumed: setting them
+        # Debug-only removed the keys from the Debug build too. So release-ios.yml
+        # strips them after xcodegen and FAILS if the built app still has them,
+        # mirroring how that lane already enforces the TelemetryDeckAppID property.
+        # Residual: a local `xcodebuild -configuration Release` keeps them. That is
+        # not a distributed artifact; see docs/backlog.md.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         # Photo OCR scan: photos are read on-device only (Vision OCR + local scan).

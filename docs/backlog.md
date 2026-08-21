@@ -104,6 +104,24 @@ Working list of outstanding and proposed work. Feature tiers/status live in
 
 Each of these was reproduced with a test, not inferred. Ordered by user impact.
 
+- **A local `-configuration Release` build still publishes the Documents container** —
+  residual from #27. `UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace` live in
+  `ios/project.yml` because `scripts/seed-sim-testdata.sh` seeds its corpus into
+  `Documents/FerretTestFiles` and the documented manual test path browses to it. They are
+  stripped and then VERIFIED absent by `release-ios.yml`, so nothing distributed carries
+  them — but a developer running `xcodebuild -configuration Release` locally gets a build
+  that does.
+  Not fixable in `project.yml`, measured rather than assumed: the Info.plist is GENERATED
+  from `project.yml`, so plist preprocessing (`#ifdef`) is not expressible, and
+  `INFOPLIST_KEY_*` build settings are ignored while `GENERATE_INFOPLIST_FILE` is `NO` —
+  setting them Debug-only removed the keys from the **Debug** build too, i.e. it silently
+  did the opposite of what was intended.
+  Closing it properly means either giving up the generated plist for this target (two
+  committed plists selected by `INFOPLIST_FILE` per config — a drift hazard, which is the
+  class of problem this repo keeps paying for), or removing the keys outright and giving
+  the seeded corpus a DEBUG-only in-app entry point so manual testing no longer needs the
+  Files app. The second is the better end state.
+
 - **The EXPORTED report still makes the unqualified clean claim the UI no longer
   makes** — `ReportGenerator.drawReportBody` ends with
   `if filesWithFindings.isEmpty { drawBody("No sensitive data found.", .green) }`

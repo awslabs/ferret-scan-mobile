@@ -141,6 +141,34 @@ jobs:
       - name: Generate the Xcode project
         run: cd ios && xcodegen generate
 
+      # A SHIPPED build must not publish its Documents container.
+      #
+      # UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace expose the app's
+      # Documents directory read/write via the Files app and host pairing. They are in
+      # project.yml for ONE reason — scripts/seed-sim-testdata.sh puts its fixture
+      # corpus there and the documented manual test path browses to it — and a release
+      # has no such need: the app reaches user files through the security-scoped
+      # document picker.
+      #
+      # Stripped HERE rather than made per-configuration in project.yml because it
+      # cannot be done there: the Info.plist is GENERATED from project.yml, so plist
+      # preprocessing is not available, and INFOPLIST_KEY_* settings are ignored while
+      # GENERATE_INFOPLIST_FILE is NO (measured — setting them Debug-only stripped the
+      # keys from the Debug build as well). Runs after xcodegen, before xcodebuild, so
+      # the keys are gone from the SOURCE plist and code signing sees a final file.
+      - name: Strip the file-sharing keys from the release Info.plist
+        run: |
+          set -euo pipefail
+          PLIST=ios/FerretScan/Info.plist
+          for KEY in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            if /usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Delete :$KEY" "$PLIST"
+              echo "removed $KEY"
+            else
+              echo "$KEY already absent"
+            fi
+          done
+
       # THE INJECTION — via a gitignored xcconfig, NOT an xcodebuild command-line
       # override, and this distinction is the whole point.
       #
@@ -223,6 +251,17 @@ jobs:
           APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
                   -maxdepth 1 -name 'FerretScan.app' | head -1)
           if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+
+          # Documents-container exposure: the strip step above must have taken. A
+          # deleted step, a reordering, or a project.yml change that reintroduces the
+          # keys after it would otherwise ship a browsable container silently.
+          for KEY in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            if /usr/libexec/PlistBuddy -c "Print :$KEY" "$APP/Info.plist" >/dev/null 2>&1; then
+              echo "::error title=Documents container exposed::The built app carries $KEY. A release must not publish its Documents container to the Files app or host pairing."
+              exit 1
+            fi
+          done
+          echo "OK: the release app does not publish its Documents container."
           BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
                     "$APP/Info.plist" 2>/dev/null || echo "")
 
