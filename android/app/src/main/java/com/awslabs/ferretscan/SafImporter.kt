@@ -7,6 +7,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Bridges the Storage Access Framework to the Go finder's filesystem-path API,
@@ -101,9 +103,27 @@ class SafImporter(private val context: Context) {
      * includes dotfiles. Cache paths are assigned deterministically (mirroring the
      * relative tree layout) so display-name lookup stays stable across the scan.
      *
-     * Blocking / does I/O (SAF metadata reads) — call from a background dispatcher.
+     * Does I/O (SAF metadata reads) — call from a background dispatcher. SUSPENDING and
+     * COOPERATIVELY CANCELLABLE: the walk checks for cancellation per child, so Cancel
+     * stops it promptly instead of after the whole tree has been enumerated.
+     *
+     * That matters more than it sounds. The caller holds `importLock` across this call,
+     * so an uninterruptible walk did not merely ignore Cancel — it kept the import mutex
+     * held for the full enumeration, and the next scan queued behind it.
+     *
+     * DELIBERATELY NOT CAPPED by breadth or total entries. Someone pointing this at a
+     * whole device is a legitimate thing to want, and a cap would silently stop
+     * enumerating partway — a false negative in a tool whose entire job is finding
+     * things, which is worse than being slow. docs/threat-model.md D-1 already accepts
+     * the unbounded walk on the grounds that it traverses the user's OWN locally-picked
+     * folder, with no remote actor, and that the worst case is a slow scan. Being able
+     * to stop it is what makes that acceptable, which is what this fixes.
+     *
+     * [MAX_TREE_DEPTH] stays, and is a different control: it stops a cyclic or
+     * maliciously deep provider tree from overflowing the stack (CWE-674), which no
+     * amount of user patience makes safe.
      */
-    fun enumerate(treeUri: Uri, recursive: Boolean, includeHidden: Boolean): List<Entry> {
+    suspend fun enumerate(treeUri: Uri, recursive: Boolean, includeHidden: Boolean): List<Entry> {
         val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
         val out = mutableListOf<Entry>()
         val used = HashSet<String>()
@@ -151,7 +171,7 @@ class SafImporter(private val context: Context) {
         mirrorRoot.deleteRecursively()
     }
 
-    private fun collect(
+    private suspend fun collect(
         dir: DocumentFile,
         dest: File,
         recursive: Boolean,
@@ -176,6 +196,12 @@ class SafImporter(private val context: Context) {
             compareBy<DocumentFile>({ it.name ?: "" }, { it.uri.toString() })
         )
         for (child in children) {
+            // The cooperative cancellation point. A plain recursion has no suspension
+            // point at all, so a cancelled job kept running to completion — this is what
+            // makes Cancel actually cancel. Per CHILD rather than per directory: a single
+            // directory holding a very large number of files is the common shape, and a
+            // per-directory check would not interrupt inside it.
+            currentCoroutineContext().ensureActive()
             val name = child.name ?: continue
             val hidden = name.length > 1 && name.startsWith(".")
             if (hidden && !includeHidden) continue
