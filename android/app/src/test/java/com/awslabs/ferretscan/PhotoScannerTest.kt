@@ -55,12 +55,44 @@ class PhotoScannerTest {
     @Test
     fun cacheContentHashIsStableAndLengthSensitive() {
         val a = byteArrayOf(1, 2, 3, 4, 5)
-        assertEquals(PhotoScanCache.contentHash(a, a.size), PhotoScanCache.contentHash(a, a.size))
+        assertEquals(
+            PhotoScanCache.contentHash(a, a.size, 5L),
+            PhotoScanCache.contentHash(a, a.size, 5L),
+        )
         // Same prefix bytes, different sampled length → different key (an image that
         // shares a header but differs in size must not collide).
         assertNotEquals(
-            PhotoScanCache.contentHash(a, 5),
-            PhotoScanCache.contentHash(a, 3),
+            PhotoScanCache.contentHash(a, 5, 5L),
+            PhotoScanCache.contentHash(a, 3, 3L),
+        )
+    }
+
+    @Test
+    fun cacheContentHashSeparatesImagesThatShareTheSampledPrefix() {
+        // The defect this signature change fixes. Two DIFFERENT images whose first
+        // HASH_SAMPLE_BYTES are identical: the sampled count is the SAME for both,
+        // because it is capped, so before the true size was folded in they produced one
+        // key — and photo B was served photo A's OCR text, so B's secrets were never
+        // detected. A silent false negative.
+        val prefix = ByteArray(PhotoScanCache.HASH_SAMPLE_BYTES) { (it % 256).toByte() }
+        val sampled = PhotoScanCache.HASH_SAMPLE_BYTES
+        assertNotEquals(
+            "images sharing the sampled prefix must be separated by their real size",
+            PhotoScanCache.contentHash(prefix, sampled, 66_336L),
+            PhotoScanCache.contentHash(prefix, sampled, 76_536L),
+        )
+    }
+
+    @Test
+    fun theSameImageHashesIdenticallyWhereverItLives() {
+        // The other direction, and it must NOT change: the key is content-addressed with
+        // no path or name in it, so the same photo in two folders — or renamed — hashes
+        // the same and is served from cache instead of being OCR'd twice. Duplicates
+        // hitting is the feature; only DIFFERENT images sharing a key is the bug.
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        assertEquals(
+            PhotoScanCache.contentHash(bytes, bytes.size, 4096L),
+            PhotoScanCache.contentHash(bytes.copyOf(), bytes.size, 4096L),
         )
     }
 
