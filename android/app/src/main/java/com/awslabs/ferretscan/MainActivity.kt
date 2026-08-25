@@ -258,7 +258,7 @@ fun FerretScanApp(
                     // Pick up a grant that landed (or was revoked) while we were away.
                     deepScanGranted = DeepScanAccess.isGranted()
                 }
-                Lifecycle.Event.ON_STOP -> vm.clearMirror()
+                Lifecycle.Event.ON_STOP -> vm.onLeavingForeground()
                 else -> {}
             }
         }
