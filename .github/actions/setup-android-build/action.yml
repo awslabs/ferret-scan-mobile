@@ -49,6 +49,28 @@ inputs:
 runs:
   using: composite
   steps:
+    # FIRST, before anything can invoke ./gradlew. The committed
+    # android/gradle/wrapper/gradle-wrapper.jar is a tracked BINARY that every Gradle
+    # invocation executes, and a JAR is opaque to code review — swapping it is the
+    # standard way this class of control is defeated (CWE-494).
+    #
+    # This is NOT the same control as gradle-wrapper.properties' distributionSha256Sum.
+    # That pin protects the DOWNLOADED DISTRIBUTION; it is read and enforced BY the
+    # wrapper JAR, so a substituted JAR simply ignores it. This validates the JAR
+    # itself, against the checksums of every published Gradle release.
+    #
+    # Placed in the composite rather than in each workflow because all four Gradle
+    # workflows — codeql-android, tests-android, release-android, test-build-android —
+    # go through here, so one step covers them all and a new workflow inherits it by
+    # using the same setup.
+    #
+    # The release lane is why this matters most: `./gradlew assembleRelease` runs with
+    # TELEMETRY_DECK_APP_ID_ANDROID in the step environment and produces the shipped
+    # APK, so code inside a substituted wrapper would reach a secret and could alter the
+    # artifact — a supply-chain compromise of the release, not just of the runner.
+    - name: Validate the Gradle wrapper JAR
+      uses: gradle/actions/wrapper-validation@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+
     - name: Set up JDK ${{ inputs.java-version }}
       uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
