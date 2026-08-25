@@ -4,6 +4,8 @@
 package com.awslabs.ferretscan
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.provider.OpenableColumns
 import android.net.Uri
 import java.io.File
 
@@ -43,37 +45,95 @@ class PhotoScanCache {
     fun clear() = map.clear()
 
     /**
-     * A content hash of the image bytes at [uri], read through the ContentResolver.
-     * Null if the bytes can't be read. Uses the pure [contentHash] so it stays
-     * consistent and testable; reads at most [HASH_SAMPLE_BYTES] plus the length so a
-     * huge image doesn't force a full read just to key the cache (bytes + length is
-     * enough to distinguish edited photos in practice).
+     * A content hash of the image at [uri]: its first [HASH_SAMPLE_BYTES] plus its TRUE
+     * total size. Null when the bytes cannot be read, or when the provider will not
+     * report a size — see below, because that null is deliberate.
+     *
+     * The cache is content-addressed, with no path or name in the key. That is the
+     * point: the SAME photo in two folders, or renamed, hashes identically and is served
+     * from cache instead of being OCR'd twice. Duplicates hitting is the feature.
+     *
+     * The danger is the other direction — two DIFFERENT photos landing on one key, which
+     * serves photo B the OCR text of photo A, so B's secrets are never detected. A false
+     * negative, and silent.
+     *
+     * Why the true size and not the bytes read: the fold used to take `read`, which is
+     * capped at HASH_SAMPLE_BYTES, so for every image larger than 64 KB it was the
+     * constant 65536. The length fold contributed nothing and the key was effectively
+     * "first 64 KB" — two photos sharing a JPEG header and preamble collided even with
+     * very different sizes. contentHash's own KDoc claimed the fold prevented exactly
+     * that; it was reading the sampled count, not the file size.
+     *
+     * Still a bounded read, deliberately: hashing every byte of every photo would make
+     * keying the cache as expensive as a full read of a whole photo library, which is
+     * what the sampling exists to avoid. A collision now needs a shared 64 KB prefix AND
+     * an identical byte count.
+     *
+     * NO SIZE MEANS NO CACHING. If the provider will not report a size this returns null
+     * and the caller re-OCRs, which is slower and correct. Keying on the prefix alone
+     * would be the weak key this fix removes, and a security tool should lose the cache
+     * rather than risk a wrong answer.
      */
     fun imageHash(context: Context, uri: Uri): String? = runCatching {
+        val size = totalSize(context, uri) ?: return@runCatching null
         context.contentResolver.openInputStream(uri)?.use { stream ->
             val head = ByteArray(HASH_SAMPLE_BYTES)
             val read = stream.readNBytesCompat(head)
-            contentHash(head, read)
+            contentHash(head, read, size)
         }
     }.getOrNull()
+
+    /**
+     * The image's total size in bytes, or null if the provider will not say.
+     *
+     * Metadata only — this must not read the image, or it would defeat the bounded read
+     * it exists to strengthen. OpenableColumns.SIZE is the documented route; the
+     * descriptor length is the fallback for providers that do not implement the query.
+     * A provider may legitimately answer "unknown" for either, hence nullable.
+     */
+    private fun totalSize(context: Context, uri: Uri): Long? {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { c ->
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) {
+                        val v = c.getLong(idx)
+                        if (v >= 0) return v
+                    }
+                }
+        }
+        runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                val v = afd.length
+                if (v != AssetFileDescriptor.UNKNOWN_LENGTH && v >= 0) return v
+            }
+        }
+        return null
+    }
 
     companion object {
         const val MAX_ENTRIES = 200
         const val HASH_SAMPLE_BYTES = 64 * 1024   // 64 KB prefix is plenty to distinguish images
 
         /**
-         * FNV-1a 64-bit over the first [len] bytes of [bytes], folded with [len] so
-         * two images sharing a common header prefix but differing in size don't
-         * collide. Pure + deterministic (unit-testable).
+         * FNV-1a 64-bit over the first [len] bytes of [bytes], folded with [len] AND
+         * with [totalSize], the image's real byte count.
+         *
+         * [totalSize] is a required parameter rather than a defaulted one on purpose:
+         * the previous signature folded only [len], which the caller had already capped
+         * at [HASH_SAMPLE_BYTES], so the fold was a constant for any image above that
+         * and two photos sharing a prefix collided. A default would let that return
+         * silently. Pure + deterministic (unit-testable).
          */
-        fun contentHash(bytes: ByteArray, len: Int): String {
+        fun contentHash(bytes: ByteArray, len: Int, totalSize: Long): String {
             var h = 14695981039346656037uL
             val prime = 1099511628211uL
             val n = len.coerceAtMost(bytes.size)
             for (i in 0 until n) {
                 h = (h xor (bytes[i].toUByte().toULong())) * prime
             }
-            h = (h xor len.toULong()) * prime      // fold in the sampled length
+            h = (h xor len.toULong()) * prime            // the sampled count
+            h = (h xor totalSize.toULong()) * prime      // and the REAL size
             return h.toString(16)
         }
     }
