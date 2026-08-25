@@ -169,14 +169,32 @@ data class ScanUiState(
     /** True while [ScanViewModel.revealValues] is fetching raw values for [path]. */
     fun isRevealing(path: String): Boolean = path in revealingPaths
 
-    /** The AI-effective confidence for [finding]: the verdict's suggested (raise-only)
-     *  band if the model judged it, else the engine's. A pure lookup — never lowers. */
-    fun effectiveConfidence(finding: Finding): Confidence =
-        aiVerdicts[finding.id]?.suggestedConfidence ?: finding.confidence
+    /**
+     * The AI-effective confidence for [finding] in the file at [filePath]: the verdict's
+     * suggested band if the model judged it, else the engine's.
+     *
+     * Keyed by [Finding.qualifiedId], not [Finding.id]. The unqualified id is file-local
+     * by design, so keying a cross-file overlay with it let one file's verdict apply to
+     * another file's identically-shaped finding.
+     *
+     * Raise-only is enforced HERE as well as where the verdict is built. `AIVerdict
+     * .adjusted` is raise-only relative to the band it was CONSTRUCTED with, which is
+     * not the same guarantee: a verdict built for a LOW finding carries
+     * suggestedConfidence = LOW, and applying that to a HIGH finding lowers it. The
+     * clamp makes the documented "can only ever raise, never lower" true regardless of
+     * how a verdict reaches a finding, so a future keying mistake degrades to "no
+     * effect" rather than to concealing risk.
+     */
+    fun effectiveConfidence(filePath: String, finding: Finding): Confidence {
+        val suggested = aiVerdicts[finding.qualifiedId(filePath)]?.suggestedConfidence
+            ?: return finding.confidence
+        // Lower sortRank == higher severity (HIGH = 0), so take the more severe.
+        return if (suggested.sortRank < finding.confidence.sortRank) suggested else finding.confidence
+    }
 
     /** The effective confidences of a finding list (for count math). */
-    fun effectiveConfidenceOf(findings: List<Finding>): List<Confidence> =
-        findings.map { effectiveConfidence(it) }
+    fun effectiveConfidenceOf(filePath: String, findings: List<Finding>): List<Confidence> =
+        findings.map { effectiveConfidence(filePath, it) }
 
     /**
      * A copy of [file] with each finding's band replaced by its AI-effective
@@ -187,7 +205,7 @@ data class ScanUiState(
     private fun withEffectiveBands(file: FileFindings): FileFindings {
         if (aiVerdicts.isEmpty()) return file
         val rebanded = file.findings.map { f ->
-            val eff = effectiveConfidence(f)
+            val eff = effectiveConfidence(file.path, f)
             if (eff == f.confidence) f else f.copy(confidence = eff)
         }
         if (rebanded == file.findings) return file
@@ -1221,7 +1239,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             }
             val inputs = file.findings.filter { it.matchText.isNotEmpty() && it.id in findingIds }.map { f ->
                 FindingInput(
-                    id = f.id, type = f.type,
+                    // The verdict map is keyed by this, so it must be file-qualified.
+                    // The SELECTION set (findingIds, above) stays unqualified because it
+                    // is already scoped to this one path by the caller.
+                    id = f.qualifiedId(path), type = f.type,
                     detectorDescription = ValidatorLabels.singular(f.type),
                     rawValue = f.matchText, engineVerdict = f.verdict,
                     engineRationale = f.rationale,
@@ -1242,7 +1263,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // verdicts for findings that still exist, so a stale verdict can never
                 // attach to a fresh finding. (Pure transform means even a leaked
                 // verdict could only raise, but we keep it clean anyway.)
-                val liveIds = s.findingsByPath[path]?.findings?.map { it.id }?.toSet() ?: emptySet()
+                val liveIds = s.findingsByPath[path]?.findings
+                    ?.map { it.qualifiedId(path) }?.toSet() ?: emptySet()
                 val nextVerdicts = HashMap(s.aiVerdicts)
                 val nextUnchecked = HashSet(s.aiUnchecked)
                 for (input in inputs) {
@@ -1286,7 +1308,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Undo one finding's AI adjustment (drop the verdict → engine band shows again). */
+    /**
+     * Undo one finding's AI adjustment (drop the verdict → engine band shows again).
+     * [findingId] is a [Finding.qualifiedId], which is what the row hands back.
+     */
     fun clearAiVerdict(findingId: String) {
         _state.update { s ->
             s.copy(aiVerdicts = s.aiVerdicts - findingId, aiUnchecked = s.aiUnchecked - findingId)
@@ -1296,7 +1321,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Undo all AI adjustments for a file (drop its verdicts). */
     fun clearAiVerdicts(path: String) {
-        val ids = _state.value.findingsByPath[path]?.findings?.map { it.id }?.toSet() ?: return
+        val ids = _state.value.findingsByPath[path]?.findings
+            ?.map { it.qualifiedId(path) }?.toSet() ?: return
         _state.update { s ->
             s.copy(aiVerdicts = s.aiVerdicts - ids, aiUnchecked = s.aiUnchecked - ids)
         }
@@ -1327,7 +1353,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (!settings.value.saveScanHistory) return
         val folderPath = sourceTreeUri?.toString() ?: sampleRoot ?: return
         val s = _state.value
-        val effective = s.findingsByPath.values.flatMap { s.effectiveConfidenceOf(it.findings) }
+        val effective = s.findingsByPath.values.flatMap { s.effectiveConfidenceOf(it.path, it.findings) }
         val high = effective.count { it == Confidence.HIGH }
         val medium = effective.count { it == Confidence.MEDIUM }
         val low = effective.count { it == Confidence.LOW }
