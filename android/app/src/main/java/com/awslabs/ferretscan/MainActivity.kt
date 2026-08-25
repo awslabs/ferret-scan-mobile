@@ -624,6 +624,7 @@ fun FerretScanApp(
                     // "run all", so refuse instead of showing a misleading result.
                     allDetectorsDisabled = settings.allDetectorsDisabled(checks.checks),
                     aiSecondOpinionEnabled = settings.aiSecondOpinionEnabled,
+                    onScanStarted = { vm.notePhotoScanStarted() },
                     onScanRecorded = { findingsByPath, scanned ->
                         vm.recordPhotoScan(findingsByPath, scanned)
                     },

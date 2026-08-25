@@ -59,6 +59,8 @@ fun PhotoScanScreen(
     // Record a completed photo scan (findings keyed by photo:<hash> identity) into
     // Insights, so it appears in history/Home exactly like a folder scan.
     onScanRecorded: (findingsByPath: Map<String, FileFindings>, scanned: Int) -> Unit,
+    /** Called when a photo scan BEGINS, so a history reset during it can be honoured. */
+    onScanStarted: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -111,6 +113,7 @@ fun PhotoScanScreen(
             return@rememberLauncherForActivityResult
         }
         scope.launch {
+            onScanStarted()
             state = PhotoScanState(isScanning = true)
             val outcome = scanner.scan(uris, checks, hideLowConfidence) { p ->
                 state = state.copy(progress = p)

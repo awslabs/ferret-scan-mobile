@@ -295,6 +295,16 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     // lock that serializes materialize+scan+delete against the single mirror slot.
     private var reloadJob: Job? = null
     private var scanJob: Job? = null
+
+    /**
+     * [InsightsStore.resetGeneration] as it was when the in-flight scan STARTED.
+     *
+     * Compared before persisting, so a "Clear History" performed while a scan was
+     * running is not silently undone by that scan completing — which used to write the
+     * folder path, the file paths and the masked shapes straight back. Mirrors iOS's
+     * `scanStartResetGeneration`.
+     */
+    private var scanStartResetGeneration: Int = 0
     private val importLock = Mutex()
 
     init {
@@ -844,6 +854,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * dir the process owns) is scanned in place.
      */
     fun scanContents() {
+        // Captured HERE, not at completion: the whole point is to notice a reset that
+        // happens in between.
+        scanStartResetGeneration = insights.resetGeneration
         if (!guardDetectorsEnabled()) return
         if (sourceTreeUri != null) {
             reload(thenScanContents = true)
@@ -1061,6 +1074,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // engine-failure scan has an empty findings map and must never be persisted as
         // a misleading "clean" record in Insights/Home. Preserves prior behavior.
         if (!s.hasFindings) return
+        // History was cleared while this scan was running. The user asked for these
+        // records to be gone; completing a scan is not consent to bring them back.
+        if (insights.resetGeneration != scanStartResetGeneration) return
         val folderPath = sourceTreeUri?.toString() ?: sampleRoot ?: return
         val folderName = folderLabel.ifBlank { s.folderName }
         val json = insights.recordScan(
@@ -1090,6 +1106,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * count for this record). Masked shapes + counts only — no image, no OCR text,
      * no raw value is ever persisted.
      */
+    /**
+     * The photo screen runs its own scan loop, so it tells us when that begins — the
+     * ViewModel cannot observe it otherwise, and without a start point there is nothing
+     * to compare a later reset against.
+     */
+    fun notePhotoScanStarted() {
+        scanStartResetGeneration = insights.resetGeneration
+    }
+
     fun recordPhotoScan(findingsByPath: Map<String, FileFindings>, totalScanned: Int) {
         // Telemetry first, and OUTSIDE both guards below: a photo scan that found
         // nothing is a completed scan worth counting (and is the interesting case for
@@ -1098,6 +1123,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         reportPhotoScanCompleted(findingsByPath, totalScanned)
         if (!settings.value.saveScanHistory) return
         if (findingsByPath.isEmpty()) return   // nothing sensitive found → nothing to record
+        // Same reset guard as the folder path — see recordCompletedScan.
+        if (insights.resetGeneration != scanStartResetGeneration) return
         val json = insights.recordScan(
             id = UUID.randomUUID().toString(),
             dateMillis = System.currentTimeMillis(),
