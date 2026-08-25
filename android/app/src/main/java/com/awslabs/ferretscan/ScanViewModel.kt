@@ -229,6 +229,38 @@ data class ScanUiState(
 
     /** Scanned files with no findings. Clamped at 0 (documents may exceed scanned). */
     val cleanFiles: Int get() = (documents.size - filesWithHits).coerceAtLeast(0)
+
+    /**
+     * Every revealed raw value dropped, across ALL files — the folder-scan counterpart
+     * of `PhotoScanState.maskAll()`.
+     *
+     * `matchText` AND the surrounding context go together: the context is raw file text
+     * either side of the match, so it carries the same sensitivity and re-masking one
+     * without the other would leave the secret's neighbourhood in memory.
+     *
+     * `revealingPaths` is cleared too, so an in-flight reveal that lands after this
+     * cannot leave a stale spinner on a row that is masked again.
+     *
+     * Pure, so the lifecycle behaviour is testable without a ViewModel or an Android
+     * runtime — [ScanViewModel.onLeavingForeground] is the only thing that calls it.
+     */
+    fun maskAllValues(): ScanUiState {
+        val anyRevealed = findingsByPath.values.any { f -> f.findings.any { it.matchText.isNotEmpty() } }
+        if (!anyRevealed) {
+            return if (revealingPaths.isEmpty()) this else copy(revealingPaths = emptySet())
+        }
+        val next = LinkedHashMap<String, FileFindings>(findingsByPath.size)
+        findingsByPath.forEach { (path, f) ->
+            next[path] =
+                if (f.findings.none { it.matchText.isNotEmpty() }) f
+                else f.copy(
+                    findings = f.findings.map {
+                        it.copy(matchText = "", contextBefore = "", contextAfter = "")
+                    },
+                )
+        }
+        return copy(findingsByPath = next, revealingPaths = emptySet())
+    }
 }
 
 /**
@@ -1436,8 +1468,29 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Wipe the scratch mirror now (Activity lifecycle + launch cleanup). */
-    fun clearMirror() {
+    /**
+     * Everything that must not outlive the foreground. Called from ON_STOP.
+     *
+     * Renamed from `clearMirror()`, which described only the first of these and so read
+     * as if the rest were already happening. They were not: revealed folder-scan values
+     * survived backgrounding, against a contract SPEC.md states as shipped, and the
+     * verdict cache had no caller at all. The photo screen has always done the
+     * equivalent three things in its own ON_STOP; this is the folder screen catching up.
+     */
+    fun onLeavingForeground() {
         importer.clearMirror()
+
+        // Drop every revealed raw value and its surrounding context. Without this, a
+        // folder scan's plaintext sat in the suspended process image — reachable in a
+        // memory capture or a debugger attach, and rendered again on return.
+        _state.update { it.maskAllValues() }
+
+        // The static verdict cache is keyed by a hash over the REVEALED value plus its
+        // context, so it is derived from the plaintext above and must not outlive it
+        // either. Its own KDoc said "wiped on wipeCache" and nothing called it, so it
+        // survived background, Hide, and folder switches for the whole process lifetime.
+        CachingVerifier.wipeCache()
+
         // AI verdicts are derived from revealed raw values — drop them when the app
         // backgrounds (same in-memory-only lifetime as revealed values, SPEC §2.13).
         // This is a hygiene drop, so it reverts the DISPLAYED bands but deliberately
