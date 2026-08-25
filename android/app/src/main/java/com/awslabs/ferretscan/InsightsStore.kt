@@ -7,6 +7,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Deduplication key for a finding across scans. Two findings are "the same" if they
@@ -470,8 +471,17 @@ object InsightsJson {
      * written before `occurrence` default to 0, which is exactly the identity they
      * were persisted with, so no old finding is re-counted as new.
      */
-    fun decode(json: String): List<ScanRecord> {
-        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+    /**
+     * [decode], but null when [json] is not a JSON array at all.
+     *
+     * The distinction is load-bearing for [InsightsStore.load]. `decode` folds a
+     * truncated or garbage file to an empty list, which is indistinguishable from a
+     * legitimately empty history (`[]`) — so a half-written file read as "no history"
+     * and the next write made that permanent. Per-record salvage is unchanged: a single
+     * bad record is still skipped rather than failing the whole file.
+     */
+    fun decodeOrNull(json: String): List<ScanRecord>? {
+        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return null
         val out = ArrayList<ScanRecord>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -515,6 +525,14 @@ object InsightsJson {
         }
         return out
     }
+
+    /**
+     * [decodeOrNull] with an unusable file folded to an empty list.
+     *
+     * Kept for callers that genuinely cannot act on the difference. [InsightsStore.load]
+     * is NOT one of them — see decodeOrNull.
+     */
+    fun decode(json: String): List<ScanRecord> = decodeOrNull(json) ?: emptyList()
 }
 
 /**
@@ -540,6 +558,23 @@ object InsightsJson {
 class InsightsStore(context: Context) {
 
     private val file = File(context.noBackupFilesDir, "scan_history.json")
+
+    /** The previous good snapshot, kept so [load] can fall back. Same directory, so the
+     *  rename in [writeSnapshot] stays on one filesystem and therefore atomic. */
+    private val backup = File(context.noBackupFilesDir, "scan_history.json.bak")
+
+    /**
+     * Bumped every time history is [reset]. A scan captures this when it STARTS and
+     * refuses to persist if it has moved by the time it finishes, so "Clear History"
+     * cannot be silently undone by a scan that was already running — which used to
+     * re-persist the folder path, file paths and masked shapes the user asked to
+     * delete. Mirrors iOS `InsightsStore.resetGeneration`.
+     *
+     * In-memory is sufficient: the store is a single instance held by the ViewModel, and
+     * the race it guards is entirely within one process lifetime.
+     */
+    var resetGeneration: Int = 0
+        private set
 
     /** Loaded once; callers mutate through [recordScan]/[reset], which persist. */
     var records: List<ScanRecord> = load()
@@ -570,6 +605,7 @@ class InsightsStore(context: Context) {
     /** Clear the in-memory history; returns the (empty) JSON snapshot to persist. */
     fun reset(): String {
         records = emptyList()
+        resetGeneration++
         return InsightsJson.encode(records)
     }
 
@@ -592,12 +628,75 @@ class InsightsStore(context: Context) {
         return InsightsJson.encode(records)
     }
 
-    /** Write a pre-encoded snapshot to disk. Call off the main thread (does I/O). */
-    fun writeSnapshot(json: String) {
-        runCatching { file.writeText(json) }
+    /**
+     * Write a pre-encoded snapshot to disk. Call off the main thread (does I/O).
+     * Returns false if the history could not be persisted.
+     *
+     * Temp file, then rename, rather than `file.writeText(json)`:
+     *
+     *  - `writeText` TRUNCATES IN PLACE, so a process death mid-write leaves a partial
+     *    file. Combined with a load path that read any failure as "no history", the
+     *    next successful write then made that loss permanent.
+     *  - the home-screen widget reads this same path from ANOTHER PROCESS
+     *    ([ScanWidget]), so a truncated file is not only a durability problem — it is a
+     *    concurrent reader seeing a torn write. A rename over the target is atomic on
+     *    the same filesystem, so that reader always sees a whole file: old or new,
+     *    never half.
+     *
+     * `fd.sync()` before the rename because the rename ordering only guarantees which
+     * NAME points where, not that the bytes behind it reached the device.
+     *
+     * The previous contents are copied to [backup] first, so [load] has something to
+     * fall back on if the live file is ever unreadable.
+     */
+    fun writeSnapshot(json: String): Boolean = runCatching {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(json.toByteArray(Charsets.UTF_8))
+            out.flush()
+            out.fd.sync()
+        }
+        if (file.exists()) runCatching { file.copyTo(backup, overwrite = true) }
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            throw java.io.IOException("could not replace ${file.name}")
+        }
+        true
+    }.getOrDefault(false)
+
+    /**
+     * Read the history, preferring the live file and falling back to the backup written
+     * by the previous successful [writeSnapshot].
+     *
+     * The old version was `decode(file.readText())` with `.getOrDefault(emptyList())`
+     * around it, which swallowed every failure into "no history" — and because the next
+     * write persists whatever is in memory, an unreadable file became a deleted one.
+     */
+    private fun load(): List<ScanRecord> {
+        readRecords(file)?.let { return it }
+
+        // The live file is missing or unreadable. Try the previous good snapshot before
+        // concluding the history is gone.
+        readRecords(backup)?.let { restored ->
+            // Put it back as the live file, so the next write is not built on a state
+            // the widget (a separate process reading the same path) cannot see.
+            runCatching { backup.copyTo(file, overwrite = true) }
+            return restored
+        }
+
+        // Nothing readable. If a file is present but undecodable, move it aside rather
+        // than leaving it to be truncated by the next write — it is the user's history,
+        // and a file that can be inspected later is worth more than a clean slate.
+        if (file.exists() && file.length() > 0L) {
+            runCatching { file.renameTo(File(file.parentFile, file.name + ".corrupt")) }
+        }
+        return emptyList()
     }
 
-    private fun load(): List<ScanRecord> =
-        runCatching { if (file.exists()) InsightsJson.decode(file.readText()) else emptyList() }
-            .getOrDefault(emptyList())
+    /** Records from [f], or null when it is absent, unreadable, or not a JSON array. */
+    private fun readRecords(f: File): List<ScanRecord>? {
+        if (!f.exists()) return null
+        val text = runCatching { f.readText() }.getOrNull() ?: return null
+        return InsightsJson.decodeOrNull(text)
+    }
 }
