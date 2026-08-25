@@ -190,6 +190,56 @@ gating threat has a linked, mostly-implemented mitigation.
   addressed at the engine's own layer; keep the `go.mod` engine pin current
   (`go mod verify` guarantees integrity, not freshness — bumping is a deliberate act).
 
+### 7.1 Controls that are absent by design
+
+Two controls a reviewer expects to find are genuinely not here. Both are deliberate for
+this product, and both had been re-discovered as gaps by successive reviews because the
+reasoning was never written down. Recorded so the next review can disagree with the
+REASONING rather than re-derive the facts.
+
+**No security-event logging.** Nothing records a reveal of a raw value, a report export, a
+folder-grant take or release, a history clear, or (Android) the all-files-access opt-in.
+There is essentially no logger on either platform.
+
+Absence here is _privacy-protective_, which is why it is not simply a gap. A local audit
+log for this app would name file paths and finding locations — the very data the app exists
+to keep contained — and it would be readable by anyone who can already reach the app. So
+adding one trades a real disclosure risk for an accountability benefit a single-user,
+on-device tool does not need. R-1 above covers the related point ("no multi-party actions
+to repudiate") but says nothing about monitoring privileged use, which is the question a
+reviewer is actually asking.
+
+_Relied on instead:_ the data is on-device only and never leaves it (§2.2), and the
+sensitive surfaces are bounded rather than observed — masked by default, revealed only on
+an explicit per-finding action, re-masked when the app leaves the foreground, and copied
+values expire from the clipboard.
+
+_What would change the answer:_ deployment into a managed or enterprise context where an
+incident investigation is expected to reconstruct who viewed what. That is a different
+product with a different threat model, and it would need the log to be protected as
+carefully as the findings are.
+
+**No local authentication or step-up gate.** Possession of an unlocked device is the entire
+access-control boundary in front of revealing plaintext and browsing scan history. No
+`LAContext`/`LocalAuthentication`/Face ID on Apple, no `BiometricPrompt`/`KeyguardManager`
+on Android.
+
+The app has no accounts, no user identity and no remote surface, so there is nothing to
+authenticate _to_ beyond re-confirming the device owner — who has already been
+authenticated by the OS lock screen. A second prompt in front of the same boundary is
+friction that buys little on a device the holder has already unlocked.
+
+_Relied on instead:_ the OS device lock as the boundary, plus controls aimed at the ways
+plaintext actually escapes a held device rather than at who is holding it — window-capture
+protection, the app-switcher cover, background re-mask, and clipboard expiry.
+
+_What would change the answer:_ a shift away from "the OS device lock is the boundary" —
+shared or kiosk devices, or a threat model that includes someone with brief physical access
+to an unlocked phone. The natural scope then is the reveal path plus the Insights history
+screens, behind `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` (and
+`BiometricPrompt` on Android) with a short per-session grace, rather than a prompt per
+reveal.
+
 **Assumptions (invalidation triggers a review):**
 - No backend/accounts/network scan path is ever added (would open TB-1' network
   and new STRIDE classes).
