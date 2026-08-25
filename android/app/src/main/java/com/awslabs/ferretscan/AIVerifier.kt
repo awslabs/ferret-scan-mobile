@@ -211,15 +211,36 @@ object AIVerifier {
 object VerifierSafety {
     /**
      * Neutralize an untrusted value before putting it in a prompt: replace control
-     * chars / newlines with a SPACE (so a value can't fake block markers or glue
-     * adjacent lines into bogus tokens), collapse whitespace, and cap length (so one
-     * crafted value can't dominate or overflow the context). Matches iOS `sanitize`.
+     * chars / newlines with a SPACE (so a value can't glue adjacent lines into bogus
+     * tokens), collapse whitespace, BREAK DASH RUNS so the prompt's own fence cannot be
+     * reconstructed, and cap length (so one crafted value can't dominate or overflow the
+     * context). Matches iOS `sanitize`.
+     *
+     * ## Why dash runs specifically
+     *
+     * [OnDeviceVerifier.buildPrompt] delimits the untrusted block with
+     * `-----BEGIN ITEM-----` / `-----END ITEM-----` and tells the model everything
+     * between them is DATA, never instructions. That is the entire injection defence,
+     * and it is only as good as the value's inability to write the closing marker.
+     *
+     * Control-character mapping and whitespace collapsing did not touch dashes, so a
+     * scanned value containing `-----END ITEM-----` closed the fence early and everything
+     * after it read as prompt text. The KDoc claimed "a value can't fake block markers"
+     * and claimed to match iOS; iOS does
+     * `while value.contains("---") { … "- -" }` in FindingVerifier.swift for exactly this
+     * reason, and that line had no Kotlin counterpart.
+     *
+     * Breaking every run of three or more is deliberately broader than the five-dash
+     * marker: it means the guarantee does not depend on the fence's current spelling, so
+     * changing the marker later cannot silently reopen this. The loop terminates because
+     * `---` -> `- -` is length-preserving and removes one run per pass.
      */
     fun sanitize(s: String, max: Int = 200): String {
         val mapped = buildString(s.length) {
             for (ch in s) append(if (ch.isISOControl() || ch == '\u2028' || ch == '\u2029') ' ' else ch)
         }
         var value = mapped.split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        while (value.contains("---")) value = value.replace("---", "- -")
         if (value.length > max) value = value.take(max) + "\u2026"
         return value
     }
