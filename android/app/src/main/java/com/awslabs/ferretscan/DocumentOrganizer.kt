@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.TableChart
@@ -93,8 +94,17 @@ data class DocumentSection(
  * titles ("N documents", "<Category> · N", "<Bucket> · N"), same findings buckets.
  */
 object DocumentOrganizer {
-    /** Findings-risk buckets, worst first. */
-    private val findingsBuckets = listOf("Needs review", "Low confidence", "Clean", "Not scanned")
+    /**
+     * Findings-risk buckets, worst first. This list drives ORDER *and* INCLUSION —
+     * sections are built by mapping over it — so a bucket omitted here silently drops
+     * its documents from the list.
+     *
+     * "Not fully scanned" sits ABOVE "Clean" deliberately: a file the engine could not
+     * read is unresolved, not safe, and grouping it under a green heading is the
+     * false-clean defect this bucket exists to prevent.
+     */
+    private val findingsBuckets =
+        listOf("Needs review", "Low confidence", "Not fully scanned", "Clean", "Not scanned")
 
     fun organize(
         documents: List<FoundDocument>,
@@ -165,6 +175,13 @@ object DocumentOrganizer {
         return when {
             f.high > 0 || f.medium > 0 -> "Needs review"
             f.low > 0 -> "Low confidence"
+            // "Clean" means no findings AND the engine actually read the whole file —
+            // the same definition the detail screen and the exported report use. A file
+            // that errored or was only partly read comes back with zero findings and an
+            // EMPTY error, so without these two checks the aggregate list filed it
+            // under a green "Clean" heading. That is the false-clean defect, on the one
+            // surface still showing it after the detail view and the export were fixed.
+            f.error.isNotEmpty() || f.incomplete -> "Not fully scanned"
             else -> "Clean"
         }
     }
@@ -173,6 +190,9 @@ object DocumentOrganizer {
         "Needs review" -> Icons.Default.Warning
         "Low confidence" -> Icons.AutoMirrored.Filled.HelpOutline
         "Clean" -> Icons.Default.CheckCircle
+        // Deliberately NOT CheckCircle: the whole point is that it does not read as a
+        // pass. Schedule is what the detail screen's partial-scan notice already uses.
+        "Not fully scanned" -> Icons.Default.Schedule
         else -> Icons.Default.Search
     }
 }

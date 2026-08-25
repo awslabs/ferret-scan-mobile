@@ -55,6 +55,22 @@ data class Finding(
      */
     val id: String get() = "$ordinal|$validator|$type|$line|$masked"
 
+    /**
+     * [id] qualified by the file it was found in — the key for anything that spans more
+     * than one file. Mirrors iOS `qualifiedID(inFileAt:)`.
+     *
+     * [id] is deliberately file-LOCAL: it exists so a LazyColumn inside one file's list
+     * has stable, unique row keys. It is built from the finding's shape
+     * (ordinal|validator|type|line|masked) and `masked` is a SHAPE, not a value, so two
+     * findings in DIFFERENT files collide as soon as those five agree — which for a
+     * masked SSN on line 1 of two documents is ordinary, not contrived. Note
+     * `confidence` is not part of it, so the colliding pair can hold different bands.
+     *
+     * Anything keyed across files (the AI-verdict overlay) must therefore use this, or
+     * one file's verdict lands on another file's finding.
+     */
+    fun qualifiedId(filePath: String): String = "$filePath#$id"
+
     /** A friendly, human title for the finding type (singular form). */
     val typeTitle: String
         get() = ValidatorLabels.singular(type)

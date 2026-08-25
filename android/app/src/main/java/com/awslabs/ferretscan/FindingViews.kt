@@ -94,7 +94,8 @@ fun FileFindingsScreen(
     onBack: () -> Unit,
     focusFindingId: String? = null,
     // On-device AI second opinion (SPEC §2.13). [aiAvailable] gates the affordance;
-    // [aiVerdicts]/[aiUnchecked] are keyed by finding id; [verifyingAi] shows the
+    // [aiVerdicts]/[aiUnchecked] are keyed by Finding.qualifiedId (file-qualified —
+    // the unqualified id collides across files); [verifyingAi] shows the
     // per-file spinner. Callbacks: check the given revealed findings, or undo one.
     aiAvailable: Boolean = false,
     aiVerdicts: Map<String, AIVerdict> = emptyMap(),
@@ -209,13 +210,19 @@ fun FileFindingsScreen(
             // just the revealed findings; advisory + raise-only.
             if (aiAvailable && reveal && hasRawValues) {
                 item {
-                    val revealedIds = file.findings.filter { it.matchText.isNotEmpty() }.map { it.id }.toSet()
-                    val checked = revealedIds.count { aiVerdicts.containsKey(it) }
+                    val revealed = file.findings.filter { it.matchText.isNotEmpty() }
+                    // Two sets, deliberately. The overlay maps are keyed by
+                    // qualifiedId, because they span files; the SELECTION handed to
+                    // onVerifyAi stays unqualified, because the ViewModel already
+                    // scopes it to this one path.
+                    val revealedIds = revealed.map { it.id }.toSet()
+                    val revealedKeys = revealed.map { it.qualifiedId(file.path) }.toSet()
+                    val checked = revealedKeys.count { aiVerdicts.containsKey(it) }
                     AiSecondOpinionBanner(
                         verifying = verifyingAi,
                         checked = checked,
-                        total = revealedIds.size,
-                        hasUnchecked = revealedIds.any { it in aiUnchecked },
+                        total = revealedKeys.size,
+                        hasUnchecked = revealedKeys.any { it in aiUnchecked },
                         onVerify = { onVerifyAi(revealedIds) },
                     )
                 }
@@ -256,9 +263,9 @@ fun FileFindingsScreen(
                     FindingRow(
                         finding, reveal && hasRawValues, clipboardClearSeconds,
                         startExpanded = focusFindingId != null && finding.id == focusFindingId,
-                        aiVerdict = aiVerdicts[finding.id],
-                        aiUnchecked = finding.id in aiUnchecked,
-                        onUndoAiVerdict = { onUndoAiVerdict(finding.id) },
+                        aiVerdict = aiVerdicts[finding.qualifiedId(file.path)],
+                        aiUnchecked = finding.qualifiedId(file.path) in aiUnchecked,
+                        onUndoAiVerdict = { onUndoAiVerdict(finding.qualifiedId(file.path)) },
                     )
                     HorizontalDivider()
                 }
