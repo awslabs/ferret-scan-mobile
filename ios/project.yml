@@ -54,6 +54,24 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # iPad must declare ALL FOUR or the build warns ("All interface orientations
+        # must be supported unless the app requires full screen") and App Store review
+        # flags it. This target has no TARGETED_DEVICE_FAMILY, so it defaults to
+        # iPhone + iPad, and shipping on iPad is deliberate (see the "device", not
+        # "phone" wording pass).
+        #
+        # An iPad-specific key rather than adding upside-down to the shared list: on
+        # iPhone that orientation is meaningless (every Face ID device ignores it), so
+        # declaring it there would claim support for something the OS never grants.
+        #
+        # NOT solved with UIRequiresFullScreen: that silences the same warning by
+        # opting out of iPad multitasking, disabling Slide Over and Split View. Losing
+        # a real capability to quiet a config warning is the wrong trade.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # DEBUG-ONLY IN PRACTICE, enforced by the release lane rather than here.
         # These publish the app's Documents container to the Files app and to host
         # file sharing. They exist for ONE reason: scripts/seed-sim-testdata.sh
