@@ -250,7 +250,16 @@ struct CachingVerifier: FindingVerifier {
         let hitCount = inputs.count - misses.count
         onProgress?(hitCount)
         guard !misses.isEmpty else { return out }
-        let fresh = await wrapped.verify(misses, onProgress: onProgress.map { cb in
+        // The explicit `@Sendable` return type is load-bearing, not decoration:
+        // `onProgress` is declared `(@Sendable (Int) -> Void)?`, but Swift does not
+        // infer @Sendable for the closure `map` produces, so passing it on warned
+        // ("Converting non-Sendable function value ... may introduce data races") —
+        // and under Swift 6 strict concurrency that is an ERROR, not a warning.
+        //
+        // The wrapper genuinely is sendable: it captures only `cb` (already
+        // @Sendable) and `hitCount` (an Int). So this states a fact the compiler
+        // could not derive rather than suppressing a real race.
+        let fresh = await wrapped.verify(misses, onProgress: onProgress.map { cb -> @Sendable (Int) -> Void in
             { done in cb(hitCount + done) }   // offset streamed misses past the hits
         })
         for input in misses {
