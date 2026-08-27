@@ -1,0 +1,240 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import XCTest
+
+/// Where do photo results END UP?
+///
+/// "Scan Photos" wrote its results into a `ScanViewModel` the sheet privately owned, so
+/// dismissing the sheet destroyed them and the Scan tab behind it still described whatever
+/// folder was loaded. The photos the user had just scanned then existed nowhere.
+///
+/// Only checkable through the UI: the defect was in which OBJECT the results were written
+/// to, so a unit test that reaches for the shared model cannot see it — it would have to
+/// pick the same wrong instance to fail. Driven by `-seedPhotos`, which injects synthetic
+/// results through the real completion path (the PhotosPicker is out-of-process and cannot
+/// be driven by XCUITest).
+final class PhotoResultsRoutingUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    func testPhotoScanResultsSurviveOntoTheScanTab() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-seedPhotos", "-reportEverything"]
+        app.launch()
+
+        // The seeded scan completes and presents its dashboard OVER the sheet, so there are
+        // two things stacked above the tab. Dismiss until the tab bar is actually hittable
+        // rather than assuming a depth — and verify we got there, because an earlier version
+        // of this test asserted from the dashboard and passed by matching the "Scan Photos"
+        // BUTTON label, which proves nothing about the tab underneath.
+        // Unwind by tapping the one HITTABLE "Done" each time. Two exist — the dashboard's
+        // and the photo sheet's underneath it — and `app.buttons["Done"]` does not choose
+        // between them. Checking the tab bar instead does not work either: its buttons
+        // report `exists == true` while covered, so `waitForExistence` succeeds, the tap
+        // silently does nothing, and the test then asserts against the DASHBOARD. That is
+        // exactly how an earlier version of this test passed without inspecting the tab.
+        for _ in 0..<4 {
+            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
+                .allElementsBoundByIndex
+            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
+            hittable.tap()
+            Thread.sleep(forTimeInterval: 2)
+        }
+
+        // Prove we are on the tab before reading anything off it.
+        XCTAssertFalse(app.navigationBars["Dashboard"].exists,
+                       "dashboard still presented — the assertions below would describe it")
+        XCTAssertFalse(app.navigationBars["Scan Photos"].exists,
+                       "photo sheet still presented — the tab underneath was not reached")
+        XCTAssertTrue(app.navigationBars["Ferret Scan"].exists, "not on the Scan tab")
+        Thread.sleep(forTimeInterval: 1)
+
+        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        print("### SCAN TAB AFTER PHOTO SCAN: \(texts.prefix(14))")
+
+        // THE assertion, on the results HEADER specifically (`resultsSourceTitle`), not on
+        // any string containing "photo". Before the fix this said the folder's name.
+        XCTAssertTrue(app.staticTexts["Photos"].exists,
+                      "the results header does not name Photos after a photo scan — the "
+                      + "results went somewhere the tab cannot see. Saw: \(texts.prefix(14))")
+        XCTAssertFalse(texts.contains("FerretTestFiles"),
+                       "the tab is still describing the remembered FOLDER after a photo "
+                       + "scan. Saw: \(texts.prefix(14))")
+
+        // And it must NOT still be offering the remembered folder as if nothing happened.
+        XCTAssertFalse(app.staticTexts["Saved folder"].exists,
+                       "a completed photo scan must replace the saved-folder launcher")
+
+        // Photo findings must be REVEALABLE from the shared results list. Only the device
+        // scan installed a reveal provider, so photos scanned this way could never unmask
+        // here — the same finding was revealable or not depending on how it was scanned.
+        let review = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Review"))
+            .firstMatch
+        if review.waitForExistence(timeout: 5) && review.isHittable {
+            review.tap()
+            Thread.sleep(forTimeInterval: 3)
+            let revealAll = app.buttons["Reveal All"]
+            _ = revealAll.waitForExistence(timeout: 8)
+            XCTAssertTrue(revealAll.isHittable,
+                          "photo findings are not revealable from the shared list — the "
+                          + "manual photo route did not install a reveal provider. Buttons: "
+                          + "\(app.buttons.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }.prefix(12))")
+        } else {
+            XCTFail("no Review control to reach the findings list from")
+        }
+    }
+
+    /// The dashboard's "Findings by Type" must reach a REVEALABLE value.
+    ///
+    /// It used to push a list of its own that could only show masked text — reveal lived a
+    /// screen deeper — so the type breakdown could not answer "what is this value?". The
+    /// rows now open the real findings list with the type pre-filtered, which brings reveal,
+    /// per-row actions and the AI second opinion with it, and keeps ONE reveal
+    /// implementation rather than a third copy of the privacy invariants.
+    func testTypeBreakdownReachesARevealableValue() {
+        let app = XCUIApplication()
+        // `-reportEverything` because the default is now high-risk-only and the demo
+        // fixtures are mostly MEDIUM confidence — without it the seeded scan reports zero
+        // findings and there is no breakdown to drill into.
+        //
+        // FILE findings, not photos — but no longer because photos are unrevealable. They ARE
+        // revealable now, when a provider is installed. The reason is narrower: this test
+        // drives the DASHBOARD, reached via -openDashboard on a seeded FOLDER scan, and a
+        // photo-only seed has no folder results for the type breakdown to describe.
+        app.launchArguments += ["-seedDemo", "-autoScan", "-openDashboard", "-reportEverything"]
+        app.launch()
+
+        // The seeded scan finishes and presents its dashboard, which is where the type
+        // breakdown lives.
+        XCTAssertTrue(app.staticTexts["Findings by Type"].waitForExistence(timeout: 30),
+                      "the dashboard's type breakdown never appeared")
+
+        // Rows are buttons labelled "<Type>, <count>". Matching on ", " alone ALSO matches
+        // the four stat tiles above the breakdown ("4, Files Scanned", "3, Total Findings",
+        // …), and firstMatch would pick one of those — tapping a tile pushes a file list
+        // that has its own Reveal All, so the assertion below could pass without the type
+        // breakdown working at all. Require a digit-suffixed count and exclude the tiles by
+        // their known labels.
+        let tileWords = ["Files Scanned", "Total Findings", "High Risk", "Clean"]
+        let row = app.buttons.allElementsBoundByIndex.first { b in
+            let l = b.label
+            guard l.contains(", "), let last = l.split(separator: " ").last,
+                  Int(last) != nil else { return false }
+            return !tileWords.contains { l.contains($0) }
+        }
+        guard let row else {
+            return XCTFail("no type-breakdown row found; buttons were "
+                           + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(16))")
+        }
+        XCTAssertTrue(row.isHittable, "type row not hittable: \(row.label)")
+        print("### TAPPING TYPE ROW: \(row.label)")
+        row.tap()
+        Thread.sleep(forTimeInterval: 3)
+
+
+        // THE assertion: reveal is available right here, on the type list — and HITTABLE.
+        // `exists` alone is not enough: "Reveal All" was already present in the tree at
+        // hit=false before this change (from a layer below), so an existence check passes
+        // whether or not the type row leads anywhere.
+        let revealAll = app.buttons["Reveal All"]
+        _ = revealAll.waitForExistence(timeout: 8)
+        XCTAssertTrue(revealAll.isHittable,
+                      "no Reveal All on the type list — the breakdown still cannot show a "
+                      + "real value. Buttons: "
+                      + "\(app.buttons.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }.prefix(12))")
+
+        // And it must be showing that type's findings, not everything.
+        let chips = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        print("### TYPE LIST CONTENTS: \(chips.prefix(14))")
+    }
+
+    /// Settings section order: things to CHOOSE first, things to READ last.
+    ///
+    /// "Usage Statistics" has no control at all and "Privacy" is three statements plus one
+    /// setting, yet both sat above the detector list and Notifications — between a user and
+    /// the options they opened Settings to change.
+    func testInformationalSettingsSectionsComeLast() {
+        let app = XCUIApplication()
+        app.launch()
+        Thread.sleep(forTimeInterval: 3)
+
+        // Home has a DIRECT Settings button. The Scan tab's overflow menu also reaches it,
+        // but driving a menu adds a failure mode that has nothing to do with what is
+        // being asserted here.
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "no Settings button on Home")
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Scan Options"].waitForExistence(timeout: 10),
+                      "Settings did not open")
+
+        // Record the order headers FIRST become visible while scrolling down. Checking
+        // frames in one screenful cannot work — these sections are below the fold, and an
+        // absent element would silently skip the assertion.
+        // Order comes from the SCREEN, not from this array. The previous version appended in
+        // `wanted` order whenever an element merely existed, so on any screenful showing two
+        // of them it recorded the array's order — and would have "passed" with the sections
+        // in any arrangement at all.
+        let wanted = ["Scan Options", "Detectors", "Privacy", "Usage Statistics"]
+        var order: [String] = []
+        for _ in 0..<12 {
+            // Sort the ones visible right now by their actual vertical position.
+            let visible = wanted
+                .filter { !order.contains($0) && app.staticTexts[$0].exists }
+                .map { ($0, app.staticTexts[$0].frame.minY) }
+                .sorted { $0.1 < $1.1 }
+                .map(\.0)
+            order.append(contentsOf: visible)
+            if order.count == wanted.count { break }
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        print("### SETTINGS HEADER ORDER: \(order)")
+
+        func pos(_ name: String) -> Int? { order.firstIndex(of: name) }
+        guard let scanOptions = pos("Scan Options") else {
+            return XCTFail("never saw Scan Options; order was \(order)")
+        }
+        guard let privacy = pos("Privacy"), let usage = pos("Usage Statistics") else {
+            return XCTFail("never reached the informational sections; order was \(order)")
+        }
+        XCTAssertGreaterThan(privacy, scanOptions,
+                             "Privacy must come after Scan Options; order was \(order)")
+        XCTAssertGreaterThan(usage, scanOptions,
+                             "Usage Statistics must come after Scan Options; order was \(order)")
+        if let detectors = pos("Detectors") {
+            XCTAssertGreaterThan(privacy, detectors,
+                                 "Privacy must come after the Detectors group; order was \(order)")
+            XCTAssertGreaterThan(usage, detectors,
+                                 "Usage Statistics must come after Detectors; order was \(order)")
+        }
+    }
+
+    /// Settings must be able to change WHAT is scanned, not only options about it.
+    ///
+    /// Scan Options already held "Photos to scan" and "Remember last folder" — two settings
+    /// about sources — with no way to change the sources. The only route was Home, which is
+    /// the wrong place to look for a permission-shaped thing, and the gap bit hardest for a
+    /// user who had DENIED Photos: the "Open Settings to allow" link lives in the setup sheet.
+    func testSettingsCanReachWhatIsScanned() {
+        let app = XCUIApplication()
+        app.launch()
+        Thread.sleep(forTimeInterval: 3)
+
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "no Settings button on Home")
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Scan Options"].waitForExistence(timeout: 10),
+                      "Settings did not open")
+
+        let row = app.buttons["WhatsScannedRow"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8),
+                      "Settings has no way to change what is scanned")
+        // Tap the row's empty middle, not its label — that gap was a dead zone elsewhere.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+
+        // The setup sheet, which is what carries the folder picker and the photo grant.
+        XCTAssertTrue(app.buttons["AddFolder"].waitForExistence(timeout: 10),
+                      "the What's-scanned row did not open the setup sheet. Buttons: "
+                      + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(12))")
+    }
+}

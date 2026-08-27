@@ -41,6 +41,85 @@ enum AppTheme: String, CaseIterable, Identifiable {
 }
 
 /// Coarse confidence band shared with the CLI/engine (HIGH ≥90, MEDIUM ≥60).
+/// How much to report.
+///
+/// Replaces the old "hide low-confidence findings" toggle, which could only express two of
+/// the three useful answers. A single level means the app never holds two overlapping
+/// opinions about what to show.
+enum FindingSensitivity: String, CaseIterable, Identifiable {
+    /// High-confidence only. The DEFAULT for new installs: a first scan that returns
+    /// dozens of maybes reads as noise, and the high band is what a non-expert can act on.
+    case highOnly
+    /// High + medium.
+    case balanced
+    /// Everything, including low.
+    case everything
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .highOnly: return "High risk only"
+        case .balanced: return "Balanced"
+        case .everything: return "Everything"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .highOnly: return "Only findings we're confident about. Fewest false alarms."
+        case .balanced: return "Adds likely findings that are worth a look."
+        case .everything: return "Every possible match, including weak guesses."
+        }
+    }
+
+    /// What a ZERO-findings result may honestly claim.
+    ///
+    /// "No sensitive data found" is only true at `.everything`. At the narrower levels the
+    /// scan withheld whole confidence bands, so the same words assert something the app did
+    /// not check — a file full of medium-confidence PII reported as "No sensitive data
+    /// found". That is the one sentence a scanner must never get wrong.
+    var cleanHeadline: String {
+        switch self {
+        case .everything: return "No sensitive data found"
+        case .balanced: return "No findings above low confidence"
+        case .highOnly: return "No high-risk findings"
+        }
+    }
+
+    /// Per-FILE wording for a zero-findings file.
+    ///
+    /// Separate from `cleanHeadline`, which is phrased about a whole scan. Same rule: only
+    /// `.everything` may claim nothing sensitive is in the file, because at the narrower
+    /// levels `filtering(sensitivity:)` has already removed findings from the count that
+    /// `isVerifiedClean` reads.
+    var perFileCleanHeadline: String {
+        switch self {
+        case .everything: return "No sensitive data detected in this file."
+        case .balanced: return "Nothing above low confidence in this file."
+        case .highOnly: return "No high-risk findings in this file."
+        }
+    }
+
+    /// Names what was not looked at, for use beside `cleanHeadline` where there is room.
+    var cleanCaveat: String? {
+        switch self {
+        case .everything: return nil
+        case .balanced: return "Low-confidence matches weren't included."
+        case .highOnly: return "Medium and low-confidence matches weren't included."
+        }
+    }
+
+    /// Is a finding at this confidence reported?
+    func includes(_ confidence: Confidence) -> Bool {
+        switch self {
+        case .highOnly: return confidence == .high
+        case .balanced: return confidence != .low
+        case .everything: return true
+        }
+    }
+}
+
 enum Confidence: String {
     case high = "HIGH"
     case medium = "MEDIUM"
@@ -162,6 +241,54 @@ struct Finding: Identifiable, Hashable {
 
 }
 
+/// Why the engine did not fully examine a file, per file.
+///
+/// From engine v2.4.0's `scan.NotExamined` (upstream #391/#482). Replaces guessing from
+/// `incompleteReason`, which is one prose line for the whole run — it degrades to
+/// "2 of 3 files" once more than one file is affected, naming none of them, and it embeds
+/// the absolute path.
+struct NotExaminedInfo {
+    /// One of the engine's documented cause strings. Not re-modelled as an enum: the CLI
+    /// renders these identical strings, so keeping them verbatim means an in-app phrase
+    /// and a terminal line agree, with no mapping table to drift out of sync.
+    let cause: String
+    /// The engine's specific explanation. NOT shown to users as-is — see `sentence`.
+    let detail: String
+
+    /// The user-facing sentence for this cause.
+    ///
+    /// Mapped rather than passed through, for two reasons found by measuring the real
+    /// output. First, `detail` still carries internal vocabulary: the deflated-.docx
+    /// fixture yields "Text Extractor: no text extracted from .docx: no document body
+    /// part was found in the archive…", and "Text Extractor" means nothing to the person
+    /// holding the phone. Second, one cause needs the OPPOSITE of the default caveat —
+    /// see below.
+    var sentence: String {
+        switch cause {
+        case "cannot read":
+            return "This file could not be opened, so nothing in it was checked."
+        case "cannot parse":
+            return "This file's contents could not be read, so nothing inside it was checked."
+        case "no body text (metadata still scanned)":
+            // The one that must NOT say "nothing was checked". The engine states that
+            // metadata WAS scanned and may already have produced findings above, so the
+            // generic caveat would contradict the findings on the same screen — and with
+            // only the old `incomplete` bool we had no way to tell this case apart.
+            return "No body text was found. Its file details were checked — anything found is listed above — but the document contents were not."
+        case "coverage cut short":
+            return "The scan stopped early on this file, so there may be more that was not checked."
+        case "symlink not followed":
+            return "This is a shortcut to another file, which was not followed. Scan the original to check it."
+        case "file too large to scan":
+            return "This file is larger than the scan limit, so it was not opened."
+        default:
+            // Empty or unrecognized: the engine documents empty as "unknown", and a
+            // future cause string must not render as a blank row.
+            return "This file was not fully examined."
+        }
+    }
+}
+
 /// The findings for a single scanned file.
 struct FileFindings: Identifiable {
     let path: String
@@ -175,10 +302,73 @@ struct FileFindings: Identifiable {
     /// existing initializer call sites (tests, fixtures, filtering) keep
     /// compiling; only the decode path and the banner need to know about it.
     var incompleteReason: String = ""
+    /// Structured, per-file coverage disclosure (engine v2.4.0+). Defaulted so the many
+    /// existing initializer call sites keep compiling; empty when fully examined, or when
+    /// the engine stated no cause.
+    var notExamined: [NotExaminedInfo] = []
     var error: String
     var findings: [Finding]
 
     var id: String { path }
+
+    /// The coverage caveat headline, aware of the cause.
+    ///
+    /// One cause inverts the default: "no body text (metadata still scanned)" means the
+    /// file's metadata WAS examined and may have produced the findings shown alongside
+    /// this banner, so a blanket "did not fully complete" reads as contradicting them.
+    var coverageHeadline: String {
+        if notExamined.contains(where: { $0.cause == "no body text (metadata still scanned)" }) {
+            return "Only this file's details were checked — not its contents."
+        }
+        return "Scan did not fully complete — results may be partial."
+    }
+
+    /// The explanation, in the user's terms.
+    ///
+    /// Prefers the engine's structured cause (v2.4.0+), mapped to a sentence. Falls back
+    /// to the whole-run prose line, which is all older engines gave and which the current
+    /// one still omits for some partial scans. nil when neither exists — better no line
+    /// than an empty one.
+    var coverageExplanation: String? {
+        if let first = notExamined.first { return first.sentence }
+        return incompleteReason.isEmpty ? nil : incompleteReason
+    }
+
+    /// A copy with a different identity, carrying EVERY other field through.
+    ///
+    /// Exists because the scan and reveal paths rebuilt this struct field-by-field to
+    /// re-label it (the engine returns a scratch-copy path; the UI needs the original),
+    /// and both silently dropped `incompleteReason` and `notExamined`. The effect was that
+    /// two shipped features — the partial-scan reason and the per-file coverage cause —
+    /// were decoded correctly and then discarded one line later, so the file detail could
+    /// only ever show the generic "results may be partial" caveat.
+    ///
+    /// A memberwise re-construction is the wrong tool for "same data, new label": it
+    /// fails OPEN, because adding a field to this struct silently omits it at every such
+    /// site and nothing complains. This carries everything by default, so the next field
+    /// is preserved without anyone remembering to.
+    /// The same file with a different finding list, carrying EVERY other field.
+    ///
+    /// Exists because hand-written memberwise rebuilds have silently dropped a
+    /// later-added field FIVE times in this file's history (the scan path, the reveal
+    /// path, the sensitivity filter, the re-mask path, and the photo-reveal path — each
+    /// losing `incompleteReason` and/or `notExamined`). Every one of those was a coverage
+    /// disclosure vanishing, i.e. the app quietly claiming it had looked at something it
+    /// had not. Use this instead of listing fields by hand: adding a field to
+    /// `FileFindings` then only requires updating this one initializer.
+    func withFindings(_ newFindings: [Finding]) -> FileFindings {
+        FileFindings(path: path, name: name,
+                     findingCount: findingCount, high: high, medium: medium, low: low,
+                     incomplete: incomplete, incompleteReason: incompleteReason,
+                     notExamined: notExamined, error: error, findings: newFindings)
+    }
+
+    func relabelled(path newPath: String, name newName: String) -> FileFindings {
+        FileFindings(path: newPath, name: newName,
+                     findingCount: findingCount, high: high, medium: medium, low: low,
+                     incomplete: incomplete, incompleteReason: incompleteReason,
+                     notExamined: notExamined, error: error, findings: findings)
+    }
 
     /// Whether this file can honestly be called clean.
     ///
@@ -215,15 +405,26 @@ struct FileFindings: Identifiable {
     }
 
     /// A copy with LOW-confidence findings removed and counts recomputed.
-    func filteringLowConfidence() -> FileFindings {
-        let kept = findings.filter { $0.confidence != .low }
+    /// Drop findings the sensitivity level does not report.
+    ///
+    /// Was `filteringLowConfidence()`, which could only ever drop the low band.
+    func filtering(sensitivity: FindingSensitivity) -> FileFindings {
+        let kept = findings.filter { sensitivity.includes($0.confidence) }
         return FileFindings(
             path: path, name: name,
             findingCount: kept.count,
             high: kept.filter { $0.confidence == .high }.count,
             medium: kept.filter { $0.confidence == .medium }.count,
-            low: 0,
+            // Counted, not hardcoded to 0 — with `.everything` the low band is KEPT, and
+            // the old version always reported zero of them because it could only ever be
+            // called in the drop-the-lows case.
+            low: kept.filter { $0.confidence == .low }.count,
             incomplete: incomplete, incompleteReason: incompleteReason,
+            // notExamined carried through as well. It was omitted when the field was
+            // added, so a user with "hide low-confidence findings" on lost the coverage
+            // cause — the THIRD memberwise rebuild of this struct to drop a field it did
+            // not know about. A test caught this one; the other two shipped.
+            notExamined: notExamined,
             error: error, findings: kept
         )
     }
@@ -351,6 +552,13 @@ enum Scanner {
                 // displaySafe: the reason can quote a file name, which is
                 // untrusted text (bidi/invisible-char spoofing).
                 incompleteReason: (r["incompleteReason"] as? String ?? "").displaySafe,
+                notExamined: ((r["notExamined"] as? [[String: Any]]) ?? []).map {
+                    // displaySafe on both: these are engine strings that quote file
+                    // content and paths, so they get the same bidi/control-character
+                    // neutralization as every other untrusted string at this boundary.
+                    NotExaminedInfo(cause: ($0["cause"] as? String ?? "").displaySafe,
+                                    detail: ($0["detail"] as? String ?? "").displaySafe)
+                },
                 error: (r["error"] as? String ?? "").displaySafe,   // may quote a file name
                 findings: findings
             )

@@ -31,6 +31,18 @@ enum LaunchOptions {
     /// container is not security-scoped, so no bracketing is needed there).
     static var demoFolder: URL? { value(after: "-demoFolder").map { URL(fileURLWithPath: $0) } }
 
+    /// -reportEverything widens the sensitivity to `.everything` for this launch.
+    ///
+    /// Needed because the default is now high-risk-only, and the demo fixtures' findings
+    /// are mostly medium confidence — so a seeded scan reports nothing and any test about
+    /// findings has no data to work with.
+    /// NOTE: applying this WRITES `sensitivity` to UserDefaults (the setter persists), so it
+    /// changes the setting for that container until something changes it back. Acceptable
+    /// because `debugArgs` is DEBUG-only and the caller is `#if DEBUG` — it cannot reach a
+    /// Release build — and the simulator container it runs in is disposable. Do not reuse
+    /// this pattern for a hook that might run on a real device someone uses.
+    static var reportEverything: Bool { debugArgs.contains("-reportEverything") }
+
     /// -autoScan runs the content scan automatically once the demo folder loads.
     static var autoScan: Bool { debugArgs.contains("-autoScan") }
 

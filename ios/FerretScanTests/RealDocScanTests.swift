@@ -7,16 +7,48 @@ import XCTest
 /// Runs the REAL problem file through the Swift Scanner (decode + aggregation),
 /// the exact path the app uses, and checks we don't lose findings vs the engine.
 ///
-/// ⚠️ This test SKIPS unless the fixture happens to exist in one developer's
-/// Downloads folder, so CI reports green without ever running it. It caught the
-/// regression documented below only because that developer ran it locally. Replacing
-/// the hardcoded path with a committed fixture is tracked in `docs/backlog.md`.
+/// ⚠️ This test SKIPS unless the golden fixture is present, so CI reports green without
+/// ever running it — it caught the regression documented below only because it was run
+/// locally. It no longer requires a TCC-protected folder (see the resolution order in the
+/// test), but a COMMITTED or generated fixture is still the real fix, tracked in
+/// `docs/backlog.md`.
 final class RealDocScanTests: XCTestCase {
     func testRealDocxCountMatchesEngine() throws {
-        let path = "/Users/adifabio/Downloads/10-MB-Test.docx"
-        guard FileManager.default.fileExists(atPath: path) else {
-            throw XCTSkip("real test doc not present at \(path)")
+        // Resolution order matters, and NOT reading ~/Downloads is the point.
+        //
+        // ~/Downloads is TCC-protected (kTCCServiceSystemPolicyDownloadsFolder). The XCTest
+        // host is an ad-hoc-signed Debug app whose consent is keyed to its code identity, so
+        // EVERY rebuild invalidated the grant and tccd posted a fresh consent dialog. The
+        // engine's open(2) then blocked in the kernel until a human clicked it — presenting
+        // as a total deadlock: 0% CPU, every Go thread parked, and not one diagnostic byte,
+        // because EngineStdoutGuard has fd 1/2 pointed at /dev/null for the whole call.
+        // Measured cost of one unanswered prompt: 80s, 136s, and one run abandoned at 19min.
+        //
+        // A staged copy under $TMPDIR has no consent gate at all, so a run can never stall
+        // on a dialog. Stage it once with:
+        //   mkdir -p /tmp/ferret-scan-fixtures && cp ~/Downloads/10-MB-Test.docx /tmp/ferret-scan-fixtures/
+        // or point FERRET_GOLDEN_DOCX at it anywhere outside Downloads/Desktop/Documents.
+        let candidates = [
+            ProcessInfo.processInfo.environment["FERRET_GOLDEN_DOCX"],
+            "/tmp/ferret-scan-fixtures/10-MB-Test.docx",
+            // Last resort, and the one that can stall. Kept only so an existing setup still
+            // runs rather than silently skipping.
+            "/Users/adifabio/Downloads/10-MB-Test.docx",
+        ].compactMap { $0 }
+        guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            throw XCTSkip("golden docx not found. Tried: \(candidates.joined(separator: ", "))")
         }
+        if path.contains("/Downloads/") {
+            // Say it out loud rather than letting a future run mysteriously hang.
+            print("WARNING: golden docx is being read from a TCC-protected folder (\(path)). "
+                  + "A consent dialog can stall this test indefinitely — stage it under "
+                  + "/tmp/ferret-scan-fixtures/ instead.")
+        }
+
+        // A stall here must FAIL, not hang. Without this the suite has no upper bound and a
+        // blocked run looks identical to a slow one — which is how a 19-minute hang went
+        // undiagnosed. The scan itself takes ~0.2s warm and ~25s cold.
+        executionTimeAllowance = 180
         // Mirror the app's launch step: point the engine at the app's writable
         // temp dir. Without this the sandboxed-macOS embedded-media extraction
         // fails (see below) — this is exactly what FerretScanApp/FerretScanMacApp

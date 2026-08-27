@@ -223,7 +223,8 @@ final class InsightsStore: ObservableObject {
 
     private func latestRecordIndex(for folderPath: String) -> Int? {
         var best: (idx: Int, date: Date)?
-        for (i, r) in records.enumerated() where r.folderPath == folderPath {
+        let wanted = Self.locationKey(forPath: folderPath)
+        for (i, r) in records.enumerated() where Self.locationKey(forPath: r.folderPath) == wanted {
             if best == nil || r.date > best!.date { best = (i, r.date) }
         }
         return best?.idx
@@ -262,8 +263,9 @@ final class InsightsStore: ObservableObject {
     private var latestPerLocation: [ScanRecord] {
         var latest: [String: ScanRecord] = [:]
         for r in records {
-            if let cur = latest[r.folderPath], cur.date >= r.date { continue }
-            latest[r.folderPath] = r
+            let key = Self.locationKey(forPath: r.folderPath)
+            if let cur = latest[key], cur.date >= r.date { continue }
+            latest[key] = r
         }
         return Array(latest.values)
     }
@@ -322,7 +324,7 @@ final class InsightsStore: ObservableObject {
             cumulative.formUnion(record.findings)
             let newCount = cumulative.count - before
 
-            latestByLocation[record.folderPath] = record.totalFindings
+            latestByLocation[Self.locationKey(forPath: record.folderPath)] = record.totalFindings
             let activeExposure = latestByLocation.values.reduce(0, +)
 
             return TrendPoint(
@@ -386,9 +388,50 @@ final class InsightsStore: ObservableObject {
 
     // MARK: - Private
 
+    /// A stable identity for a scanned location.
+    ///
+    /// iOS app-container paths embed a UUID that CHANGES on every reinstall (and on some
+    /// updates), so `/…/Application/<UUID>/Documents/Notes` named the same folder
+    /// differently over time. Matching records on the raw path therefore made a reinstall
+    /// look like a brand-new location: nothing was "known", so every pre-existing finding
+    /// was reported as newly discovered, and the previous scan of that folder could no
+    /// longer be found to adjust.
+    ///
+    /// Only the UUID segments are replaced — the rest of the path is kept, so two
+    /// different folders never collapse into one key. Collapsing them would be worse than
+    /// the original bug: one folder's findings would count as "already known" for another,
+    /// silently SUPPRESSING a new-finding alert rather than over-reporting one.
+    ///
+    /// Computed from the stored path rather than persisted, so existing history benefits
+    /// without a migration.
+    /// `nonisolated` because it is pure — it derives a key from a string and touches no
+    /// store state, so callers (and tests) need not hop to the main actor for it.
+    nonisolated static func locationKey(forPath path: String) -> String {
+        if path.hasPrefix("photos://") { return "Photos" }
+        guard let re = containerRegex else { return path }
+        return re.stringByReplacingMatches(
+            in: path, range: NSRange(path.startIndex..., in: path),
+            withTemplate: "$1<container>")
+    }
+
+    /// Matches a UUID ONLY where iOS puts an app-container identifier.
+    ///
+    /// Anchored to the container prefixes on purpose. Replacing every UUID-shaped segment
+    /// anywhere in the path also collapsed two genuinely different folders that happened to
+    /// differ only by a UUID segment (provider and iCloud paths contain them), and that
+    /// direction of error is the dangerous one: two folders sharing a key means one folder's
+    /// findings count as "already known" for the other, SUPPRESSING a new-finding alert.
+    /// Over-reporting a reinstall is recoverable; a suppressed alert is not.
+    nonisolated private static let containerRegex = try? NSRegularExpression(
+        pattern: "(/Containers/(?:Data/Application|Shared/AppGroup)/)"
+               + "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+
     private func knownSignatures(for folderPath: String) -> Set<FindingSignature> {
+        let key = Self.locationKey(forPath: folderPath)
         var sigs = Set<FindingSignature>()
-        for r in records where r.folderPath == folderPath { sigs.formUnion(r.findings) }
+        for r in records where Self.locationKey(forPath: r.folderPath) == key {
+            sigs.formUnion(r.findings)
+        }
         return sigs
     }
 

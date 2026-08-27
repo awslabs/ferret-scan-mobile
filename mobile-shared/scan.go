@@ -59,9 +59,35 @@ type fileResult struct {
 	// between a caveat a user can act on and one they cannot. Empty when
 	// Incomplete is false, and possibly empty even when true — the engine does
 	// not guarantee a reason for every partial scan.
-	IncompleteReason string    `json:"incompleteReason"`
-	Error            string    `json:"error"` // per-file error; empty on success
-	Findings         []finding `json:"findings"`
+	IncompleteReason string `json:"incompleteReason"`
+	// Per-file, structured coverage disclosure — engine v2.4.0's scan.NotExamined
+	// (upstream #391/#482). Strictly better than IncompleteReason above, which is one
+	// prose line for the whole run and degrades to "2 of 3 files" the moment more than
+	// one file is affected, naming none of them.
+	//
+	// Kept ALONGSIDE the reason rather than replacing it: the engine does not promise a
+	// NotExamined entry for every partial scan, so the prose line is still the fallback.
+	// Empty for a fully-examined file.
+	NotExamined []notExamined `json:"notExamined"`
+	Error       string        `json:"error"` // per-file error; empty on success
+	Findings    []finding     `json:"findings"`
+}
+
+// notExamined mirrors scan.NotExaminedFile for the JSON boundary.
+//
+// `Cause` is one of a documented fixed set of strings, deliberately NOT an enum on our
+// side: the engine renders the identical strings in the CLI, so a value we show in-app
+// matches what an operator reads in a terminal, with no mapping table to drift. The one
+// that changes behaviour is "no body text (metadata still scanned)" — that file's
+// metadata WAS scanned and may already have produced findings, so the UI must not call
+// it unread.
+//
+// `Detail` is documented payload-free ("permission denied", which bound fired), unlike
+// IncompleteReason which embeds the absolute path.
+type notExamined struct {
+	Path   string `json:"path"`
+	Cause  string `json:"cause"`
+	Detail string `json:"detail"`
 }
 
 // scanResponse is the JSON returned by ScanDocuments.
@@ -143,6 +169,11 @@ func ScanDocuments(reqJSON string) (out string) {
 
 		fr.Incomplete = result.Incomplete
 		fr.IncompleteReason = result.IncompleteReason
+		for _, ne := range result.NotExamined {
+			fr.NotExamined = append(fr.NotExamined, notExamined{
+				Path: ne.Path, Cause: ne.Cause, Detail: ne.Detail,
+			})
+		}
 
 		// Emit findings in a DETERMINISTIC, content-derived order. The engine
 		// aggregates matches in concurrent-validator-goroutine completion order

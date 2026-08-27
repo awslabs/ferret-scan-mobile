@@ -368,7 +368,7 @@ final class FindingVerifierTests: XCTestCase {
     /// the engine); sceneActive=false stands in for "backgrounded before it landed".
     func testPhotoRevealDroppedWhenSceneInactive() async throws {
         let scanner = PhotoOCRScanner()
-        scanner.configure(checks: ["EMAIL"], hideLowConfidence: false)
+        scanner.configure(checks: ["EMAIL"], sensitivity: .everything)
         // OCR text with a detectable value; the finding is a placeholder — reveal
         // re-scans photo.ocrText, so only the text needs to be real.
         let photo = PhotoResult(label: "P1", image: PlatformImage(),

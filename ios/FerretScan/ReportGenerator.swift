@@ -21,15 +21,28 @@ enum ReportFormat: String, CaseIterable, Identifiable {
 enum ReportGenerator {
     /// Build the share-sheet items for the chosen format. Callers set these as the
     /// `exportItems` that drive the share sheet; cleanup() deletes them afterward.
+    /// - Parameter sensitivity: the level the SCAN ran at, so a zero-findings report can
+    ///   qualify its own coverage.
+    ///
+    ///   REQUIRED, not a defaulted global. This started as
+    ///   `nonisolated(unsafe) static var reportedSensitivity` that each caller assigned
+    ///   before calling — and the macOS export never did, so it silently kept the initial
+    ///   `.everything` and printed an unqualified "No sensitive data found." for a
+    ///   high-risk-only scan. `.everything` is the ONE level whose headline makes the
+    ///   unqualified claim, so the "safe default" was the unsafe one. A required parameter
+    ///   makes the compiler name every call site instead.
     static func items(format: ReportFormat, folderName: String,
-                      documents: [FoundDocument], findingsByPath: [String: FileFindings]) -> [Any] {
+                      documents: [FoundDocument], findingsByPath: [String: FileFindings],
+                      sensitivity: FindingSensitivity) -> [Any] {
         switch format {
         case .pdf:
-            return [generatePDF(folderName: folderName, documents: documents, findingsByPath: findingsByPath)]
+            return [generatePDF(folderName: folderName, documents: documents,
+                                findingsByPath: findingsByPath, sensitivity: sensitivity)]
         case .csv:
             return [generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
         case .both:
-            return [generatePDF(folderName: folderName, documents: documents, findingsByPath: findingsByPath),
+            return [generatePDF(folderName: folderName, documents: documents,
+                                findingsByPath: findingsByPath, sensitivity: sensitivity),
                     generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
         }
     }
@@ -73,7 +86,8 @@ enum ReportGenerator {
 
     #if canImport(UIKit)
     static func generatePDF(folderName: String, documents: [FoundDocument],
-                            findingsByPath: [String: FileFindings]) -> URL {
+                            findingsByPath: [String: FileFindings],
+                            sensitivity: FindingSensitivity) -> URL {
         Telemetry.send(.reportExported, [.flag(.pdf, true)])
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
@@ -103,7 +117,8 @@ enum ReportGenerator {
                 return h
             }
 
-            drawReportBody(folderName: folderName, documents: documents,
+            drawReportBody(sensitivity: sensitivity,
+                           folderName: folderName, documents: documents,
                            findingsByPath: findingsByPath,
                            newPage: newPage, checkPageBreak: checkPageBreak,
                            drawTitle: { drawText($0, font: .boldSystemFont(ofSize: $1)) },
@@ -124,7 +139,8 @@ enum ReportGenerator {
     /// UIGraphicsPDFRenderer on macOS). A flipped NSGraphicsContext per page
     /// gives the same top-left-origin layout math as UIKit.
     static func generatePDF(folderName: String, documents: [FoundDocument],
-                            findingsByPath: [String: FileFindings]) -> URL {
+                            findingsByPath: [String: FileFindings],
+                            sensitivity: FindingSensitivity) -> URL {
         Telemetry.send(.reportExported, [.flag(.pdf, true)])
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
@@ -164,7 +180,8 @@ enum ReportGenerator {
             return boundingRect.height
         }
 
-        drawReportBody(folderName: folderName, documents: documents,
+        drawReportBody(sensitivity: sensitivity,
+                       folderName: folderName, documents: documents,
                        findingsByPath: findingsByPath,
                        newPage: beginPage, checkPageBreak: checkPageBreak,
                        drawTitle: { drawText($0, font: .boldSystemFont(ofSize: $1), color: .labelColor) },
@@ -184,6 +201,7 @@ enum ReportGenerator {
     /// The report's CONTENT — one definition, drawn by whichever platform
     /// renderer supplies the primitives, so the two PDFs cannot drift.
     private static func drawReportBody(
+        sensitivity: FindingSensitivity,
         folderName: String, documents: [FoundDocument],
         findingsByPath: [String: FileFindings],
         newPage: () -> Void,
@@ -230,7 +248,10 @@ enum ReportGenerator {
         }
 
         if filesWithFindings.isEmpty {
-            _ = drawBody("No sensitive data found.", 12, .green)
+            _ = drawBody(sensitivity.cleanHeadline + ".", 12, .green)
+            if let caveat = sensitivity.cleanCaveat {
+                _ = drawBody(caveat, 10, .secondary)
+            }
         }
     }
 

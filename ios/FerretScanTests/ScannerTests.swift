@@ -66,7 +66,11 @@ final class ScannerTests: XCTestCase {
     func testAllDetectorsDisabledFlag() {
         let s = ScanSettings(defaults: UserDefaults(suiteName: "test-\(UUID().uuidString)")!)
         XCTAssertFalse(s.allDetectorsDisabled, "fresh settings: nothing disabled")
-        XCTAssertNil(s.coverageCaveat, "full scan → no caveat")
+        // Fresh settings now default to high-risk-only, which IS a narrowing, so the
+        // caveat is expected — a report that withholds the medium and low bands has to
+        // say so. Widen to `.everything` to assert the no-narrowing case.
+        s.sensitivity = .everything
+        XCTAssertNil(s.coverageCaveat, "all detectors + all bands → no caveat")
         // Disable every detector.
         for c in s.allChecks { s.setEnabled(c, false) }
         XCTAssertTrue(s.allDetectorsDisabled, "every detector off ⇒ allDetectorsDisabled")
@@ -81,8 +85,13 @@ final class ScannerTests: XCTestCase {
         guard let first = s.allChecks.first else { return XCTFail("no detectors") }
         s.setEnabled(first, false)
         let total = s.allChecks.count
+        // Isolate the detector clause from the sensitivity clause.
+        s.sensitivity = .everything
         XCTAssertEqual(s.coverageCaveat, "\(total - 1) of \(total) detectors")
-        s.hideLowConfidence = true
+        s.sensitivity = .balanced   // was the hide-low toggle
         XCTAssertEqual(s.coverageCaveat, "\(total - 1) of \(total) detectors · low-confidence hidden")
+        // And the new default's own clause.
+        s.sensitivity = .highOnly
+        XCTAssertEqual(s.coverageCaveat, "\(total - 1) of \(total) detectors · high-risk findings only")
     }
 }

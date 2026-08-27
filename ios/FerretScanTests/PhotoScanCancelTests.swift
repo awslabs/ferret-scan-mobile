@@ -27,7 +27,7 @@ final class PhotoScanCancelTests: XCTestCase {
     /// scanning state instead of showing a spinner forever.
     func testCancelStopsScanningState() {
         let scanner = PhotoOCRScanner()
-        scanner.configure(checks: ["EMAIL"], hideLowConfidence: false)
+        scanner.configure(checks: ["EMAIL"], sensitivity: .everything)
         scanner.results = [photo("P1", text: "a@example.com")]
 
         // Enter the scanning state the way a real rescan does.
@@ -53,7 +53,7 @@ final class PhotoScanCancelTests: XCTestCase {
     /// screen — the user asked to stop, not to discard.
     func testCancelledRescanKeepsExistingResults() async throws {
         let scanner = PhotoOCRScanner()
-        scanner.configure(checks: ["EMAIL"], hideLowConfidence: false)
+        scanner.configure(checks: ["EMAIL"], sensitivity: .everything)
         let originals = [photo("P1", text: "a@example.com"),
                          photo("P2", text: "b@example.com")]
         scanner.results = originals

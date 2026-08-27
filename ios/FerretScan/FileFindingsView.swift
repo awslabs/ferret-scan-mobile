@@ -53,7 +53,11 @@ struct FileFindingsView: View {
     /// disk — re-materializing it to reveal would spin forever and blank the row.
     /// Reveal is offered only for real file paths (photo reveal lives in the
     /// photo flow, which re-scans cached OCR text).
-    private var canReveal: Bool { !path.hasPrefix("photo:") }
+    /// Photo findings used to be permanently masked here, with a footer telling the
+    /// user to open the photo "from the photo scan" — impossible after a device scan,
+    /// which never goes through the picker. They are revealable whenever the view model
+    /// was given a provider that can re-scan the retained OCR text.
+    private var canReveal: Bool { !path.hasPrefix("photo:") || vm.canRevealPhotos }
 
     /// True once the file's raw values are present in the store (materialize done).
     private var hasRawValues: Bool { file.findings.contains { !$0.matchText.isEmpty } }
@@ -78,15 +82,26 @@ struct FileFindingsView: View {
             if file.incomplete {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("Scan did not fully complete — results may be partial.",
-                              systemImage: "clock.badge.exclamationmark")
+                        // The HEADLINE is now cause-aware, because one cause contradicts
+                        // the generic caveat. "no body text (metadata still scanned)"
+                        // means the file's details WERE checked and may be the source of
+                        // findings listed on this very screen — so "results may be
+                        // partial" is right but "nothing was checked" would be wrong.
+                        // With only the old `incomplete` bool there was no way to tell.
+                        Label(file.coverageHeadline, systemImage: "clock.badge.exclamationmark")
                             .font(.footnote)
                             .foregroundStyle(.orange)
-                        // Say WHY when the engine tells us. A caveat a user can act on
-                        // ("file too large", "timed out") beats one they cannot. The
-                        // engine does not always supply a reason, hence the check.
-                        if !file.incompleteReason.isEmpty {
-                            Text(file.incompleteReason)
+                        // Say WHY, in the user's terms. Prefers the engine's structured
+                        // per-file cause (v2.4.0) mapped to a sentence; falls back to the
+                        // whole-run prose line when no cause was stated, since the engine
+                        // does not promise one.
+                        //
+                        // The raw `detail` is deliberately NOT shown: measured output for
+                        // a deflated .docx is "Text Extractor: no text extracted from
+                        // .docx…", and "Text Extractor" is our internals, not their
+                        // problem.
+                        if let explanation = file.coverageExplanation {
+                            Text(explanation)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -103,7 +118,13 @@ struct FileFindingsView: View {
             // An incomplete file gets the banner alone.
             if file.isVerifiedClean {
                 Section {
-                    Label("No sensitive data detected in this file.",
+                    // Level-dependent, like the scan-level bar. `isVerifiedClean` is
+                    // findingCount == 0, and `filtering(sensitivity:)` RECOMPUTES that count
+                    // from the kept set — so a file whose findings were all withheld is
+                    // indistinguishable from a genuinely empty one and earns the same green
+                    // seal. Under the high-risk-only default that made this screen contradict
+                    // the bar one level up, and this is the more specific, more trusted one.
+                    Label(vm.sensitivity.perFileCleanHeadline,
                           systemImage: "checkmark.seal")
                         .foregroundStyle(.green)
                 }
@@ -147,8 +168,13 @@ struct FileFindingsView: View {
                 } header: {
                     Text(pluralized(file.findingCount, "finding"))
                 } footer: {
-                    if !canReveal {
-                        Text("Values are hidden. Open this photo from the photo scan to reveal them.")
+                    if file.findings.isEmpty {
+                        // Nothing to reveal, so say nothing. This footer read "Tap the eye
+                        // on a finding, or Reveal All above" on a file with 0 findings —
+                        // instructions for controls that were not on screen.
+                        EmptyView()
+                    } else if !canReveal {
+                        Text("Values are hidden. Open this photo from the Photos scan to reveal them.")
                     } else {
                         Text(anyRevealed
                              ? "Showing the actual values — handle with care."
