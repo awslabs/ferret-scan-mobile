@@ -85,22 +85,22 @@ struct MacRootView: View {
         }
         .macWindowPrivacy()
         .onAppear { onLaunch() }
-        .onChange(of: router.pending) { _ in consumeRouterAction() }
+        .onChange(of: router.pending) { consumeRouterAction() }
         // Appearance: one property replaces the whole iOS WindowStyleApplier —
         // NSApp.appearance is process-wide (all windows, sheets, panels, and
         // windows created later) and nil reverts to System cleanly.
-        .onChange(of: settings.theme) { _ in applyAppearance() }
+        .onChange(of: settings.theme) { applyAppearance() }
         // The iOS "silent re-scan on Settings dismissal": the Mac Settings scene
         // has no dismissal moment, so a 750ms-debounced change of any
         // scan-affecting setting triggers the same silent re-find + re-detect
         // (never arming the dashboard auto-open). SPEC §5 divergence register.
-        .onChange(of: settings.recursive) { _ in scheduleSilentRescan() }
-        .onChange(of: settings.includeHidden) { _ in scheduleSilentRescan() }
-        .onChange(of: settings.sensitivity) { _ in scheduleSilentRescan() }
-        .onChange(of: settings.disabledChecks) { _ in scheduleSilentRescan() }
+        .onChange(of: settings.recursive) { scheduleSilentRescan() }
+        .onChange(of: settings.includeHidden) { scheduleSilentRescan() }
+        .onChange(of: settings.sensitivity) { scheduleSilentRescan() }
+        .onChange(of: settings.disabledChecks) { scheduleSilentRescan() }
         // Post-scan side effects — the Mac home of ContentView's
         // onChange(vm.isDetecting) block, kept behavior-identical.
-        .onChange(of: vm.isDetecting) { detecting in
+        .onChange(of: vm.isDetecting) { _, detecting in
             if detecting {
                 scanStartResetGeneration = insightsStore.resetGeneration
                 return

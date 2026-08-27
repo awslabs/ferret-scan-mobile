@@ -26,7 +26,6 @@ struct HomeView: View {
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
-    @State private var showingPhotoScan = false
     #endif
 
     private var hasHistory: Bool { !insightsStore.records.isEmpty }
@@ -103,11 +102,10 @@ struct HomeView: View {
             }) {
                 SettingsView(settings: settings, currentFolder: vm.folder)
             }
-            #if os(iOS)
-            .sheet(isPresented: $showingPhotoScan) {
-                PhotoScanView(settings: settings, insightsStore: insightsStore, resultsVM: vm)
-            }
-            #endif
+            // NOTE: Home no longer presents a photo scan. Its only trigger was the launch
+            // pad's iOS branch, which became unreachable when the tiles were removed from
+            // iOS Home — so the state, the sheet and the PhotoScanView it built were all
+            // dead. The Scan tab owns "Scan Photos"; on macOS it is a sidebar section.
         }
     }
 
@@ -512,17 +510,13 @@ struct HomeView: View {
         #endif
     }
 
-    /// On iOS "Scan Something" competed with "Scan My Device" for the same job, so it
-    /// says what it is FOR instead: the case the automatic scan cannot cover. macOS has
-    /// no device-scan button, so these tiles are still onboarding there and keep the
-    /// original wording.
-    private var launchPadTitle: String {
-        #if os(iOS)
-        return "Scan Something Specific"
-        #else
-        return "Scan Something"
-        #endif
-    }
+    /// macOS-only wording: `showLaunchPad` is false on iOS, so this string only ever renders
+    /// on the desktop, beside the sidebar where the tiles read as onboarding.
+    ///
+    /// It used to carry an `#if os(iOS)` branch ("Scan Something Specific") from when the
+    /// tiles were demoted rather than removed on iOS. That branch became unreachable the
+    /// moment `showLaunchPad` started returning false there.
+    private var launchPadTitle: String { "Scan Something" }
 
     private var launchPad: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -543,12 +537,6 @@ struct HomeView: View {
                     // controls, and it built its OWN scanner: a scan started from
                     // Home was then invisible in the Photos section.
                     selectedTab = .photos
-                    #else
-                    // Present the photo scan right here on Home (rather than jumping
-                    // to the Scan tab) so dismissing it returns to Home, where the
-                    // risk cards immediately reflect the new results — no stranding
-                    // on the unrelated folder view.
-                    showingPhotoScan = true
                     #endif
                 }
                 launchTile(title: "Folder", subtitle: "Files & documents",
