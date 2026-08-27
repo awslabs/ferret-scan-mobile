@@ -43,14 +43,14 @@ import kotlinx.coroutines.withContext
  * State (scan results, per-photo reveal) is held here in a [PhotoScanState] and does
  * not survive process death — a photo scan is an in-session activity, and its
  * summary is persisted to Insights via [onScanRecorded]. The engine + hide-low
- * settings come in as [checks] / [hideLowConfidence]; the all-detectors-disabled
+ * settings come in as [checks] / [sensitivity]; the all-detectors-disabled
  * guard is enforced before a scan can run.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoScanScreen(
     checks: List<String>,
-    hideLowConfidence: Boolean,
+    sensitivity: FindingSensitivity,
     clipboardClearSeconds: Int,
     allDetectorsDisabled: Boolean,
     // Whether the on-device AI second opinion is turned on (capability is checked
@@ -115,7 +115,7 @@ fun PhotoScanScreen(
         scope.launch {
             onScanStarted()
             state = PhotoScanState(isScanning = true)
-            val outcome = scanner.scan(uris, checks, hideLowConfidence) { p ->
+            val outcome = scanner.scan(uris, checks, sensitivity) { p ->
                 state = state.copy(progress = p)
             }
             state = PhotoScanState(
@@ -169,7 +169,7 @@ fun PhotoScanScreen(
                         onPickMore = ::pick,
                         onToggleReveal = { row ->
                             scope.launch {
-                                toggleReveal(row.result.id, scanner, checks, hideLowConfidence,
+                                toggleReveal(row.result.id, scanner, checks, sensitivity,
                                     isForeground = { foreground.value }, mutate = mutateRow)
                             }
                         },
@@ -295,7 +295,7 @@ private suspend fun toggleReveal(
     rowId: String,
     scanner: PhotoScanner,
     checks: List<String>,
-    hideLowConfidence: Boolean,
+    sensitivity: FindingSensitivity,
     isForeground: () -> Boolean,
     mutate: (String, (PhotoRow) -> PhotoRow) -> Unit,
 ) {
@@ -311,7 +311,7 @@ private suspend fun toggleReveal(
     }
     if (wasRevealed) return   // hide is done
     val photo = result ?: return
-    val raw = scanner.reveal(photo, checks, hideLowConfidence)
+    val raw = scanner.reveal(photo, checks, sensitivity)
     // Apply onto the LIVE row. If backgrounded mid-reveal, drop the raw values (iOS
     // PhotoOCRScanner `guard sceneActive`) — never resurrect them into a masked row.
     mutate(rowId) { live ->

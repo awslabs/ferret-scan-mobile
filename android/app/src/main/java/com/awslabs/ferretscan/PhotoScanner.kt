@@ -70,7 +70,7 @@ class PhotoScanner(private val context: Context) {
     suspend fun scan(
         uris: List<Uri>,
         checks: List<String>,
-        hideLowConfidence: Boolean,
+        sensitivity: FindingSensitivity,
         onProgress: (Float) -> Unit,
     ): ScanOutcome = withContext(Dispatchers.IO) {
         val gen = ++generation
@@ -86,7 +86,7 @@ class PhotoScanner(private val context: Context) {
                 scanned++
                 val identity = photoIdentity(text)
                 val ff = scanExtractedText(text, identity, label, checks, showMatch = false)
-                    ?.let { if (hideLowConfidence) it.filteringLowConfidence() else it }
+                    ?.let { it.filtering(sensitivity) }
                 if (ff != null && ff.findingCount > 0) {
                     // A per-RESULT unique id (scan generation + position), so a stale
                     // in-flight reveal from a previous scan can never match a row in a
@@ -103,17 +103,17 @@ class PhotoScanner(private val context: Context) {
      * Re-scan a single photo's CACHED OCR text with raw values revealed
      * (`showMatch=true`), returning the revealed findings in the SAME order as the
      * masked scan (deterministic — the engine sorts stably). Applies the same
-     * low-confidence filter the display used so the revealed set matches 1:1. Null
+     * sensitivity filter the display used so the revealed set matches 1:1. Null
      * on failure. No re-OCR — the text is the exact text the masked scan used.
      */
     suspend fun reveal(
         photo: PhotoResult,
         checks: List<String>,
-        hideLowConfidence: Boolean,
+        sensitivity: FindingSensitivity,
     ): List<Finding>? = withContext(Dispatchers.IO) {
         if (photo.ocrText.isBlank()) return@withContext null
         val ff = scanExtractedText(photo.ocrText, photo.findings.path, photo.label, checks, showMatch = true)
-            ?.let { if (hideLowConfidence) it.filteringLowConfidence() else it }
+            ?.let { it.filtering(sensitivity) }
         ff?.findings
     }
 
