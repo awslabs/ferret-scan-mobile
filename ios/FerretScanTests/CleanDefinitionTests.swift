@@ -441,3 +441,64 @@ final class CleanClaimHonestyTests: XCTestCase {
     // as a REQUIRED parameter, so a caller cannot omit it and there is no default to get
     // wrong. The compiler enforces what this test failed to.
 }
+
+// MARK: - The exported PDF's clean claim, read back from the rendered file
+
+import PDFKit
+
+/// Renders a real PDF and reads its TEXT, rather than trusting the string the code passes in.
+///
+/// The wording source was unit-tested from the start, but nothing proved the value actually
+/// reached the page — and the bug this guards against was exactly a plumbing failure: the
+/// level used to arrive via a mutable global that the macOS export never set, so the PDF
+/// printed an unqualified all-clear while every wording test passed.
+@MainActor
+final class ReportPDFClaimTests: XCTestCase {
+
+    private func renderPDFText(sensitivity: FindingSensitivity) throws -> String {
+        // Zero findings — the only state that makes a clean CLAIM.
+        let items = ReportGenerator.items(format: .pdf, folderName: "TestFolder",
+                                          documents: [], findingsByPath: [:],
+                                          sensitivity: sensitivity)
+        let url = try XCTUnwrap(items.compactMap { $0 as? URL }.first,
+                               "items(format: .pdf) returned no file URL")
+        let doc = try XCTUnwrap(PDFDocument(url: url), "rendered file is not a readable PDF")
+        var text = ""
+        for i in 0..<doc.pageCount {
+            text += doc.page(at: i)?.string ?? ""
+        }
+        return text
+    }
+
+    /// A high-risk-only scan must NOT tell the reader nothing sensitive was found.
+    func testNarrowedScanPDFDoesNotClaimNoSensitiveData() throws {
+        let text = try renderPDFText(sensitivity: .highOnly)
+        XCTAssertFalse(text.contains("No sensitive data found"),
+                       "the exported PDF claims a full-coverage all-clear for a scan that "
+                       + "only examined the high band. PDF text was: \(text.prefix(400))")
+        XCTAssertTrue(text.contains("No high-risk findings"),
+                      "expected the qualified headline; PDF text was: \(text.prefix(400))")
+        // And it must name what it skipped, not merely soften the headline.
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("medium")
+                      && text.localizedCaseInsensitiveContains("low"),
+                      "the PDF does not name the withheld bands; text was: \(text.prefix(400))")
+    }
+
+    /// A full scan MAY make the plain claim — otherwise this suite would just be asserting
+    /// that the phrase never appears, which would pass on an empty PDF.
+    func testFullCoverageScanPDFMayClaimNoSensitiveData() throws {
+        let text = try renderPDFText(sensitivity: .everything)
+        XCTAssertTrue(text.contains("No sensitive data found"),
+                      "a full-coverage scan should still say so plainly; text was: "
+                      + "\(text.prefix(400))")
+    }
+
+    /// The balanced level withholds only the low band, so it must not claim to have skipped
+    /// medium as well.
+    func testBalancedScanPDFNamesOnlyTheLowBand() throws {
+        let text = try renderPDFText(sensitivity: .balanced)
+        XCTAssertFalse(text.contains("No sensitive data found"))
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("low"),
+                      "text was: \(text.prefix(400))")
+    }
+}

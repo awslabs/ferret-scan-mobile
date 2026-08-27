@@ -208,4 +208,33 @@ final class PhotoResultsRoutingUITests: XCTestCase {
                                  "Usage Statistics must come after Detectors; order was \(order)")
         }
     }
+
+    /// Settings must be able to change WHAT is scanned, not only options about it.
+    ///
+    /// Scan Options already held "Photos to scan" and "Remember last folder" — two settings
+    /// about sources — with no way to change the sources. The only route was Home, which is
+    /// the wrong place to look for a permission-shaped thing, and the gap bit hardest for a
+    /// user who had DENIED Photos: the "Open Settings to allow" link lives in the setup sheet.
+    func testSettingsCanReachWhatIsScanned() {
+        let app = XCUIApplication()
+        app.launch()
+        Thread.sleep(forTimeInterval: 3)
+
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "no Settings button on Home")
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Scan Options"].waitForExistence(timeout: 10),
+                      "Settings did not open")
+
+        let row = app.buttons["WhatsScannedRow"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8),
+                      "Settings has no way to change what is scanned")
+        // Tap the row's empty middle, not its label — that gap was a dead zone elsewhere.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+
+        // The setup sheet, which is what carries the folder picker and the photo grant.
+        XCTAssertTrue(app.buttons["AddFolder"].waitForExistence(timeout: 10),
+                      "the What's-scanned row did not open the setup sheet. Buttons: "
+                      + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(12))")
+    }
 }

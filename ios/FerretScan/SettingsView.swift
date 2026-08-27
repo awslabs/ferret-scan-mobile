@@ -11,6 +11,9 @@ struct SettingsView: View {
     /// when the user turns "Remember last folder" on mid-session.
     var currentFolder: URL? = nil
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @State private var showingSources = false
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -46,6 +49,36 @@ struct SettingsView: View {
                 #endif
 
                 Section {
+                    #if os(iOS)
+                    // The SOURCES themselves, above the options that qualify them.
+                    //
+                    // This section already held "Photos to scan" and "Remember last folder"
+                    // — two settings ABOUT sources — with no way to change which folder is
+                    // scanned or to grant Photos. The only route was Home. That gap bites
+                    // hardest in the failure case: a user who DENIED Photos gets the "Open
+                    // Settings to allow" link from the setup sheet, and Settings is the first
+                    // place they look. Not a duplicate action — the same destination, reached
+                    // from where configuration lives.
+                    Button {
+                        showingSources = true
+                    } label: {
+                        HStack {
+                            Label("What's scanned", systemImage: "checklist")
+                            Spacer()
+                            Text(sourceSummary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        // Whole row tappable — `.plain`-style rows hit-test only opaque
+                        // label content, and the Spacer here is most of the width.
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("WhatsScannedRow")
+                    #endif
                     Toggle(isOn: $settings.recursive) {
                         Label("Include subfolders", systemImage: "arrow.down.forward.square")
                     }
@@ -318,6 +351,16 @@ struct SettingsView: View {
             .ferretFormStyle()
             .navigationTitle("Settings")
             .ferretInlineTitle()
+            #if os(iOS)
+            .sheet(isPresented: $showingSources) {
+                DeviceScanSetupView(settings: settings,
+                                    onFolderGranted: { url in settings.saveBookmark(for: url) },
+                                    // Reached from Settings, so there is no scan to start —
+                                    // the user came to CHANGE what is covered, not to run it.
+                                    // Home and the Scan tab both still start scans.
+                                    onStart: {})
+            }
+            #endif
             .toolbar {
                 // The Mac Settings scene has no dismissal (⌘, window); Done is
                 // the iOS sheet's exit only.
@@ -329,6 +372,22 @@ struct SettingsView: View {
             }
         }
     }
+
+#if os(iOS)
+    /// One-line state of the two sources, so the row answers "what does this scan?" without
+    /// being opened.
+    private var sourceSummary: String {
+        let photos = PhotoLibraryAccess.current.canScan
+        let folder = settings.resolveBookmark()?.lastPathComponent
+        switch (photos, folder) {
+        case (true, .some(let f)):  return "Photos + \(f)"
+        case (true, .none):         return "Photos only"
+        case (false, .some(let f)): return f
+        case (false, .none):        return "Nothing yet"
+        }
+    }
+#endif
+
 }
 
 /// An informational privacy row (non-interactive). Mirrors Android's PrivacyRow.
