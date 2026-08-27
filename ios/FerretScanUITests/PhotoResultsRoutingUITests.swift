@@ -237,4 +237,58 @@ final class PhotoResultsRoutingUITests: XCTestCase {
                       "the What's-scanned row did not open the setup sheet. Buttons: "
                       + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(12))")
     }
+
+    /// A photo row in All Findings → Files must OPEN, like every other row.
+    ///
+    /// Reported from a real phone: rows reading "Photo 9 · Aug 22, 2026 · 1 high" showed a
+    /// count and a flame but no chevron and did nothing when tapped — a finding the app told
+    /// you about and would not let you see. The exclusion predated photo results moving into
+    /// the shared view model, and it was inconsistent: the Dashboard's file lists navigated
+    /// the same row fine.
+    func testPhotoRowInFilesModeOpensItsDetail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-seedPhotos", "-reportEverything"]
+        app.launch()
+
+        // Unwind the seeded scan's dashboard + sheet to reach the tab.
+        for _ in 0..<4 {
+            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
+                .allElementsBoundByIndex
+            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
+            hittable.tap()
+            Thread.sleep(forTimeInterval: 2)
+        }
+        XCTAssertTrue(app.navigationBars["Ferret Scan"].waitForExistence(timeout: 10),
+                      "did not reach the Scan tab")
+
+        // Open All Findings, then switch to the Files segment.
+        let review = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Review"))
+            .firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "no Review control")
+        review.tap()
+        XCTAssertTrue(app.navigationBars["All Findings"].waitForExistence(timeout: 10),
+                      "All Findings did not open")
+        let filesSegment = app.buttons["Files"].firstMatch
+        XCTAssertTrue(filesSegment.waitForExistence(timeout: 5), "no Files segment")
+        filesSegment.tap()
+        Thread.sleep(forTimeInterval: 2)
+
+        // A camera-roll row: the seeded labels are "Photo N · <date>".
+        let photoRow = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Photo ")).firstMatch
+        let photoCell = app.cells.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Photo ")).firstMatch
+        let target = photoRow.exists ? photoRow : photoCell
+        XCTAssertTrue(target.waitForExistence(timeout: 8),
+                      "no photo row in Files mode; cells were "
+                      + "\(app.cells.allElementsBoundByIndex.map(\.label).prefix(8))")
+        target.tap()
+        Thread.sleep(forTimeInterval: 2)
+
+        // THE assertion: we left All Findings for a detail screen. Before the fix the tap
+        // did nothing and we stayed put.
+        XCTAssertFalse(app.navigationBars["All Findings"].exists,
+                       "tapping a photo row did nothing — the finding is unreachable. "
+                       + "Nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+    }
 }
