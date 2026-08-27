@@ -6,11 +6,11 @@ import SwiftUI
 // MARK: - Dashboard Destination (drill-down targets)
 
 private enum DashboardDest: Hashable {
+    case findingsOfType(String)
     case allFiles
     case highRiskFiles
     case cleanFiles
     case filesWithFindings
-    case findingsOfType(String)
     // A specific file's detail (level-2 drill-in from a drill-down list). Folded
     // into DashboardDest so the ENTIRE stack rides one homogeneous typed path:
     // a NavigationStack bound to [DashboardDest] silently drops a pushed String,
@@ -31,6 +31,8 @@ struct DashboardView: View {
     var coverageCaveat: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var navPath: [DashboardDest] = []
+    /// Whether the type breakdown is showing every type or just the top few.
+    @State private var showAllTypes = false
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
     @State private var showResetConfirmation = false
@@ -116,7 +118,8 @@ struct DashboardView: View {
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
                 exportItems = ReportGenerator.items(
                     format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath)
+                    documents: vm.documents, findingsByPath: vm.findingsByPath,
+                    sensitivity: vm.sensitivity)
             }
         }
         // This sheet is hosted above ContentView's blur and can drill into a
@@ -140,7 +143,8 @@ struct DashboardView: View {
             // findings, the useful destination for acting on them.
             DrillDownFileList(title: "Files with Findings", vm: vm, filter: { $0.findingCount > 0 })
         case .findingsOfType(let type):
-            DrillDownTypeFindingsList(title: Finding.title(forType: type), type: type, vm: vm)
+            // The REAL findings list, type-filtered — not a reveal-less list of its own.
+            AllFindingsView(vm: vm, initialType: type, embedded: true)
         case .fileDetail(let path):
             FileFindingsView(path: path, vm: vm)
         case .fileDetailFocused(let path, let focus):
@@ -237,6 +241,14 @@ struct DashboardView: View {
 
     // MARK: - Breakdown by Type (clickable rows)
 
+    /// The types actually drawn. Capped until expanded — but the cap is DISCLOSED below,
+    /// because a list silently truncated at 8 reads as "these are all the types found".
+    private var shownTypes: [(type: String, count: Int)] {
+        showAllTypes ? findingsByType : Array(findingsByType.prefix(Self.typeRowCap))
+    }
+
+    private static let typeRowCap = 8
+
     private var breakdownSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Findings by Type")
@@ -244,7 +256,7 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
-                ForEach(findingsByType.prefix(8), id: \.type) { item in
+                ForEach(shownTypes, id: \.type) { item in
                     Button { navPath.append(.findingsOfType(item.type)) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: Finding.icon(forType: item.type))
@@ -269,16 +281,38 @@ struct DashboardView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
+                        // The WHOLE row is the target. With `.plain`, only the label's
+                        // opaque content is hit-testable — and this row is mostly a
+                        // Spacer between the type name and its count, so a tap anywhere
+                        // in that gap (i.e. most of the row) did nothing at all. It
+                        // looked like the breakdown simply did not drill in.
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
-                    if item.type != findingsByType.prefix(8).last?.type {
+                    if item.type != shownTypes.last?.type {
                         Divider().padding(.leading, 48)
                     }
                 }
             }
             .background(Color.ferretCardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            // Say what is not shown. Without this the list looked complete at 8 types,
+            // so a finding type past the cap was invisible with nothing hinting at it.
+            if findingsByType.count > Self.typeRowCap {
+                Button {
+                    showAllTypes.toggle()
+                } label: {
+                    Text(showAllTypes
+                         ? "Show fewer"
+                         : "Show all \(findingsByType.count) types "
+                           + "(\(findingsByType.count - Self.typeRowCap) more)")
+                        .font(.caption)
+                }
+                .padding(.horizontal, 4)
+                .accessibilityIdentifier("ShowAllTypes")
+            }
         }
     }
 
@@ -477,101 +511,6 @@ private struct DrillDownFileList: View {
 }
 
 // MARK: - Drill-down: Findings of a specific type (with sort + drill into file)
-
-private struct DrillDownTypeFindingsList: View {
-    let title: String
-    let type: String
-    @ObservedObject var vm: ScanViewModel
-    @State private var sort: TypeFindingSort = .confidence
-
-    private enum TypeFindingSort: String, CaseIterable {
-        case confidence = "Most sure first"
-        case file = "File name"
-        case line = "Line number"
-    }
-
-    private var matchingEntries: [(file: FileFindings, findings: [Finding])] {
-        vm.findingsByPath.values
-            .compactMap { file -> (file: FileFindings, findings: [Finding])? in
-                let typed = file.findings.filter { $0.type == type }
-                return typed.isEmpty ? nil : (file: file, findings: typed)
-            }
-            .sorted { $0.file.name.localizedStandardCompare($1.file.name) == .orderedAscending }
-    }
-
-    private var allFindings: [(id: String, finding: Finding, fileName: String, filePath: String)] {
-        var result: [(id: String, finding: Finding, fileName: String, filePath: String)] = []
-        for entry in matchingEntries {
-            for f in entry.findings {
-                result.append((id: f.qualifiedID(inFileAt: entry.file.path), finding: f,
-                               fileName: entry.file.name, filePath: entry.file.path))
-            }
-        }
-        switch sort {
-        case .confidence:
-            result.sort { ($0.finding.confidence.sortRank, -$0.finding.confidenceScore) < ($1.finding.confidence.sortRank, -$1.finding.confidenceScore) }
-        case .file:
-            result.sort { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
-        case .line:
-            result.sort { $0.finding.line < $1.finding.line }
-        }
-        return result
-    }
-
-    var body: some View {
-        List {
-            // Key on a FILE-QUALIFIED id: Finding.id excludes the file path, so two
-            // files with the same-shape finding on the same line would collide and
-            // SwiftUI would drop/mis-tap rows.
-            ForEach(allFindings, id: \.id) { entry in
-                NavigationLink(value: DashboardDest.fileDetailFocused(path: entry.filePath,
-                                                                      focus: entry.id)) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.fileName)
-                                .font(.subheadline)
-                            HStack(spacing: 8) {
-                                Text("Line \(entry.finding.line)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if !entry.finding.masked.isEmpty {
-                                    Text(entry.finding.masked)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                        Spacer()
-                        Text(entry.finding.confidence.label)
-                            .font(.caption.bold())
-                            .foregroundStyle(entry.finding.confidence.color)
-                    }
-                }
-            }
-        }
-        .navigationTitle(title)
-        .ferretInlineTitle()
-        .toolbar {
-            ToolbarItem(placement: .ferretTrailing) {
-                Menu {
-                    Picker("Sort", selection: $sort) {
-                        ForEach(TypeFindingSort.allCases, id: \.self) { s in
-                            Text(s.rawValue).tag(s)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
-                .accessibilityLabel("Sort")
-            }
-        }
-        // No local String destination: file drill-in pushes DashboardDest.fileDetail,
-        // handled by the single root destination on the Dashboard's NavigationStack.
-    }
-}
-
-// MARK: - Stat Tile
 
 // (StatTile is defined in Components/StatTile.swift — shared with Insights.)
 // (ThreatLevel is defined in ThreatLevel.swift — shared across Home, Scan, Dashboard.)

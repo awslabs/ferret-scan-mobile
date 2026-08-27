@@ -467,6 +467,9 @@ struct InsightsView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
+            // Whole row tappable: `.plain` hit-tests only opaque label content, so the
+            // Spacer between the scan name and its counts was a dead zone.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

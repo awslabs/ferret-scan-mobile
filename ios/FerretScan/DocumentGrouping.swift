@@ -31,6 +31,16 @@ enum FileCategory: String, CaseIterable {
     /// Stable display order for sections.
     var order: Int { FileCategory.allCases.firstIndex(of: self) ?? 99 }
 
+    /// Category for a scanned item, given both its path and extension.
+    ///
+    /// Photo-library rows carry a synthetic `photo:<hash>` path and NO extension, so
+    /// `from(ext:)` alone put them in `.other` — a document icon on a screenshot, which is
+    /// how a merged device scan ended up looking like a list of unnamed files.
+    static func from(path: String, ext: String) -> FileCategory {
+        if path.hasPrefix("photo:") { return .images }
+        return from(ext: ext)
+    }
+
     static func from(ext: String) -> FileCategory {
         let e = ext.lowercased().hasPrefix(".") ? String(ext.lowercased().dropFirst()) : ext.lowercased()
         if docExts.contains(e) { return .documents }
@@ -104,7 +114,7 @@ enum DocumentOrganizer {
             return sorted.isEmpty ? [] : [DocumentSection(title: sectionTitle(count: sorted.count), icon: nil, documents: sorted)]
 
         case .type:
-            let byCat = Dictionary(grouping: sorted) { FileCategory.from(ext: $0.ext) }
+            let byCat = Dictionary(grouping: sorted) { FileCategory.from(path: $0.path, ext: $0.ext) }
             return byCat
                 .sorted { $0.key.order < $1.key.order }
                 .map { DocumentSection(title: "\($0.key.rawValue) · \($0.value.count)", icon: $0.key.icon, documents: $0.value) }

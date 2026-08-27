@@ -14,6 +14,15 @@ struct HomeView: View {
 
     @State private var showingSettings = false
     #if os(iOS)
+    /// The one-button device scan. iOS only: it depends on whole-library photo access
+    /// and on persisted folder grants, neither of which is how the Mac shell works
+    /// (there, Files/Photos are always-visible sidebar sections).
+    @StateObject private var deviceScan = DeviceScanCoordinator()
+    /// Home owns the scanner for the device scan, rather than borrowing the one inside
+    /// PhotoScanView: that one is created by (and dies with) that sheet, so a scan
+    /// started from Home would have no owner once the sheet closed.
+    @StateObject private var photoScanner = PhotoOCRScanner()
+    @State private var showingDeviceSetup = false
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
@@ -52,9 +61,17 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    #if os(iOS)
+                    // FIRST, above the dials: this is the answer to "what do I do?".
+                    // The dials report on a scan that already happened; a user who has
+                    // not scanned yet needs the verb, not the history.
+                    deviceScanCard
+                    #endif
                     riskCards
-                    if showLaunchPad { launchPad }
                     if !recentLocations.isEmpty { recentSection }
+                    // Last: the manual routes. On macOS this is still onboarding and
+                    // stays where it was (there is no device-scan button there).
+                    if showLaunchPad { launchPad }
                 }
                 .padding()
             }
@@ -79,7 +96,7 @@ struct HomeView: View {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
                                      checks: settings.enabledChecks,
-                                     hideLowConfidence: settings.hideLowConfidence,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.scan(thenScanContents: true)
                 }
@@ -88,10 +105,20 @@ struct HomeView: View {
             }
             #if os(iOS)
             .sheet(isPresented: $showingPhotoScan) {
-                PhotoScanView(settings: settings, insightsStore: insightsStore)
+                PhotoScanView(settings: settings, insightsStore: insightsStore, resultsVM: vm)
             }
             #endif
         }
+    }
+
+    /// Empty-state prompt. Points at the primary action on each platform, and says
+    /// nothing about position — the layout has already moved once.
+    private var emptyStatePrompt: String {
+        #if os(iOS)
+        return "Tap Scan My Device to see what sensitive data you\u{2019}re holding."
+        #else
+        return "Scan a folder or your photos to see what sensitive data you\u{2019}re holding."
+        #endif
     }
 
     // MARK: - Risk cards (two donuts: latest scan + all-time)
@@ -135,7 +162,10 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Not scanned yet")
                     .font(.headline)
-                Text("Scan a folder or your photos below to see what sensitive data you’re holding.")
+                // "below" was accurate when the launch tiles sat directly under this
+                // card. Scan My Device is ABOVE it now, so the word pointed users the
+                // wrong way — a stale direction is worse than no direction.
+                Text(emptyStatePrompt)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -199,6 +229,254 @@ struct HomeView: View {
         }
     }
 
+#if os(iOS)
+    // MARK: - Device scan (the one button)
+
+    /// The primary action, in all four states: never scanned, ready, running, done.
+    ///
+    /// One control that changes its own label rather than several controls that appear
+    /// and disappear — a button that vanishes mid-flow makes the screen feel broken, and
+    /// the user's question ("is my device clean?") does not change between states.
+    private var deviceScanCard: some View {
+        VStack(spacing: 12) {
+            switch deviceScan.phase {
+            case .scanningFolder(let name):
+                progressRow(text: "Scanning \(name)…")
+            case .scanningPhotos(let done, let total):
+                progressRow(text: "Scanning photos — \(done) of \(total)",
+                            fraction: total > 0 ? Double(done) / Double(total) : nil)
+            case .finished where vm.hasScanned:
+                reviewFindingsButton
+            case .idle, .finished:
+                Button {
+                    // Same button, two meanings, decided by whether a scan is POSSIBLE
+                    // rather than by whether one has happened. Nothing to scan ⇒ set up;
+                    // otherwise ⇒ scan. Home therefore never shows a dead control.
+                    if DeviceScanCoordinator.hasAnySource(settings: settings) {
+                        Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
+                                                              settings: settings,
+                                                              insightsStore: insightsStore) }
+                    } else {
+                        showingDeviceSetup = true
+                    }
+                } label: {
+                    Label("Scan My Device", systemImage: "shield.lefthalf.filled")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("ScanMyDevice")
+            }
+
+            // What the button will actually cover, so "Scan My Device" is not a promise
+            // the platform cannot keep. iOS can never reach the whole filesystem, so
+            // saying which sources are in scope is the honest version of the claim.
+            //
+            // ALWAYS a button, not only when a source is missing. Gating it on
+            // `isMissingASource` left a second dead end: with both Photos and a folder
+            // granted there was no route to setup at all until after a scan had run, so
+            // changing which folder is scanned meant sitting through a full scan first.
+            // The line already names what is covered; making it the way to change that is
+            // the obvious affordance.
+            Button { showingDeviceSetup = true } label: {
+                Text(deviceScanCoverage)
+                    .font(.caption)
+                    .foregroundStyle(isMissingASource ? Color.accentColor : .secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityIdentifier("DeviceScanCoverage")
+
+            if let blocked = deviceScan.blockedMessage {
+                Text(blocked)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding()
+        .background(Color.ferretCardBackground, in: RoundedRectangle(cornerRadius: 14))
+        .sheet(isPresented: $showingDeviceSetup) {
+            DeviceScanSetupView(settings: settings,
+                                onFolderGranted: { url in
+                                    // Persist immediately: the whole point of setup is
+                                    // that the user never picks this folder again.
+                                    settings.saveBookmark(for: url)
+                                },
+                                onStart: {
+                                    Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
+                                                                          settings: settings,
+                                                                          insightsStore: insightsStore) }
+                                })
+        }
+    }
+
+    /// Progress plus a way out. A determinate bar when the total is known (photos),
+    /// a spinner when it is not (the folder walk reports no total).
+    ///
+    /// The Stop button is not optional polish: a photo pass over 200 images runs long
+    /// enough that a progress bar with no exit is what makes someone force-quit the app.
+    /// Partial findings are kept — see DeviceScanCoordinator.cancel.
+    /// The way OUT of a finished scan.
+    ///
+    /// This was the gap: the coordinator scanned and recorded, and Home then showed a
+    /// dial with no route to the findings — so "Scan My Device" answered the question
+    /// and hid the answer. `.openDashboard` is an intent the Scan tab already honours,
+    /// so this reuses the same route the dials' "See scan" uses rather than inventing
+    /// navigation.
+    @ViewBuilder
+    private var reviewFindingsButton: some View {
+        VStack(spacing: 10) {
+            Button {
+                scanIntent = .openDashboard
+                selectedTab = .scan
+            } label: {
+                Label(reviewLabel, systemImage: "list.bullet.rectangle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("ReviewFindings")
+
+            if let summary = reviewSummary {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            // Photos the scan could not read. Amber, not grey: this is the difference
+            // between "your photos are clean" and "we never saw your photos", and only
+            // one of those is reassuring.
+            if let caveat = deviceScan.photoOutcome?.caveat {
+                // A BUTTON, not a Text. It used to read "Tap Scan My Device to set it up"
+                // while that button was not on screen — after a scan the card shows
+                // Review/Scan again, so the instruction pointed at nothing. Telling
+                // someone to press a control that does not exist is worse than saying
+                // nothing, because they conclude the app is broken rather than that a
+                // permission is missing.
+                Button {
+                    showingDeviceSetup = true
+                } label: {
+                    Text(caveat)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
+                .accessibilityIdentifier("PhotoScanCaveat")
+            }
+
+            HStack(spacing: 18) {
+                Button("Scan again") {
+                    Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
+                                                          settings: settings,
+                                                          insightsStore: insightsStore) }
+                }
+                // The finished state previously offered Review + Scan again and NOTHING
+                // else, so there was no way to add a folder or allow Photos short of
+                // force-quitting the app — the setup sheet was only reachable from the
+                // pre-first-scan button. Reported as "no way to click scan my device
+                // unless I completely close the app", which is exactly right.
+                Button("Change what's scanned") { showingDeviceSetup = true }
+                    .accessibilityIdentifier("ChangeWhatsScanned")
+            }
+            .font(.subheadline)
+        }
+    }
+
+    /// The button says what it DOES: open the results, all of them.
+    ///
+    /// It used to read "Review 5 high-risk files" while opening the unfiltered dashboard
+    /// — a label promising a filtered view the tap did not deliver. Two ways to fix that;
+    /// this is the one that does not trap the user. Opening filtered to high-risk would
+    /// have matched the words, but after a device scan the thing people want is the whole
+    /// picture, and landing in a filtered view without having asked for a filter is its
+    /// own kind of lie (a medium finding you never saw is not reassuring).
+    ///
+    /// The high-risk count did not disappear — it moved to `reviewSummary` below, where
+    /// it is information rather than a promise about where the button goes.
+    private var reviewLabel: String {
+        vm.totalFindings > 0 ? "Review \(pluralized(vm.totalFindings, "finding"))" : "Review Results"
+    }
+
+    /// The urgency signal, stated as fact rather than as a destination.
+    private var reviewSummary: String? {
+        var parts: [String] = []
+        if let o = deviceScan.photoOutcome, o.attempted, o.requested > 0 {
+            parts.append("\(o.read) of \(o.requested) photos read")
+        }
+        if vm.filesWithHigh > 0 { parts.append("\(pluralized(vm.filesWithHigh, "high-risk file"))") }
+        if vm.filesNotFullyExamined > 0 {
+            parts.append("\(pluralized(vm.filesNotFullyExamined, "file")) not fully examined")
+        }
+        if vm.filesVerifiedClean > 0 { parts.append("\(vm.filesVerifiedClean) clean") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func progressRow(text: String, fraction: Double? = nil) -> some View {
+        VStack(spacing: 10) {
+            if let fraction {
+                ProgressView(value: fraction) { Text(text).font(.subheadline) }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(text).font(.subheadline)
+                }
+            }
+            Button(role: .cancel) {
+                deviceScan.cancel(vm: vm, photos: photoScanner)
+            } label: {
+                Text("Stop").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("StopDeviceScan")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+    }
+
+    /// Plain-language scope. Deliberately names what is NOT covered when nothing is set
+    /// up, rather than leaving the button to imply the whole device.
+    /// True when at least one source is unavailable, so the coverage line should offer
+    /// setup rather than merely describe the gap.
+    private var isMissingASource: Bool {
+        !PhotoLibraryAccess.current.canScan || settings.resolveBookmark() == nil
+    }
+
+    private var deviceScanCoverage: String {
+        let photos = PhotoLibraryAccess.current.canScan
+        let files = settings.resolveBookmark() != nil
+
+        // Deliberately NOT the folder's lastPathComponent. iOS names picked containers
+        // things like "File Provider Storage", so the old copy read
+        // "Covers all photos · File Provider Storage" — a system implementation detail
+        // shown to someone who just wanted to know if their phone was clean.
+        //
+        // Each half also says what is MISSING when only one is set up, because a user
+        // who allowed Photos and skipped folders should not read "Covers your photos" as
+        // "covers your device".
+        switch (photos, files) {
+        case (true, true):
+            return "Covers \(photoScope) and your files."
+        case (true, false):
+            return "Covers \(photoScope). Add a folder to include files."
+        case (false, true):
+            return "Covers your files. Allow Photos to include screenshots."
+        case (false, false):
+            return "Nothing set up yet — tap to choose what to scan."
+        }
+    }
+
+    /// "all your photos" vs "your 200 most recent photos" — the bound is part of the
+    /// claim, so a bounded scan never reads as a complete one.
+    private var photoScope: String {
+        let limit = settings.photoScanLimit
+        return limit == PhotoLibraryAccess.scanAllLimit
+            ? "all your photos"
+            : "your \(limit) most recent photos"
+    }
+#endif
+
     // MARK: - Launch pad
 
     /// Whether to offer the "Scan Something" tiles.
@@ -209,8 +487,11 @@ struct HomeView: View {
     /// somewhere already one click away. They stay for a first run, when Home is
     /// otherwise an empty set of dials and the user needs a way in.
     ///
-    /// On iOS they are the PRIMARY affordance — there is no persistent sidebar, so
-    /// they always show.
+    /// macOS ONLY. On iOS this is now always false — Home has a single automatic
+    /// "Scan My Device" button and the Scan tab owns the two manual actions, so the tiles
+    /// were a third and fourth control that also said "scan". The macOS window keeps them
+    /// because they sit beside a persistent sidebar, where they read as first-run
+    /// onboarding rather than as competing primary actions.
     private var showLaunchPad: Bool {
         #if os(macOS)
         #if DEBUG
@@ -218,13 +499,38 @@ struct HomeView: View {
         #endif
         return !hasHistory
         #else
-        return true
+        // GONE from iOS Home. Demoting them was not enough: Home then had a big "Scan My
+        // Device" AND two tiles that also said "scan", and the Scan tab had a third scan
+        // button — three controls that sound identical to someone who does not know the
+        // app's internals.
+        //
+        // The split is now Home = AUTOMATIC (one button), Scan tab = MANUAL (pick a
+        // folder, pick photos, browse the results). Nothing was lost: the Scan tab
+        // already owned both actions, and they are now visible in its toolbar rather than
+        // buried in an overflow menu.
+        return false
+        #endif
+    }
+
+    /// On iOS "Scan Something" competed with "Scan My Device" for the same job, so it
+    /// says what it is FOR instead: the case the automatic scan cannot cover. macOS has
+    /// no device-scan button, so these tiles are still onboarding there and keep the
+    /// original wording.
+    private var launchPadTitle: String {
+        #if os(iOS)
+        return "Scan Something Specific"
+        #else
+        return "Scan Something"
         #endif
     }
 
     private var launchPad: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Scan Something")
+            // A computed string, NOT a #if around the Text: the conditional would sit
+            // between the view and `.padding` below and orphan the modifier
+            // ("instance member 'padding' cannot be used on type 'View'"). Same trap as
+            // the macOS caption chain.
+            Text(launchPadTitle)
                 .font(.headline)
                 .padding(.horizontal, 4)
             HStack(spacing: 12) {

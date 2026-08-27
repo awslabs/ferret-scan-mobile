@@ -61,6 +61,25 @@ final class ScanViewModel: ObservableObject {
     /// True once a scan-for-contents pass has run over the current folder.
     var hasScanned: Bool { !findingsByPath.isEmpty }
 
+    /// Offer the remembered folder rather than dumping its contents?
+    ///
+    /// Lives here, not in the view, so the rule is testable — it is the condition that
+    /// decides whether the Scan tab opens on a directory the user never chose.
+    ///
+    /// Every clause matters: a folder picked in THIS session must still show its listing
+    /// (that is the pick → review → scan flow), findings must keep it (results are the
+    /// thing the user asked for), and an in-flight scan must not be interrupted by the
+    /// launcher appearing over its progress.
+    var shouldOfferRestoredFolder: Bool {
+        folderWasRestored && !hasScanned && !isScanning && !isDetecting
+    }
+
+    /// The loaded folder came from a saved bookmark, not from a pick in this session.
+    ///
+    /// Cleared as soon as a scan produces results, because at that point the listing is
+    /// evidence rather than an unrequested directory dump.
+    @Published var folderWasRestored = false
+
     /// Stable AI-verdict key for a finding in a given file.
     func aiKey(path: String, finding: Finding) -> String { finding.qualifiedID(inFileAt: path) }
 
@@ -167,6 +186,58 @@ final class ScanViewModel: ObservableObject {
     var folderName: String { folder?.lastPathComponent.displaySafe ?? "No folder selected" }
     var hasFolder: Bool { folder != nil }
 
+    // MARK: - What the loaded results actually cover
+    //
+    // The results list is SHARED: Home's device scan, "Scan a Folder" and "Scan Photos"
+    // all load into this one view model. It was described as a folder regardless, so a
+    // device scan covering a folder AND the camera roll announced only the folder — the
+    // photos silently absent from the description of a scan they were half of.
+    //
+    // Derived from the loaded rows rather than from `folder`, because for a photos-only
+    // scan `folder` is a SYNTHETIC path ("/Photos") invented to fill this slot. Counting
+    // rows is true in every case, including the mixed one that has no honest folder name.
+
+    /// Results that came ONLY from the photo library, so `folder` is the synthetic
+    /// "/Photos" path rather than anywhere on disk.
+    var isPhotoOnlyResults: Bool {
+        !documents.isEmpty && documents.allSatisfy { $0.path.hasPrefix("photo:") }
+    }
+
+    /// Camera-roll rows, findings-bearing and clean alike (both use the `photo:` prefix).
+    var photoResultCount: Int { documents.filter { $0.path.hasPrefix("photo:") }.count }
+
+    /// Rows that came from the filesystem.
+    var fileResultCount: Int { documents.count - photoResultCount }
+
+    /// Icon for the loaded results: a folder only when it really was just a folder.
+    var resultsSourceIcon: String {
+        if photoResultCount > 0 && fileResultCount > 0 { return "square.stack.3d.up.fill" }
+        if photoResultCount > 0 { return "photo.fill" }
+        return "folder.fill"
+    }
+
+    /// Headline naming the source(s). Never claims a folder name for photos.
+    var resultsSourceTitle: String {
+        if photoResultCount > 0 && fileResultCount > 0 { return "\(folderName) + Photos" }
+        if photoResultCount > 0 { return "Photos" }
+        return folderName
+    }
+
+    /// "21 files · 32 photos" — both halves visible when both were scanned, so a mixed
+    /// scan cannot read as a file-only one.
+    var resultsSourceDetail: String {
+        var parts: [String] = []
+        if fileResultCount > 0 { parts.append(pluralized(fileResultCount, "file")) }
+        if photoResultCount > 0 { parts.append(pluralized(photoResultCount, "photo")) }
+        // `documents.count`, NOT `totalFiles`. Those differ — `totalFiles` is the engine's
+        // found count and includes skipped files — and the dashboard's "Files Scanned"
+        // tile, the search prompt and the scan button all use `documents.count`. One
+        // displayed definition of "how many files", or the same scan reports two numbers
+        // on two screens.
+        if parts.isEmpty { parts.append(pluralized(documents.count, "file")) }
+        return parts.joined(separator: " · ")
+    }
+
     /// Remove every scratch copy this app has materialized (the `scan-<UUID>`
     /// directories under the temp dir). Materialized plaintext is deleted per file
     /// as each scan finishes, so this is a defense-in-depth sweep for anything a
@@ -256,7 +327,17 @@ final class ScanViewModel: ObservableObject {
     /// cheap when nothing is revealed (maskValues is a no-op then).
     func maskAllRevealed() {
         for path in findingsByPath.keys { maskValues(for: path) }
+        // Also clear the PHOTO reveal cache. `maskValues` only re-masks the copies in
+        // findingsByPath; the raw OCR values a photo reveal produced live inside the
+        // PhotoOCRScanner that installed `photoRevealProvider`, which this object has no
+        // other handle on. Without this, re-masking left the raw values recoverable for as
+        // long as that scanner was alive.
+        photoRemaskHandler?()
     }
+
+    /// Installed alongside `photoRevealProvider` so re-masking can reach the scanner's own
+    /// cache of revealed values. Set to nil when no photo source is loaded.
+    var photoRemaskHandler: (() -> Void)?
 
     deinit {
         // LifecycleToken.cancel() is thread-safe, so it's fine from a
@@ -301,11 +382,19 @@ final class ScanViewModel: ObservableObject {
     /// delete, or the reveal round-trip) reuse the same options.
     private(set) var checks: [String] = []
     private(set) var includeHidden: Bool = false
-    var hideLowConfidence: Bool = false
+    /// How much to report; see `FindingSensitivity`. Replaces a hide-low Bool.
+    var sensitivity: FindingSensitivity = .highOnly
 
     /// Record a newly picked folder and kick off a scan.
-    func selectFolder(_ url: URL?) {
+    /// - Parameter restored: true when the app re-opened a REMEMBERED folder rather than
+    ///   the user picking one. Both enumerate identically, but they must not LOOK the
+    ///   same: a restored folder presented its whole file listing on launch, so the tab
+    ///   opened on a directory the user had not chosen in this session, above a button
+    ///   offering to scan files they never asked about. Tracked here rather than in the
+    ///   view because the view cannot tell the two apart after the fact.
+    func selectFolder(_ url: URL?, restored: Bool = false) {
         guard let url else { return }
+        folderWasRestored = restored
         folder = url
         documents = []
         findingsByPath = [:]
@@ -318,11 +407,11 @@ final class ScanViewModel: ObservableObject {
 
     /// Apply the latest settings before a scan.
     func applySettings(recursive: Bool, includeHidden: Bool, checks: [String],
-                       hideLowConfidence: Bool, allDetectorsDisabled: Bool = false) {
+                       sensitivity: FindingSensitivity, allDetectorsDisabled: Bool = false) {
         self.recursive = recursive
         self.includeHidden = includeHidden
         self.checks = checks
-        self.hideLowConfidence = hideLowConfidence
+        self.sensitivity = sensitivity
         self.allDetectorsDisabled = allDetectorsDisabled
     }
 
@@ -357,6 +446,12 @@ final class ScanViewModel: ObservableObject {
     /// settings change so the whole pipeline reflects the new options).
     func scan(thenScanContents: Bool = false) {
         guard let folder else { return }
+        // Photo results have no folder to re-find. `folder` is a synthetic "/Photos" URL
+        // invented so the results header had something to name, so enumerating it returns
+        // nothing, empties `documents`, and can raise "Couldn't read that folder" — losing
+        // the photo findings the user just produced. Reachable in one tap from Home's
+        // Settings dismiss and the Scan tab's "Refresh file list".
+        guard !isPhotoOnlyResults else { return }
         // Re-entrancy guard: ignore a new find while one is already running, so
         // overlapping passes can't interleave writes to documents/counts.
         guard !isScanning else { return }
@@ -403,6 +498,9 @@ final class ScanViewModel: ObservableObject {
     /// `findingsByPath`. Runs off the main actor so the UI stays responsive.
     func scanContents() {
         guard let folder, !documents.isEmpty else { return }
+        // Nothing on disk to scan (a photos-only result set): the engine has no work, and
+        // running the pipeline would only clear findingsByPath. Leave the results alone.
+        guard !isPhotoOnlyResults else { return }
         // Refuse to scan when every detector is disabled — otherwise the engine
         // reads the empty checks list as "run all" and reports a misleading verdict.
         guard guardDetectorsEnabled() else { return }
@@ -411,7 +509,17 @@ final class ScanViewModel: ObservableObject {
         guard !isDetecting else { return }
         isDetecting = true
         detectProgress = 0
-        findingsByPath = [:]
+        // Photo rows are NOT scannable: `photo:<hash>` is a content-derived key, not a file.
+        // Feeding them to the engine made scanMaterializedStrict fail, and the fallback
+        // returned a 0-finding row carrying a read error — so every re-scan entry point
+        // (Settings dismiss, the results-bar Rescan, a Home settings change) silently
+        // replaced real camera-roll findings with error rows, and ScanCompletion then
+        // recorded the emptied set to Insights.
+        //
+        // Captured BEFORE the wipe below. Reading it after produced an always-empty set,
+        // i.e. a fix that changed nothing — which is what the regression test caught.
+        let preservedPhotos = findingsByPath.filter { $0.key.hasPrefix("photo:") }
+        findingsByPath = preservedPhotos
         filesFailedToScan = 0
         // Results are being replaced — drop any AI overlays from the previous scan
         // so a stale verdict can't re-key onto a new finding that happens to share a
@@ -419,9 +527,9 @@ final class ScanViewModel: ObservableObject {
         aiVerdicts = [:]
         aiUnchecked = []
 
-        let paths = documents.map(\.path)
+        let paths = documents.map(\.path).filter { !$0.hasPrefix("photo:") }
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         let total = paths.count
         let scanStart = Date()
         let docExts = documents.map(\.ext)   // for coarse file-type presence telemetry
@@ -429,7 +537,7 @@ final class ScanViewModel: ObservableObject {
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
 
-            var collected: [String: FileFindings] = [:]
+            var collected: [String: FileFindings] = preservedPhotos
             var done = 0
             // Scan one file at a time: materialize (download) the file to a local
             // copy first — File Provider / iCloud items may be placeholders whose
@@ -447,11 +555,11 @@ final class ScanViewModel: ObservableObject {
                 }.value
                 switch outcome {
                 case .scanned(let r0):
-                    let r = FileFindings(path: path, name: path.displaySafeFileName,
-                                         findingCount: r0.findingCount, high: r0.high, medium: r0.medium,
-                                         low: r0.low, incomplete: r0.incomplete, error: r0.error,
-                                         findings: r0.findings)
-                    collected[path] = hideLow ? r.filteringLowConfidence() : r
+                    // relabelled(), not a memberwise rebuild: the rebuild here dropped
+                    // incompleteReason and notExamined, so the partial-scan reason never
+                    // reached the file detail even though the facade forwarded it.
+                    let r = r0.relabelled(path: path, name: path.displaySafeFileName)
+                    collected[path] = r.filtering(sensitivity: sensitivity)
                 case .unreadable:
                     // FAIL LOUD: a file we could not read/scan must NOT be silently
                     // dropped (which would count it as clean). Record it as skipped
@@ -462,7 +570,7 @@ final class ScanViewModel: ObservableObject {
                         ext: ext, size: 0, sizeHuman: "", reason: "Could not be read"))
                 }
                 done += 1
-                self.detectProgress = Double(done) / Double(total)
+                self.detectProgress = total > 0 ? Double(done) / Double(total) : 1
                 self.findingsByPath = collected
             }
             // Fail loud: surface files that couldn't be read as skipped + a partial-
@@ -509,11 +617,42 @@ final class ScanViewModel: ObservableObject {
     /// Re-materializes just this one file, scans it with `showMatch`, and deletes
     /// the copy immediately after (`scanMaterialized`'s `defer { m.cleanup() }`),
     /// so revealed content is never left on disk — matching the per-file scan path.
+    /// Supplies revealed findings for a `photo:` path, when something can.
+    ///
+    /// Photos and files reveal by completely different mechanisms — a file is
+    /// re-materialized from disk, a photo is re-scanned from OCR text held in memory by
+    /// the PhotoOCRScanner — and only that scanner can do the second one. Rather than
+    /// teach this view model about photos (it has no scanner, and shouldn't own one), the
+    /// capability is injected by whoever has both: the device scan on Home.
+    ///
+    /// nil means "no photo reveal available here", which is the correct state for the
+    /// plain folder-scan tab. The UI asks `canRevealPhotos` and keeps such rows masked
+    /// rather than offering an eye that would do nothing.
+    var photoRevealProvider: ((String) async -> [Finding]?)?
+
+    /// Whether photo findings in this result set can be unmasked.
+    var canRevealPhotos: Bool { photoRevealProvider != nil }
+
     func revealValues(for path: String) {
+        // Photo findings never had a revealable route in the results list — the view
+        // hard-refused a `photo:` path and told the user to "open this photo from the
+        // photo scan", which a device scan gives them no way to do. With a provider
+        // present they now unmask in place, so ONE results list covers both sources.
+        if path.hasPrefix("photo:"), let provider = photoRevealProvider {
+            Task {
+                guard let revealed = await provider(path) else { return }
+                guard self.sceneActive else { return }   // same late-reveal rule as files
+                guard let current = self.findingsByPath[path] else { return }
+                // withFindings, not a hand-rebuild: this site carried incompleteReason but
+                // dropped notExamined, so revealing a photo erased its coverage disclosure.
+                self.findingsByPath[path] = current.withFindings(revealed)
+            }
+            return
+        }
         guard let folder else { return }
         Telemetry.send(.revealUsed)   // event only — never what was revealed
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         Task {
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
@@ -527,10 +666,10 @@ final class ScanViewModel: ObservableObject {
             guard self.sceneActive else { return }
             if let r0 = scanned {
                 // Key by the original path (scan ran on a local copy).
-                let r = FileFindings(path: path, name: r0.name, findingCount: r0.findingCount,
-                                     high: r0.high, medium: r0.medium, low: r0.low,
-                                     incomplete: r0.incomplete, error: r0.error, findings: r0.findings)
-                self.findingsByPath[path] = hideLow ? r.filteringLowConfidence() : r
+                // Same fix as the scan path: a reveal must not strip the coverage
+                // caveat off a file that has one.
+                let r = r0.relabelled(path: path, name: r0.name)
+                self.findingsByPath[path] = r.filtering(sensitivity: sensitivity)
             }
         }
     }
@@ -700,10 +839,11 @@ final class ScanViewModel: ObservableObject {
                     matchText: "", rationale: f.rationale, verdict: f.verdict,
                     ordinal: f.ordinal)
         }
-        findingsByPath[path] = FileFindings(
-            path: current.path, name: current.name, findingCount: current.findingCount,
-            high: current.high, medium: current.medium, low: current.low,
-            incomplete: current.incomplete, error: current.error, findings: remasked)
+        // `withFindings` rather than a hand-rolled rebuild: this site used to drop both
+        // incompleteReason and notExamined, and re-masking runs on the most common exits
+        // (hide, disappear, backgrounding, maskAllRevealed) — so a file's coverage cause was
+        // destroyed just by leaving its detail screen, and stayed gone until the next scan.
+        findingsByPath[path] = current.withFindings(remasked)
     }
 
     /// Load results from a non-folder scan (e.g. Photo OCR) so the dashboard and
@@ -712,21 +852,114 @@ final class ScanViewModel: ObservableObject {
     /// sources actually read (e.g. photos with readable text) — pass it so the
     /// dashboard's "Files Scanned" and "Clean Files" counts are correct; if fewer
     /// results than that were passed, the remainder are treated as clean.
-    func loadExternalResults(sourceName: String, results: [FileFindings], totalScanned: Int? = nil) {
+    /// Merge non-folder results into what is already loaded, instead of replacing it.
+    ///
+    /// The device scan reads two sources — granted folders and the photo library — and
+    /// the user asked one question, so they get one answer. `loadExternalResults`
+    /// REPLACES state (correct for "Scan Photos", which is its own scan), so a combined
+    /// pass needs this.
+    ///
+    /// Deliberately additive and idempotent per path: re-merging the same source
+    /// overwrites its own entries rather than double-counting, because `findingsByPath`
+    /// is keyed by path and photo paths are content-derived (`photo:<hash>`) — the same
+    /// image scanned twice lands on the same key.
+    /// `cleanNames` names the sources that were read and found clean. Without them the
+    /// padding rows were anonymous ("Clean photos", repeated), which told the user nothing
+    /// about WHICH photos were cleared — the one thing that makes a clean result
+    /// trustworthy rather than a shrug.
+    func appendExternalResults(sourceName: String, results: [FileFindings],
+                               totalScanned: Int? = nil, cleanNames: [String] = [],
+                               scannedAt: FindingSensitivity? = nil) {
+        // Merged results are a MIX of sources; the level still has to describe what the
+        // clean claim may say, so record the external scanner's level here too.
+        if let scannedAt { sensitivity = scannedAt }
+        // `!isPhotoOnlyResults` matters as much as `hasFolder`. After a photos-only device
+        // scan, `folder` is the synthetic "/Photos" — so `hasFolder` is true and a SECOND
+        // photos-only scan took the merge path and merged the library into its own stale
+        // results: findings from photos since deleted survived, and the clean-padding rows
+        // accumulated, inflating "files scanned" on every re-run. There is no folder result
+        // to preserve in that state, so a fresh photo scan replaces rather than merges.
+        guard hasFolder, !isPhotoOnlyResults else {
+            // Nothing to merge WITH — this is just a plain external load, and reusing it
+            // keeps the padding logic in one place.
+            loadExternalResults(sourceName: sourceName, results: results,
+                                totalScanned: totalScanned, cleanNames: cleanNames,
+                                scannedAt: scannedAt)
+            return
+        }
+        // Drop the PREVIOUS photo rows first. A photo scan re-reads the library wholesale,
+        // so its results supersede the last photo scan's — while the FOLDER rows beside them
+        // must survive, which is the whole point of merging rather than loading.
+        //
+        // Without this, re-running a device scan accumulated clean-padding rows
+        // (`photo:clean:<n>`, keyed by INDEX rather than content) so "files scanned" grew on
+        // every run, and findings for photos since deleted stayed forever. The findings rows
+        // are content-keyed so they deduped by luck; the padding rows did not, which is why
+        // asserting only on `totalFindings` never caught this.
+        var docs = documents.filter { !$0.path.hasPrefix("photo:") }
+        var byPath = findingsByPath.filter { !$0.key.hasPrefix("photo:") }
+        for r in results {
+            if byPath[r.path] == nil {
+                docs.append(FoundDocument(path: r.path, name: r.name, ext: "", size: 0, sizeHuman: ""))
+            }
+            byPath[r.path] = r
+        }
+        // Same padding rationale as loadExternalResults: sources that were read and
+        // found nothing must still be counted, or "scanned" under-reports and the
+        // clean tier loses the photos it legitimately cleared.
+        let scanned = max(totalScanned ?? results.count, results.count)
+        if scanned > results.count {
+            let existing = docs.filter { $0.path.hasPrefix("photo:clean:") }.count
+            for i in existing..<(existing + scanned - results.count) {
+                // `photo:clean:` so these rows get the photo icon and the reveal gating
+                // that every other photo row gets, rather than looking like documents.
+                let path = "photo:clean:\(i)"
+                guard byPath[path] == nil else { continue }
+                // The real label when we have one. cleanNames is ordered as the scan read
+                // them, so index i lines up; the fallback only fires if a caller does not
+                // supply names.
+                let name = i < cleanNames.count ? cleanNames[i] : "Clean \(sourceName.lowercased())"
+                docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
+                byPath[path] = FileFindings(path: path, name: name,
+                                            findingCount: 0, high: 0, medium: 0, low: 0,
+                                            incomplete: false, error: "", findings: [])
+            }
+        }
+        documents = docs
+        findingsByPath = byPath
+        totalFiles = docs.count
+    }
+
+    /// - Parameter scannedAt: the level the EXTERNAL scanner ran at.
+    ///
+    ///   Required because the results bar and the file detail both read `vm.sensitivity` to
+    ///   decide what a zero-findings result may claim. This path never set it, so after a
+    ///   photo scan the claim described whatever level the last FOLDER scan used — wrong in
+    ///   either direction if the user changed the setting in between.
+    func loadExternalResults(sourceName: String, results: [FileFindings],
+                            totalScanned: Int? = nil, cleanNames: [String] = [],
+                            scannedAt: FindingSensitivity? = nil) {
+        if let scannedAt { sensitivity = scannedAt }
         folder = URL(fileURLWithPath: "/\(sourceName)")   // synthetic label only
+        // The user just scanned something deliberately, so the remembered-folder offer is
+        // no longer what this tab should be showing.
+        folderWasRestored = false
         var docs = results.map {
             FoundDocument(path: $0.path, name: $0.name, ext: "", size: 0, sizeHuman: "")
         }
         var byPath: [String: FileFindings] = [:]
         for r in results { byPath[r.path] = r }
-        // Pad with clean placeholders so documents.count == totalScanned and the
-        // dashboard's clean-file math (documents.count - filesWithHits) is right.
+        // Pad with genuinely-clean placeholders so documents.count == totalScanned and
+        // the dashboard's "N scanned / N clean" counts reflect every photo read, not
+        // just the ones with findings. (They are clean by construction — no findings,
+        // no error, not incomplete — so filesVerifiedClean counts them correctly.)
         let scanned = max(totalScanned ?? results.count, results.count)
         if scanned > results.count {
             for i in 0..<(scanned - results.count) {
                 let path = "photo:clean:\(i)"
-                docs.append(FoundDocument(path: path, name: "Clean photo", ext: "", size: 0, sizeHuman: ""))
-                byPath[path] = FileFindings(path: path, name: "Clean photo", findingCount: 0,
+                let name = i < cleanNames.count ? cleanNames[i] : "Clean photo"
+                docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
+                byPath[path] = FileFindings(path: path, name: name, findingCount: 0,
                                             high: 0, medium: 0, low: 0, incomplete: false,
                                             error: "", findings: [])
             }

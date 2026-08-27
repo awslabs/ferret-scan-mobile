@@ -96,7 +96,7 @@ struct MacRootView: View {
         // (never arming the dashboard auto-open). SPEC §5 divergence register.
         .onChange(of: settings.recursive) { _ in scheduleSilentRescan() }
         .onChange(of: settings.includeHidden) { _ in scheduleSilentRescan() }
-        .onChange(of: settings.hideLowConfidence) { _ in scheduleSilentRescan() }
+        .onChange(of: settings.sensitivity) { _ in scheduleSilentRescan() }
         .onChange(of: settings.disabledChecks) { _ in scheduleSilentRescan() }
         // Post-scan side effects — the Mac home of ContentView's
         // onChange(vm.isDetecting) block, kept behavior-identical.
@@ -212,7 +212,7 @@ struct MacRootView: View {
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
                          checks: settings.enabledChecks,
-                         hideLowConfidence: settings.hideLowConfidence,
+                         sensitivity: settings.sensitivity,
                          allDetectorsDisabled: settings.allDetectorsDisabled)
     }
 

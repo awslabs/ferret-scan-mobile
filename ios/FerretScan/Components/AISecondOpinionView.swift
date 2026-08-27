@@ -69,6 +69,8 @@ struct AIDoubleCheckRow: View {
                     Spacer()
                     if isVerifying { ProgressView() }
                 }
+                // Whole row tappable — the Spacer was a dead zone.
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isVerifying)
@@ -85,6 +87,8 @@ struct AIDoubleCheckRow: View {
                         Text("Retry").font(.caption.bold()).foregroundStyle(.tint)
                         Spacer()
                     }
+                    // Whole row tappable — the trailing Spacer was a dead zone.
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

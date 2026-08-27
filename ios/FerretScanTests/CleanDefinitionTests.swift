@@ -167,3 +167,277 @@ final class CleanDefinitionTests: XCTestCase {
         XCTAssertEqual(vm.filesNotFullyExamined, 1, "but messaging still knows it was partial")
     }
 }
+
+// MARK: - Friendly type names (acronyms, and the map's coverage)
+
+extension CleanDefinitionTests {
+
+    /// "Aws Access Key" reached the dashboard: `.capitalized` lowercases an acronym's tail,
+    /// and the map had no AWS entries at all. Both halves are fixed, and the FALLBACK
+    /// matters more — the engine gains types faster than the map is updated.
+    func testAcronymsSurviveTheUnmappedFallback() {
+        XCTAssertEqual(FindingTypeNames.title("AWS_ACCESS_KEY"), "AWS Access Key")
+        XCTAssertEqual(FindingTypeNames.title("AWS_SECRET_ACCESS_KEY"), "AWS Secret Key")
+        XCTAssertEqual(FindingTypeNames.title("AWS_ARN"), "AWS Resource (ARN)")
+        // An UNMAPPED acronym type must still render correctly — this is the regression
+        // guard for the next detector the engine adds.
+        XCTAssertEqual(FindingTypeNames.title("AWS_SESSION_TOKEN"), "AWS Session Token")
+        XCTAssertEqual(FindingTypeNames.title("SSH_HOST_KEY"), "SSH Host Key")
+        XCTAssertEqual(FindingTypeNames.title("GPS_ALTITUDE"), "GPS Altitude")
+        XCTAssertFalse(FindingTypeNames.title("AWS_SESSION_TOKEN").contains("Aws"),
+                       "the capitalized-acronym bug is back")
+    }
+
+    /// Ordinary words must still be title-cased, not shouted.
+    func testNonAcronymTypesAreStillTitleCased() {
+        XCTAssertEqual(FindingTypeNames.title("PERSON_NAME"), "Person Name")
+        XCTAssertEqual(FindingTypeNames.title("SOME_NEW_THING"), "Some New Thing")
+    }
+
+    /// The card brands the CREDIT_CARD validator emits were all unmapped, so the dashboard
+    /// showed a bare "Visa" row with no indication it was a card number.
+    func testCardBrandsAreNamed() {
+        XCTAssertEqual(FindingTypeNames.title("VISA"), "Visa Card")
+        XCTAssertEqual(FindingTypeNames.title("MASTERCARD"), "Mastercard")
+        XCTAssertEqual(FindingTypeNames.title("AMERICAN_EXPRESS"), "American Express")
+        XCTAssertEqual(FindingTypeNames.title("JCB"), "JCB Card")
+    }
+}
+
+// MARK: - One displayed definition of "how many files"
+
+@MainActor
+final class FileCountConsistencyTests: XCTestCase {
+
+    /// The dashboard tile, the search prompt and the results header must agree. They read
+    /// `documents.count`; the header's fallback read `totalFiles`, which is the engine's
+    /// found count and INCLUDES skipped files — so one scan could report two numbers.
+    func testHeaderCountMatchesTheDashboardTileCount() {
+        let vm = ScanViewModel()
+        vm.documents = (1...7).map {
+            FoundDocument(path: "/tmp/f/\($0).txt", name: "\($0).txt", ext: ".txt",
+                          size: 1, sizeHuman: "1 B")
+        }
+        vm.totalFiles = 10          // engine found 10, listed 7, skipped 3
+        vm.skipped = 3
+        XCTAssertTrue(vm.resultsSourceDetail.contains("7 files"),
+                      "header must report the same 7 files the dashboard tile shows, got "
+                      + "“\(vm.resultsSourceDetail)”")
+    }
+
+    /// The FALLBACK branch specifically.
+    ///
+    /// The test above cannot reach it: with documents loaded, the per-source parts are
+    /// non-empty so the fallback never runs — it passed whether the fallback read
+    /// `documents.count` or `totalFiles`, which a mutation run exposed. The divergence is
+    /// only observable when nothing is listed but the engine still found files.
+    func testEmptyResultsReportZeroRatherThanTheEnginesFoundCount() {
+        let vm = ScanViewModel()
+        vm.documents = []
+        vm.totalFiles = 10          // found, but every one skipped/unlisted
+        vm.skipped = 10
+        XCTAssertTrue(vm.resultsSourceDetail.contains("0 file"),
+                      "with nothing listed the header must say 0, got “\(vm.resultsSourceDetail)”")
+        XCTAssertFalse(vm.resultsSourceDetail.contains("10"),
+                       "the engine's found count must not appear as the displayed file total "
+                       + "— the dashboard tile shows 0, got “\(vm.resultsSourceDetail)”")
+    }
+}
+
+// MARK: - Recent-scan identity across reinstalls
+
+final class ScanLocationKeyTests: XCTestCase {
+
+    /// The container UUID changes on reinstall, so the same folder was recorded under two
+    /// identities — nothing was "known", and every pre-existing finding was reported as
+    /// newly discovered.
+    func testSameFolderAcrossReinstallsSharesOneKey() {
+        let before = "/private/var/mobile/Containers/Data/Application/"
+            + "11111111-2222-3333-4444-555555555555/Documents/Notes"
+        let after = "/private/var/mobile/Containers/Data/Application/"
+            + "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/Documents/Notes"
+        XCTAssertEqual(InsightsStore.locationKey(forPath: before),
+                       InsightsStore.locationKey(forPath: after),
+                       "a reinstall must not make a known folder look brand new")
+    }
+
+    /// And DIFFERENT folders must stay different. Collapsing them would suppress a
+    /// new-finding alert, which is worse than the bug being fixed.
+    func testDifferentFoldersKeepDistinctKeys() {
+        let a = "/private/var/mobile/Containers/Data/Application/"
+            + "11111111-2222-3333-4444-555555555555/Documents/Notes"
+        let b = "/private/var/mobile/Containers/Data/Application/"
+            + "11111111-2222-3333-4444-555555555555/Documents/Taxes"
+        XCTAssertNotEqual(InsightsStore.locationKey(forPath: a),
+                          InsightsStore.locationKey(forPath: b),
+                          "two folders must not share a key — that hides new findings")
+    }
+
+    /// Photo scans keep their own stable identity.
+    func testPhotoScansGroupUnderPhotos() {
+        XCTAssertEqual(InsightsStore.locationKey(forPath: "photos://scan"), "Photos")
+    }
+
+    /// Two DIFFERENT folders that merely contain UUID-shaped segments must NOT collapse.
+    /// Sharing a key makes one folder's findings count as already-known for the other, which
+    /// suppresses a new-finding alert — the one direction of error that must not happen.
+    func testUnrelatedUUIDPathsDoNotCollapse() {
+        let a = "/private/var/mobile/Library/Mobile Documents/"
+            + "11111111-2222-3333-4444-555555555555/Notes"
+        let b = "/private/var/mobile/Library/Mobile Documents/"
+            + "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/Notes"
+        XCTAssertNotEqual(InsightsStore.locationKey(forPath: a),
+                          InsightsStore.locationKey(forPath: b),
+                          "a UUID outside an app-container prefix must not be normalised — "
+                          + "collapsing these would hide new findings in one of them")
+    }
+
+    /// A path with no container UUID (e.g. iCloud Drive) must pass through untouched.
+    func testStablePathsAreUnchanged() {
+        let icloud = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Bills"
+        XCTAssertEqual(InsightsStore.locationKey(forPath: icloud), icloud)
+    }
+}
+
+// MARK: - Sensitivity: the default, the filter, and the migration
+
+@MainActor
+final class FindingSensitivityTests: XCTestCase {
+
+    private func file(high: Int, medium: Int, low: Int) -> FileFindings {
+        func f(_ c: Confidence, _ i: Int) -> Finding {
+            Finding(type: "EMAIL", validator: "email", confidence: c,
+                    confidenceScore: c == .high ? 95 : c == .medium ? 60 : 20,
+                    line: i, masked: "•••", matchText: "", rationale: "",
+                    verdict: "match", ordinal: i)
+        }
+        var all: [Finding] = []
+        for i in 0..<high { all.append(f(.high, i)) }
+        for i in 0..<medium { all.append(f(.medium, 100 + i)) }
+        for i in 0..<low { all.append(f(.low, 200 + i)) }
+        return FileFindings(path: "/tmp/a.txt", name: "a.txt", findingCount: all.count,
+                            high: high, medium: medium, low: low,
+                            incomplete: false, error: "", findings: all)
+    }
+
+    func testHighOnlyKeepsOnlyHigh() {
+        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .highOnly)
+        XCTAssertEqual(out.findings.count, 2)
+        XCTAssertEqual(out.high, 2)
+        XCTAssertEqual(out.medium, 0)
+        XCTAssertEqual(out.low, 0)
+    }
+
+    func testBalancedDropsOnlyLow() {
+        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .balanced)
+        XCTAssertEqual(out.findings.count, 5)
+        XCTAssertEqual(out.medium, 3)
+        XCTAssertEqual(out.low, 0)
+    }
+
+    /// `.everything` must actually REPORT the low band. The old filter hardcoded `low: 0`
+    /// because it could only ever be called to drop lows — so a level that keeps them
+    /// would have counted zero.
+    func testEverythingKeepsAndCountsLow() {
+        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .everything)
+        XCTAssertEqual(out.findings.count, 9)
+        XCTAssertEqual(out.low, 4, "low findings kept but counted as zero")
+    }
+
+    // MARK: Migration
+
+    private func settings(_ seed: (UserDefaults) -> Void) -> ScanSettings {
+        let suite = "sensitivity-test-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: suite)!
+        seed(d)
+        return ScanSettings(defaults: d)
+    }
+
+    /// A FRESH install gets the quiet default — the whole point of the change.
+    func testFreshInstallDefaultsToHighOnly() {
+        XCTAssertEqual(settings { _ in }.sensitivity, .highOnly)
+    }
+
+    /// An EXISTING user must keep seeing what they saw. Silently dropping the medium band
+    /// from someone's scans would hide findings already shown to them, which is the one
+    /// thing a scanner must not do quietly.
+    func testExistingUserWithLowsShownKeepsSeeingEverything() {
+        let s = settings { $0.set(false, forKey: ScanSettings.Keys.hideLow) }
+        XCTAssertEqual(s.sensitivity, .everything,
+                       "a user who had low-confidence findings VISIBLE must not silently "
+                       + "lose the medium band too")
+    }
+
+    func testExistingUserWithLowsHiddenMigratesToBalanced() {
+        let s = settings { $0.set(true, forKey: ScanSettings.Keys.hideLow) }
+        XCTAssertEqual(s.sensitivity, .balanced)
+    }
+
+    /// An explicitly stored level always wins over the legacy toggle.
+    func testStoredLevelWinsOverLegacyToggle() {
+        let s = settings {
+            $0.set(true, forKey: ScanSettings.Keys.hideLow)
+            $0.set(FindingSensitivity.everything.rawValue, forKey: ScanSettings.Keys.sensitivity)
+        }
+        XCTAssertEqual(s.sensitivity, .everything)
+    }
+
+    /// The exported report must name what it withheld.
+    func testCaveatNamesTheWithheldBands() {
+        let high = settings { $0.set(FindingSensitivity.highOnly.rawValue,
+                                     forKey: ScanSettings.Keys.sensitivity) }
+        XCTAssertEqual(high.coverageCaveat, "high-risk findings only",
+                       "a report withholding the medium band must say so")
+        let all = settings { $0.set(FindingSensitivity.everything.rawValue,
+                                    forKey: ScanSettings.Keys.sensitivity) }
+        XCTAssertNil(all.coverageCaveat, "nothing withheld, so no caveat")
+    }
+}
+
+// MARK: - A clean result must not overclaim
+
+final class CleanClaimHonestyTests: XCTestCase {
+
+    /// THE claim. "No sensitive data found" asserts something a narrowed scan never
+    /// checked. With high-risk-only as the new default, a folder full of medium-confidence
+    /// PII reported exactly that — the app said there was nothing there because it had
+    /// declined to look. Caught by a UI test whose seeded fixtures are medium confidence.
+    func testOnlyAFullScanMayClaimNoSensitiveData() {
+        XCTAssertEqual(FindingSensitivity.everything.cleanHeadline, "No sensitive data found")
+        XCTAssertNotEqual(FindingSensitivity.highOnly.cleanHeadline, "No sensitive data found",
+                          "a high-risk-only scan must not claim it found no sensitive data")
+        XCTAssertNotEqual(FindingSensitivity.balanced.cleanHeadline, "No sensitive data found",
+                          "a scan that skipped the low band must not claim it found nothing")
+    }
+
+    /// The narrowed levels must name what they skipped, and the full level must not invent
+    /// a caveat it does not need.
+    func testNarrowedLevelsDiscloseWhatTheySkipped() {
+        XCTAssertNil(FindingSensitivity.everything.cleanCaveat)
+        guard let high = FindingSensitivity.highOnly.cleanCaveat else {
+            return XCTFail("high-risk-only must disclose the bands it skipped")
+        }
+        XCTAssertTrue(high.localizedCaseInsensitiveContains("medium")
+                      && high.localizedCaseInsensitiveContains("low"),
+                      "must name BOTH withheld bands, got “\(high)”")
+        guard let balanced = FindingSensitivity.balanced.cleanCaveat else {
+            return XCTFail("balanced must disclose the low band")
+        }
+        XCTAssertTrue(balanced.localizedCaseInsensitiveContains("low"), "got “\(balanced)”")
+        XCTAssertFalse(balanced.localizedCaseInsensitiveContains("medium"),
+                       "balanced INCLUDES medium — it must not claim to have skipped it")
+    }
+
+    // REMOVED: testReportDefaultsToTheUnnarrowedLevel.
+    //
+    // It asserted that ReportGenerator's level defaulted to `.everything` and called that
+    // "the safe wording". It was exactly backwards — `.everything` is the ONE level whose
+    // headline is the unqualified "No sensitive data found" and whose caveat is nil — so the
+    // test pinned the hazard in place instead of guarding against it. It also passed while
+    // the macOS export never stamped the level at all, which is the bug it claimed to
+    // prevent.
+    //
+    // Not replaced with a better assertion: `ReportGenerator.items` now takes `sensitivity`
+    // as a REQUIRED parameter, so a caller cannot omit it and there is no default to get
+    // wrong. The compiler enforces what this test failed to.
+}

@@ -157,3 +157,70 @@ func zipHidingASecret(t *testing.T, secret string) []byte {
 	}
 	return buf.Bytes()
 }
+
+// TestNotExaminedIsForwardedPerFile pins the v2.4.0 coverage disclosure across the JSON
+// boundary.
+//
+// The engine gained per-file causes (upstream #391/#482) after we shipped a version that
+// had only a whole-run bool plus one prose line. This asserts the structured form reaches
+// the clients, because the UI now changes its WORDING based on the cause — a dropped field
+// would silently revert every partial scan to the generic "nothing completed" caveat,
+// including the one case where that contradicts the findings on screen.
+func TestNotExaminedIsForwardedPerFile(t *testing.T) {
+	const secret = "449-87-4100"
+	// Same measured false-clean fixture the reason test uses: a DEFLATED zip named .docx
+	// with no word/document.xml. Compression is load-bearing — stored text is recovered by
+	// the engine's raw-text fallback and the file then scans normally.
+	path := filepath.Join(t.TempDir(), "payroll.docx")
+	if err := os.WriteFile(path, zipHidingASecret(t, secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := json.Marshal(map[string]any{"paths": []string{path}, "checks": []string{"all"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Results []fileResult `json:"results"`
+		Error   string       `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(ScanDocuments(string(req))), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Error != "" {
+		t.Fatalf("scan error: %s", resp.Error)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("want 1 result, got %d", len(resp.Results))
+	}
+	r := resp.Results[0]
+	if !r.Incomplete {
+		t.Fatal("fixture no longer produces a partial scan; this test cannot cover the case")
+	}
+	if len(r.NotExamined) == 0 {
+		t.Fatal("notExamined was not forwarded — every partial scan would revert to the " +
+			"generic caveat, including the metadata case where that contradicts the findings")
+	}
+	// Assert SHAPE, not exact strings: the vocabulary is the engine's and may gain entries.
+	// What must hold is that a cause arrives, that it is one the Swift mapping handles, and
+	// that the path is per-file rather than a whole-run summary.
+	ne := r.NotExamined[0]
+	if ne.Cause == "" {
+		t.Error("cause is empty; the client cannot choose its wording")
+	}
+	known := map[string]bool{
+		"cannot read": true, "cannot parse": true,
+		"no body text (metadata still scanned)": true, "coverage cut short": true,
+		"symlink not followed": true, "file too large to scan": true,
+	}
+	if !known[ne.Cause] {
+		t.Errorf("cause %q is not handled by NotExaminedInfo.sentence in ScanModels.swift — "+
+			"add it there or it renders as the generic fallback", ne.Cause)
+	}
+	if ne.Path == "" {
+		t.Error("path is empty; per-file attribution is the point of this field")
+	}
+	if ne.Detail == "" {
+		t.Log("note: detail was empty for this cause (allowed — the client falls back to the cause)")
+	}
+}

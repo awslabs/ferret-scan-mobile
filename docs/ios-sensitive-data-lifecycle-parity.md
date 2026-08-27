@@ -58,7 +58,8 @@ session.
 - **At rest / capture:** scratch lives under `noBackupFilesDir` (excluded from backup);
   `FLAG_SECURE` is set app-wide (`MainActivity.onCreate`) so results and revealed
   values can't be screenshotted or captured in the app-switcher thumbnail.
-- **"Remember last folder"** is opt-in, default **off** — see the section below.
+- **"Remember last folder"** is opt-in. **Android: default off. iOS: default ON since the
+  one-button device scan** — see the section below for why the platforms now differ.
 
 ### iOS
 
@@ -115,7 +116,7 @@ tightened, reusing the per-file `scanMaterialized()` free function
 | Purge stale copies on launch             | ✅ `onCreate`                                 | ✅ `FerretScanApp.init`                                                                                                                 |
 | Re-mask revealed values on leave         | ✅ `maskValues` (toggle-off + back/dispose)   | ✅ `maskValues` + `maskAllRevealed` (per-entry hide; `willResignActive` observer; `FileFindingsView` & `AllFindingsView` `onDisappear`) |
 | Settings persistence content-free        | ✅                                            | ✅                                                                                                                                      |
-| No folder auto-restore by default        | ✅ opt-in "Remember last folder", default off | ✅ opt-in Remember last folder, default off                                                                                             |
+| No folder auto-restore by default        | ✅ opt-in "Remember last folder", default off | ⚠️ opt-in Remember last folder, default **ON** — deliberate iOS divergence, see below                                                    |
 | Forget folder + drop access when opt-out | ✅ clears URI + releases grant                | ✅ `forgetBookmark()` on opt-out                                                                                                        |
 | Scratch copy excluded from backup        | ✅ `noBackupFilesDir`                         | ✅ `isExcludedFromBackup` + `FileProtectionType.complete` (`FileProtection.harden`)                                                     |
 | Screen-capture / recents protection      | ✅ `FLAG_SECURE`                              | ✅ app-switcher/scenePhase blur (`obscureContent` + `privacyObscure`)                                                                   |
@@ -140,8 +141,21 @@ launches is an explicit opt-in.
 - Switching folders releases the previous folder's standing grant; turning the toggle
   **off** forgets the stored URI **and** releases the grant.
 
-**iOS (done).** The same "Remember last folder" option lives in `ScanSettings`
-(default **off**). When off, no bookmark is persisted and no auto-scan runs on launch.
+**iOS (done).** The same "Remember last folder" option lives in `ScanSettings`, but the
+default is **ON**, which is a deliberate divergence from Android.
+
+Why: iOS gives an app no way to enumerate Downloads, iCloud Drive, or anything outside its
+own container — a user-granted folder is the ONLY route in. With no persisted grant, the
+one-button "Scan My Device" flow is impossible, because every scan would begin with a
+folder picker, which is the "figure out what to scan" burden that flow exists to remove.
+Android's SAF grant survives differently, so it does not face the same tradeoff.
+
+What is preserved: the stored artifact is still a **bookmark** (a location reference, never
+file content), turning the toggle off still calls `forgetBookmark()` and releases the grant,
+and the remembered folder is now **offered rather than imposed** — the Scan tab shows a
+"Saved folder" prompt instead of silently enumerating and listing its contents on launch.
+
+When off, no bookmark is persisted and no auto-scan runs on launch.
 When on, a **bookmark** is stored
 (`URL.bookmarkData(options: .minimalBookmark)` — a URI pointer, never file content)
 and resolved on launch (`FerretScanApp` / `RootTabView`) to re-scan; the `SettingsView`

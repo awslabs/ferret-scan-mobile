@@ -42,6 +42,9 @@ struct RootTabView: View {
         .onAppear {
             // Let the folder VM keep Insights in sync when AI adjusts confidence.
             vm.insightsStore = insightsStore
+            #if DEBUG
+            if LaunchOptions.reportEverything { settings.sensitivity = .everything }
+            #endif
             // Seed a demo folder for previews/UI tests (DEBUG only), else restore
             // a remembered folder (opt-in, default off). Done here — not in a tab —
             // so it runs regardless of which tab renders first.
@@ -49,16 +52,16 @@ struct RootTabView: View {
                 vm.applySettings(recursive: settings.recursive,
                                  includeHidden: settings.includeHidden,
                                  checks: settings.enabledChecks,
-                                 hideLowConfidence: settings.hideLowConfidence,
+                                 sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                 vm.selectFolder(demo)
             } else if !vm.hasFolder, let restored = settings.resolveBookmark() {
                 vm.applySettings(recursive: settings.recursive,
                                  includeHidden: settings.includeHidden,
                                  checks: settings.enabledChecks,
-                                 hideLowConfidence: settings.hideLowConfidence,
+                                 sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
-                vm.selectFolder(restored)
+                vm.selectFolder(restored, restored: true)
             }
             consumeShortcut()
             // DEBUG launch hooks: jump straight to a tab for screenshots/UI tests.

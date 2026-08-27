@@ -13,6 +13,17 @@ import SwiftUI
 /// routes its actions to the view model keyed by that finding's `filePath`.
 struct AllFindingsView: View {
     @ObservedObject var vm: ScanViewModel
+    /// Pre-select a finding type, so the dashboard's "Findings by Type" rows land HERE
+    /// rather than on a look-alike list of their own.
+    ///
+    /// That drill-down could only show masked values — reveal lived one screen deeper — so
+    /// the type breakdown could not answer "what is this value?". Reusing this view instead
+    /// of adding a Reveal All to that list keeps ONE reveal implementation: reveal carries
+    /// privacy invariants (re-mask on background, on disappear, on sceneActive flipping,
+    /// and reveal-before-AI), and a third copy of those is where a leak would come from.
+    var initialType: String? = nil
+    /// Pushed into a host's NavigationStack rather than presented modally.
+    var embedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -33,6 +44,8 @@ struct AllFindingsView: View {
     /// findings the user actually tapped — so revealing one row never uncovers its
     /// siblings from the same file.
     @State private var revealedIDs: Set<String> = []
+    /// Guard so `initialType` seeds the chip once and a manual clear is not undone.
+    @State private var didSeedInitialType = false
     /// Rows the user has expanded, owned HERE (not inside FindingRow) so expansion
     /// survives the List restructuring when the AI section appears/disappears.
     @State private var expandedIDs: Set<String> = []
@@ -55,9 +68,17 @@ struct AllFindingsView: View {
     }
 
     /// Real-file findings currently shown in the (filtered) list — the universe
-    /// Reveal All / Hide All acts on (photo findings can't be re-materialized here).
+    /// Reveal All / Hide All acts on. Photo findings are INCLUDED when a reveal provider is
+    /// installed — the provider holds the OCR text a photo reveal re-scans — and excluded
+    /// otherwise, so the control never offers an eye that would do nothing.
     private var revealableItems: [FlatFinding] {
-        sections.flatMap(\.findings).filter { !$0.filePath.hasPrefix("photo:") }
+        sections.flatMap(\.findings).filter {
+            // Photos are revealable ONLY with a provider installed — it holds the OCR text
+            // reveal re-scans. Gating on `canRevealPhotos` rather than excluding photos
+            // outright: with a provider they unmask like any file, and without one the
+            // control must stay hidden rather than offer an eye that does nothing.
+            !$0.filePath.hasPrefix("photo:") || vm.canRevealPhotos
+        }
     }
     private var allRevealed: Bool {
         let ids = revealableItems.map(\.id)
@@ -95,8 +116,22 @@ struct AllFindingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
+        // Embedded = pushed into a host's existing NavigationStack, so it must NOT bring
+        // its own. Presenting this as a nested sheet from the Dashboard (itself a sheet)
+        // silently failed to appear — this app already has a documented case of a sheet
+        // competing for the same presentation slot and never showing. Pushing also matches
+        // every other dashboard drill-down.
+        if embedded {
+            findingsContent
+        } else {
+            NavigationStack { findingsContent }
+        }
+    }
+
+    /// Everything inside the navigation container, so it can be hosted either way.
+    @ViewBuilder
+    private var findingsContent: some View {
+        Group {
                 if flat.isEmpty {
                     emptyState
                 } else {
@@ -170,7 +205,6 @@ struct AllFindingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-        }
         // Hosted above ContentView's blur; can now reveal raw values inline.
         .privacyObscure(icon: "magnifyingglass")
         // Reveal materializes files' raw values into the shared store; drop them all
@@ -182,6 +216,14 @@ struct AllFindingsView: View {
             vm.maskAllRevealed()
             materializedPaths.removeAll()
             revealedIDs.removeAll()
+        }
+        .onAppear {
+            // Seed once: a later manual clear of the chip must stick, so this must not
+            // re-apply on every appearance.
+            if let t = initialType, filterType == nil, !didSeedInitialType {
+                filterType = t
+                didSeedInitialType = true
+            }
         }
         // If the store drops raw values out from under us (e.g. the app backgrounded
         // and re-masked), forget our reveal tracking so rows re-mask in the UI too.
@@ -345,9 +387,12 @@ struct AllFindingsView: View {
     @ViewBuilder
     private func findingRow(_ item: FlatFinding) -> some View {
         let path = item.filePath
-        // Photo findings use a synthetic identity and can't be re-materialized here;
-        // reveal is offered only for real files (matches FileFindingsView.canReveal).
-        let canReveal = !path.hasPrefix("photo:")
+        // Same gate as `revealableItems` and FileFindingsView: a photo IS revealable when a
+        // provider is installed, because the provider holds the OCR text the reveal
+        // re-scans. These two were widened inconsistently — Reveal All began including
+        // photos while the per-row eye still refused them, so a user could unmask a photo
+        // in bulk but not individually.
+        let canReveal = !path.hasPrefix("photo:") || vm.canRevealPhotos
         let isShown = revealedIDs.contains(item.id)
         FindingRow(
             finding: item.finding,

@@ -52,9 +52,36 @@ struct SettingsView: View {
                     Toggle(isOn: $settings.includeHidden) {
                         Label("Include hidden files", systemImage: "eye.slash")
                     }
-                    Toggle(isOn: $settings.hideLowConfidence) {
-                        Label("Hide low-confidence findings", systemImage: "line.3.horizontal.decrease.circle")
+                    // A Picker, not a toggle: "hide low-confidence findings" could only
+                    // express two of the three useful answers, and the one most people
+                    // want — high risk only — was not among them.
+                    Picker(selection: $settings.sensitivity) {
+                        ForEach(FindingSensitivity.allCases) { level in
+                            Text(level.title).tag(level)
+                        }
+                    } label: {
+                        Label("Report", systemImage: "line.3.horizontal.decrease.circle")
                     }
+                    Text(settings.sensitivity.blurb)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    #if os(iOS)
+                    // How much of the photo library "Scan My Device" covers. A Picker
+                    // rather than a free number: the tradeoff is time and battery, and a
+                    // few named steps make that legible where "how many photos?" would
+                    // not. "All photos" is offered but not the default — a full-library
+                    // OCR pass is minutes of Vision work on a real phone.
+                    Picker(selection: $settings.photoScanLimit) {
+                        Text("100 most recent").tag(100)
+                        Text("200 most recent").tag(200)
+                        Text("500 most recent").tag(500)
+                        Text("1,000 most recent").tag(1000)
+                        Text("All photos").tag(PhotoLibraryAccess.scanAllLimit)
+                    } label: {
+                        Label("Photos to scan", systemImage: "photo.stack")
+                    }
+                    .accessibilityIdentifier("PhotoScanLimit")
+                    #endif
                     Toggle(isOn: Binding(
                         get: { settings.rememberLastFolder },
                         set: { on in
@@ -94,60 +121,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    #if os(macOS)
-                    PrivacyInfoRow(
-                        icon: "icloud.slash",
-                        title: "On-device only",
-                        detail: "Scanning runs entirely on your Mac. No file contents, paths, or findings are ever sent over the network.")
-                    PrivacyInfoRow(
-                        icon: "clock.arrow.circlepath",
-                        title: "Nothing is kept",
-                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you switch to another app, lock the screen, or close the window.")
-                    PrivacyInfoRow(
-                        icon: "rectangle.on.rectangle.slash",
-                        title: "Screen-capture protected",
-                        detail: "Windows that can show revealed values are excluded from screen recording and screen sharing by other apps.")
-                    #else
-                    PrivacyInfoRow(
-                        icon: "icloud.slash",
-                        title: "On-device only",
-                        detail: "Scanning runs entirely on your device. No file contents, paths, or findings are ever sent over the network.")
-                    PrivacyInfoRow(
-                        icon: "clock.arrow.circlepath",
-                        title: "Nothing is kept",
-                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you leave or background.")
-                    PrivacyInfoRow(
-                        icon: "rectangle.on.rectangle.slash",
-                        title: "App-switcher protected",
-                        detail: "The screen is obscured when you leave the app so findings and revealed values never appear in the app-switcher thumbnail.")
-                    #endif
-                    Picker(selection: $settings.clipboardClearSeconds) {
-                        Text("Never").tag(0)
-                        Text("30 seconds").tag(30)
-                        Text("1 minute").tag(60)
-                        Text("2 minutes").tag(120)
-                    } label: {
-                        Label("Clear clipboard after", systemImage: "doc.on.clipboard")
-                    }
-                } header: {
-                    Text("Privacy")
-                } footer: {
-                    // HONEST platform difference (SPEC §5 divergence register):
-                    // iOS expiry is OS-enforced and never syncs off-device;
-                    // macOS expiry is app-enforced and macOS offers no
-                    // per-item Universal Clipboard exclusion — say so.
-                    #if os(macOS)
-                    Text(settings.clipboardClearSeconds == 0
-                         ? "Copied values stay on the clipboard until you copy something else or quit Ferret Scan."
-                         : "Cleared by Ferret Scan after this time. Until then, macOS may sync copied values to your other devices via Universal Clipboard — avoid copying raw values near shared devices.")
-                    #else
-                    Text(settings.clipboardClearSeconds == 0
-                         ? "Copied values stay on the clipboard until you copy something else."
-                         : "When you copy a finding's value, it's automatically cleared from the clipboard after this time.")
-                    #endif
-                }
-
-                Section {
                     if AIVerifier.isAvailable {
                         Toggle(isOn: $settings.aiSecondOpinionEnabled) {
                             Label("AI second opinion", systemImage: "sparkles")
@@ -174,24 +147,6 @@ struct SettingsView: View {
                         Text("When reviewing a file's revealed findings, ask Apple's on-device model for a second opinion. It runs entirely on your device, never leaves it, and may raise or lower a finding's risk — the scanner's result is always kept.")
                         #endif
                     }
-                }
-
-                Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Anonymous usage statistics")
-                            Text(Telemetry.isActive ? "Active" : "Not active in this build")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "chart.bar.xaxis")
-                            .foregroundStyle(.tertiary)
-                    }
-                } header: {
-                    Text("Usage Statistics")
-                } footer: {
-                    Text("Helps improve the app by counting feature use and errors — event names and coarse count ranges only. Never file names, folder paths, photo content, or anything a scan finds. No IP addresses are stored and no cross-app tracking (TelemetryDeck).")
                 }
 
                 Section {
@@ -275,6 +230,86 @@ struct SettingsView: View {
                             }
                         }
                     }
+                }
+
+                // INFORMATIONAL sections last. Everything above is something to
+                // choose; these two are mostly things to read — Usage Statistics has
+                // no control at all — so they sat between the detector list and the
+                // scan options a user actually came here to change.
+                //
+                // The clipboard timeout travels with Privacy on purpose: it is the one
+                // setting here, and separating it from the three privacy statements it
+                // belongs with would trade one ordering problem for a worse grouping.
+                Section {
+                    #if os(macOS)
+                    PrivacyInfoRow(
+                        icon: "icloud.slash",
+                        title: "On-device only",
+                        detail: "Scanning runs entirely on your Mac. No file contents, paths, or findings are ever sent over the network.")
+                    PrivacyInfoRow(
+                        icon: "clock.arrow.circlepath",
+                        title: "Nothing is kept",
+                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you switch to another app, lock the screen, or close the window.")
+                    PrivacyInfoRow(
+                        icon: "rectangle.on.rectangle.slash",
+                        title: "Screen-capture protected",
+                        detail: "Windows that can show revealed values are excluded from screen recording and screen sharing by other apps.")
+                    #else
+                    PrivacyInfoRow(
+                        icon: "icloud.slash",
+                        title: "On-device only",
+                        detail: "Scanning runs entirely on your device. No file contents, paths, or findings are ever sent over the network.")
+                    PrivacyInfoRow(
+                        icon: "clock.arrow.circlepath",
+                        title: "Nothing is kept",
+                        detail: "Each file is copied, scanned, and deleted one at a time. Revealed values are re-masked the moment you leave or background.")
+                    PrivacyInfoRow(
+                        icon: "rectangle.on.rectangle.slash",
+                        title: "App-switcher protected",
+                        detail: "The screen is obscured when you leave the app so findings and revealed values never appear in the app-switcher thumbnail.")
+                    #endif
+                    Picker(selection: $settings.clipboardClearSeconds) {
+                        Text("Never").tag(0)
+                        Text("30 seconds").tag(30)
+                        Text("1 minute").tag(60)
+                        Text("2 minutes").tag(120)
+                    } label: {
+                        Label("Clear clipboard after", systemImage: "doc.on.clipboard")
+                    }
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    // HONEST platform difference (SPEC §5 divergence register):
+                    // iOS expiry is OS-enforced and never syncs off-device;
+                    // macOS expiry is app-enforced and macOS offers no
+                    // per-item Universal Clipboard exclusion — say so.
+                    #if os(macOS)
+                    Text(settings.clipboardClearSeconds == 0
+                         ? "Copied values stay on the clipboard until you copy something else or quit Ferret Scan."
+                         : "Cleared by Ferret Scan after this time. Until then, macOS may sync copied values to your other devices via Universal Clipboard — avoid copying raw values near shared devices.")
+                    #else
+                    Text(settings.clipboardClearSeconds == 0
+                         ? "Copied values stay on the clipboard until you copy something else."
+                         : "When you copy a finding's value, it's automatically cleared from the clipboard after this time.")
+                    #endif
+                }
+
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Anonymous usage statistics")
+                            Text(Telemetry.isActive ? "Active" : "Not active in this build")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "chart.bar.xaxis")
+                            .foregroundStyle(.tertiary)
+                    }
+                } header: {
+                    Text("Usage Statistics")
+                } footer: {
+                    Text("Helps improve the app by counting feature use and errors — event names and coarse count ranges only. Never file names, folder paths, photo content, or anything a scan finds. No IP addresses are stored and no cross-app tracking (TelemetryDeck).")
                 }
 
                 // About / More footer (Terms, Privacy, Licenses, Version, Share).

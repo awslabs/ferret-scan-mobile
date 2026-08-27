@@ -107,7 +107,8 @@ final class PhotoOCRScanner: ObservableObject {
     }
 
     private(set) var checks: [String] = []
-    var hideLowConfidence: Bool = false
+    /// How much to report; see `FindingSensitivity`. Replaces a hide-low Bool.
+    var sensitivity: FindingSensitivity = .highOnly
 
     /// The in-flight OCR+scan task, so a long photo scan can be cancelled the
     /// same way a folder scan can (ScanViewModel.cancelScan). OCR over 100 images
@@ -191,15 +192,35 @@ final class PhotoOCRScanner: ObservableObject {
     /// message instead.
     private(set) var allDetectorsDisabled = false
 
-    func configure(checks: [String], hideLowConfidence: Bool, allDetectorsDisabled: Bool = false) {
+    func configure(checks: [String], sensitivity: FindingSensitivity, allDetectorsDisabled: Bool = false) {
         self.checks = checks
-        self.hideLowConfidence = hideLowConfidence
+        self.sensitivity = sensitivity
         self.allDetectorsDisabled = allDetectorsDisabled
     }
 
     /// Set when a scan is refused because every detector is disabled — the photo UI
     /// shows this instead of a misleading "no text / clean" result.
     @Published var scanBlockedMessage: String?
+
+    /// Labels of photos that were read and had NO findings.
+    ///
+    /// Clean photos are deliberately absent from `results` (which holds only photos worth
+    /// showing), so the dashboard merge had nothing to name them with and invented
+    /// identical "Clean photos" placeholder rows — six of them in a row, saying nothing.
+    /// Keeping just the label costs a string per photo and lets a clean photo be as
+    /// identifiable as a clean file.
+    @Published var cleanLabels: [String] = []
+
+    /// Photos whose BYTES could not be loaded at all, as distinct from photos that were
+    /// read and had no text (`noTextCount`).
+    ///
+    /// They were conflated, and that hid a real failure: if every asset failed to load,
+    /// the scan reported the same state as a library full of textless snapshots — 0
+    /// findings and nothing to explain it. On the device-scan path the commonest cause is
+    /// an asset stored only in iCloud, which `PhotoLibraryAccess.imageData` refuses to
+    /// download on purpose, so this is a state the app must be able to REPORT rather than
+    /// absorb.
+    @Published var unreadableCount = 0
 
     /// OCR + scan the picked photos. Each photo's text goes to its own scratch
     /// file so findings stay attributable to the photo they came from.
@@ -216,6 +237,7 @@ final class PhotoOCRScanner: ObservableObject {
         results = []
         scannedCount = 0
         noTextCount = 0
+        cleanLabels = []
         // New scan → drop all prior reveal/AI state (new photos get fresh UUIDs, so
         // old verdicts/reveals would otherwise linger as dead entries).
         revealedByPhoto = [:]
@@ -224,7 +246,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         let total = items.count
         let scanStart = Date()
 
@@ -232,6 +254,7 @@ final class PhotoOCRScanner: ObservableObject {
             var collected: [PhotoResult] = []
             var noText = 0
             var scanned = 0
+            var clean: [String] = []
 
             for (idx, item) in items.enumerated() {
                 if Task.isCancelled { break }
@@ -246,11 +269,15 @@ final class PhotoOCRScanner: ObservableObject {
                 }
 
                 if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
-                                                  checks: checks, hideLow: hideLow) {
+                                                  checks: checks, sensitivity: sensitivity) {
                     scanned += 1
                     if result.findings.findingCount > 0 {
                         collected.append(PhotoResult(label: label, image: image,
                                                      findings: result.findings, ocrText: result.text))
+                    } else {
+                        // Keep the label of a photo read and cleared, so the dashboard can
+                        // NAME it rather than pad with anonymous "Clean photo" rows.
+                        clean.append(label)
                     }
                 } else {
                     noText += 1
@@ -260,6 +287,7 @@ final class PhotoOCRScanner: ObservableObject {
 
             self.results = collected
             self.scannedCount = scanned
+            self.cleanLabels = clean
             self.noTextCount = noText
             self.isScanning = false
             // Anonymous, bucketed counts only (no images/text/values ever).
@@ -283,6 +311,130 @@ final class PhotoOCRScanner: ObservableObject {
         }
     }
 
+#if os(iOS)
+    /// Scan the photo LIBRARY (the one-button device scan).
+    ///
+    /// The third ingest door, alongside `scan(items:)` (user-picked, no permission) and
+    /// `scan(fileURLs:)` (Mac files). All three converge on `ocrAndScan`, so identity,
+    /// cache-keying and reveal behave identically no matter how the image arrived —
+    /// which is what stops "scanned from Home" and "scanned from Photos" disagreeing
+    /// about the same picture.
+    ///
+    /// `label` is a date, not "Photo 3". These images were never chosen by the user, so
+    /// an index means nothing to them; a date is the only handle they have for finding
+    /// the thing again in Photos.
+    ///
+    /// Unreadable assets are counted in `unreadableCount` — SEPARATELY from `noTextCount`,
+    /// which counts assets that were read fine and simply held no text. The distinction is
+    /// the point: "read it, nothing there" is a clean result, "could not read it" is a
+    /// coverage gap. Collapsing them (as this comment used to claim the code did) would let
+    /// a library the scanner never actually read report as clean. The commonest cause is an
+    /// asset that lives only in iCloud — `PhotoLibraryAccess.imageData` refuses to download
+    /// it on purpose.
+    func scan(assets: [PHAsset]) {
+        guard !assets.isEmpty else { return }
+        guard !allDetectorsDisabled else {
+            scanBlockedMessage = "All detectors are disabled. Enable at least one detector in Settings to scan."
+            return
+        }
+        scanBlockedMessage = nil
+        isScanning = true
+        progress = 0
+        results = []
+        scannedCount = 0
+        noTextCount = 0
+        unreadableCount = 0
+        cleanLabels = []
+        revealedByPhoto = [:]
+        shownByPhoto = [:]
+        aiVerdicts = [:]
+        aiUnchecked = []
+
+        let checks = self.checks
+        let sensitivity = self.sensitivity
+        let total = assets.count
+        let scanStart = Date()
+
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+
+        scanTask = Task {
+            var collected: [PhotoResult] = []
+            var noText = 0
+            var scanned = 0
+            var unreadable = 0
+            var clean: [String] = []
+
+            for (idx, asset) in assets.enumerated() {
+                if Task.isCancelled { break }
+                // "Photo · <date>", not a bare date. A date alone does not say what the
+                // row IS, and these rows sit in one list beside filenames like
+                // "invoice.md" — where an unlabelled timestamp reads as a mystery. The
+                // index is appended because library timestamps COLLIDE: photos imported
+                // together share a creation second, so three rows showed the identical
+                // date and could not be told apart.
+                let label: String
+                if let created = asset.creationDate {
+                    label = "Photo \(idx + 1) · \(formatter.string(from: created))"
+                } else {
+                    label = "Photo \(idx + 1)"
+                }
+
+                // Counted as UNREADABLE, not as "no text". If PhotoKit hands back nothing
+                // (iCloud-only asset, an unsupported encoding, a revoked grant), the app
+                // must say so — a scan that read zero photos and reported them clean is
+                // the exact false-clean claim the rest of this app is built to prevent.
+                guard let data = await PhotoLibraryAccess.imageData(for: asset),
+                      let image = PlatformImage(data: data),
+                      let cgImage = image.cgImageCompat else {
+                    unreadable += 1
+                    self.progress = Double(idx + 1) / Double(total)
+                    continue
+                }
+
+                if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
+                                                  checks: checks, sensitivity: sensitivity) {
+                    scanned += 1
+                    if result.findings.findingCount > 0 {
+                        collected.append(PhotoResult(label: label, image: image,
+                                                     findings: result.findings, ocrText: result.text))
+                    } else {
+                        clean.append(label)
+                    }
+                } else {
+                    noText += 1
+                }
+                self.progress = Double(idx + 1) / Double(total)
+            }
+
+            self.results = collected
+            self.scannedCount = scanned
+            self.noTextCount = noText
+            self.unreadableCount = unreadable
+            self.cleanLabels = clean
+            self.isScanning = false
+
+            let high = collected.reduce(0) { $0 + $1.findings.high }
+            let medium = collected.reduce(0) { $0 + $1.findings.medium }
+            let low = collected.reduce(0) { $0 + $1.findings.low }
+            Telemetry.send(.photoScanCompleted, [
+                .count(.photos, scanned),
+                .count(.findings, self.totalFindings),
+                .count(.high, high),
+                .count(.medium, medium),
+                .count(.low, low),
+                .flag(.hadFindings, self.totalFindings > 0),
+                .flag(.firstScan, Telemetry.markFirstScanIfNeeded()),
+                .choice(.scanDuration(.init(seconds: Date().timeIntervalSince(scanStart)))),
+                .choice(.topBand(Telemetry.topBand(high: high, medium: medium, low: low))),
+                .count(.distinctValidatorTypes,
+                       Telemetry.distinctValidatorCount(in: collected.map(\.findings))),
+            ])
+        }
+    }
+#endif
+
     /// Scan image FILES (the Mac-native photo inputs: drag-and-drop and the
     /// image open panel — docs/macos-design.md §4 §2.3.1). Reads each file's
     /// bytes and runs the EXACT pipeline `scan(items:)` uses — cache-keyed OCR,
@@ -301,13 +453,14 @@ final class PhotoOCRScanner: ObservableObject {
         results = []
         scannedCount = 0
         noTextCount = 0
+        cleanLabels = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
         aiUnchecked = []
 
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         let total = urls.count
         let scanStart = Date()
 
@@ -315,6 +468,7 @@ final class PhotoOCRScanner: ObservableObject {
             var collected: [PhotoResult] = []
             var noText = 0
             var scanned = 0
+            var clean: [String] = []
 
             for (idx, url) in urls.enumerated() {
                 if Task.isCancelled { break }
@@ -338,11 +492,15 @@ final class PhotoOCRScanner: ObservableObject {
                 }
 
                 if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
-                                                  checks: checks, hideLow: hideLow) {
+                                                  checks: checks, sensitivity: sensitivity) {
                     scanned += 1
                     if result.findings.findingCount > 0 {
                         collected.append(PhotoResult(label: label, image: image,
                                                      findings: result.findings, ocrText: result.text))
+                    } else {
+                        // Keep the label of a photo read and cleared, so the dashboard can
+                        // NAME it rather than pad with anonymous "Clean photo" rows.
+                        clean.append(label)
                     }
                 } else {
                     noText += 1
@@ -352,6 +510,7 @@ final class PhotoOCRScanner: ObservableObject {
 
             self.results = collected
             self.scannedCount = scanned
+            self.cleanLabels = clean
             self.noTextCount = noText
             self.isScanning = false
             // Same anonymous, bucketed completion event as scan(items:).
@@ -403,7 +562,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         let existing = self.results        // retains (label, image, ocrText) per photo
         let total = existing.count
         let scanStart = Date()
@@ -418,7 +577,7 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks)
                 }.value
                 if var r = result {
-                    if hideLow { r = r.filteringLowConfidence() }
+                    r = r.filtering(sensitivity: sensitivity)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: photo.label, image: photo.image,
                                                      findings: r, ocrText: text))
@@ -487,6 +646,34 @@ final class PhotoOCRScanner: ObservableObject {
         scanBlockedMessage = nil
     }
 
+    /// Reveal a photo finding identified only by its dashboard PATH (`photo:<hash>`).
+    ///
+    /// Exists so the unified results list can unmask a screenshot finding. Everything
+    /// else about photo reveal is keyed by `PhotoResult.id`, a UUID the dashboard never
+    /// sees — it only has the synthetic path. The path IS derivable back to a result
+    /// because it is content-derived (`photo:<hash of OCR text>`), which is also why two
+    /// scans of the same image resolve to the same row.
+    ///
+    /// Returns nil when this scanner never scanned that photo, which is the honest
+    /// answer: reveal re-scans the retained OCR text, so a scanner that does not hold
+    /// the text cannot produce the value, and the caller must keep the row masked.
+    /// Re-mask everything this scanner has materialized.
+    ///
+    /// The shared-results route (a photo finding unmasked from the merged list) reveals
+    /// through `revealedFindings(forPath:)`, which caches raw values in `revealedByPhoto`.
+    /// The in-sheet UI clears that cache on its own hide paths, but the shared list has no
+    /// handle on this object — so raw OCR values could outlive the reveal that produced
+    /// them. Callers that install `photoRevealProvider` must call this when re-masking.
+    func maskAllRevealed() {
+        revealedByPhoto = [:]
+    }
+
+    func revealedFindings(forPath path: String) async -> [Finding]? {
+        guard let photo = results.first(where: { $0.findings.path == path }) else { return nil }
+        guard await ensureRevealed(photo) else { return nil }
+        return revealedByPhoto[photo.id]
+    }
+
     /// Fetch the raw values for a photo once (re-scan the SAME OCR text with
     /// showMatch=true — deterministic, same order, so we index by position).
     /// Cached in `revealedByPhoto`; individual display is controlled by
@@ -498,7 +685,7 @@ final class PhotoOCRScanner: ObservableObject {
         let text = photo.ocrText
         guard !text.isEmpty else { return false }
         let identity = "photo:\(Self.stableHash(text))"
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         let revealed = await Task.detached(priority: .userInitiated) {
             Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks, showMatch: true)
         }.value
@@ -512,7 +699,7 @@ final class PhotoOCRScanner: ObservableObject {
         // Without this, a photo shown with LOW findings hidden would cache the
         // unfiltered set, and shownFinding's count-equality guard would reject
         // every reveal (spinner then nothing).
-        revealedByPhoto[photo.id] = hideLow ? revealed.filteringLowConfidence().findings : revealed.findings
+        revealedByPhoto[photo.id] = revealed.filtering(sensitivity: sensitivity).findings
         return true
     }
 
@@ -670,7 +857,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         let checks = self.checks
-        let hideLow = self.hideLowConfidence
+        let sensitivity = self.sensitivity
         // Canned OCR text per synthetic photo. These are AWS-reserved documentation
         // example values (same as seed-sim-testdata.sh) plus obvious card/SSN
         // patterns, so several validators fire deterministically.
@@ -686,7 +873,7 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
                 }.value
                 if var r = result {
-                    if hideLow { r = r.filteringLowConfidence() }
+                    r = r.filtering(sensitivity: sensitivity)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: label,
                                                      image: Self.placeholderImage(text: text),
@@ -756,7 +943,7 @@ final class PhotoOCRScanner: ObservableObject {
     /// different bytes → different hash → fresh OCR. The engine scan itself is
     /// NOT cached — detector settings can change between runs.
     private func ocrAndScan(cgImage: CGImage, imageData: Data, label: String, checks: [String],
-                            hideLow: Bool) async -> (findings: FileFindings, text: String)? {
+                            sensitivity: FindingSensitivity) async -> (findings: FileFindings, text: String)? {
         let imgHash = await Task.detached(priority: .userInitiated) {
             PhotoScanCache.imageHash(imageData)
         }.value
@@ -776,7 +963,7 @@ final class PhotoOCRScanner: ObservableObject {
             Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
         }.value
         guard var r = result else { return nil }
-        if hideLow { r = r.filteringLowConfidence() }
+        r = r.filtering(sensitivity: sensitivity)
         return (findings: r, text: text)
     }
 

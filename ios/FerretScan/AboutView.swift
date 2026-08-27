@@ -51,6 +51,14 @@ struct AboutSections: View {
         }
 
         Section {
+            // Opens the repo in the browser. A Link (not a Button + openURL) so the
+            // row gets the platform's own external-link affordance and VoiceOver
+            // announces it as a link rather than a button that mysteriously leaves
+            // the app.
+            Link(destination: AboutContent.repoURL) {
+                Label("Star us on GitHub", systemImage: "star")
+            }
+            .accessibilityIdentifier("StarOnGitHub")
             Button {
                 shareItems = [AboutContent.shareText]
             } label: {
@@ -85,6 +93,12 @@ struct AboutSections: View {
 /// Static About/legal content. Kept in code (not remote) so it works offline and
 /// ships with the binary; sourced from the app's documented on-device model.
 enum AboutContent {
+    /// The public repo. A `staticString` initializer would still be optional, so
+    /// this is built once here and force-unwrapped ONLY because the literal is a
+    /// compile-time constant that cannot fail to parse — doing it in the view body
+    /// would put a crash risk on a code path a reviewer has to re-check every time.
+    static let repoURL = URL(string: "https://github.com/awslabs/ferret-scan-mobile")!
+
     static var versionString: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "—"

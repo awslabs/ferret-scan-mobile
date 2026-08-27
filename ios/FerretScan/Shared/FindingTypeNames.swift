@@ -48,11 +48,71 @@ enum FindingTypeNames {
         "PO_BOX": "PO Box",
         "US_RURAL_ROUTE": "Rural Route Address",
         "US_MILITARY_ADDRESS": "Military Address",
+        // Card brands (CREDIT_CARD emits the brand as the type)
+        "VISA": "Visa Card",
+        "MASTERCARD": "Mastercard",
+        "AMERICAN_EXPRESS": "American Express",
+        "DISCOVER": "Discover Card",
+        "DINERS_CLUB": "Diners Club",
+        "JCB": "JCB Card",
+        // Cloud + service credentials
+        "AWS_ACCESS_KEY": "AWS Access Key",           // pragma: allowlist secret
+        "AWS_SECRET_ACCESS_KEY": "AWS Secret Key",    // pragma: allowlist secret
+        "AWS_ARN": "AWS Resource (ARN)",
+        "API_KEY_OR_SECRET": "API Key or Secret",     // pragma: allowlist secret
+        "SSH_PRIVATE_KEY": "SSH Private Key",         // pragma: allowlist secret
+        "PGP_PRIVATE_KEY": "PGP Private Key",         // pragma: allowlist secret
+        "STRIPE_API_KEY": "Stripe API Key",           // pragma: allowlist secret
+        "CERTIFICATE": "Certificate",
+        // Document metadata (the METADATA validator emits these finer-grained types)
+        "AUTHOR_INFO": "Document Author",
+        "COMPANY_INFO": "Company Name",
+        "MANAGER_INFO": "Manager Name",
+        "LAST_MODIFIED_BY": "Last Modified By",
+        "DOCUMENT_COMMENTS": "Document Comments",
+        "DOCUMENT_DESCRIPTION": "Document Description",
+        "DOCUMENT_KEYWORDS": "Document Keywords",
+        "TEMPLATE_INFO": "Template Path",
+        "APPLICATION_INFO": "Creating Application",
+        "CUSTOM_PROPERTY": "Custom Property",
+        "SOFTWARE_USER_PATH": "User Path in File",
+        // Media metadata
+        "IMAGE_METADATA": "Image Metadata",
+        "DEVICE_INFO": "Device Info",
+        "GPS": "GPS Location",
+        "AUDIO_ARTIST_IDENTITY": "Audio Artist",
+        "AUDIO_CONTACT_INFO": "Audio Contact Info",
+        "AUDIO_LOCATION_INFO": "Audio Location",
+        "VIDEO_CREATOR_INFO": "Video Creator",
+        "VIDEO_DEVICE_INFO": "Video Device",
+        // Other
+        "SOCIAL_MEDIA_CLUSTER": "Social Media Profile",
+        "ACCOUNT": "Account Number",
     ]
 
-    /// Friendly title for a raw type key, with a sensible fallback (snake_case →
-    /// "Snake Case") for any type not in the map.
+    /// Tokens that must stay UPPERCASE in the fallback.
+    ///
+    /// `.capitalized` lowercases the tail of every word, so "AWS_ACCESS_KEY" rendered as
+    /// "Aws Access Key" — visibly wrong for an acronym, and it was reaching users because
+    /// the map had no AWS entries at all. Fixing the FALLBACK as well as the map matters:
+    /// the engine gains detector types faster than this map is updated, and the next
+    /// unmapped acronym should not have to be reported as a bug to look right.
+    private static let acronyms: Set<String> = [
+        "AWS", "API", "ARN", "SSH", "PGP", "GPS", "IP", "ID", "URI", "URL", "IBAN",
+        "SWIFT", "BIC", "NPI", "DEA", "MRN", "MBI", "OTP", "PO", "US", "VIN", "SSN",
+        "JCB", "PII", "DOB", "ABA", "OCR", "PDF", "EXIF", "MFA", "JWT", "TLS", "SSL",
+    ]
+
+    /// Friendly title for a raw type key.
+    ///
+    /// Falls back to snake_case → "Snake Case" for anything unmapped, but preserves
+    /// acronyms so an unmapped key still reads correctly.
     static func title(_ type: String) -> String {
-        map[type] ?? type.replacingOccurrences(of: "_", with: " ").capitalized
+        if let mapped = map[type] { return mapped }
+        let words = type.split(separator: "_").map { token -> String in
+            let upper = token.uppercased()
+            return acronyms.contains(upper) ? upper : token.capitalized
+        }
+        return words.joined(separator: " ")
     }
 }
