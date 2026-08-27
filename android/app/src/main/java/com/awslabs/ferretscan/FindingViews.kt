@@ -89,6 +89,12 @@ fun FileFindingsScreen(
     file: FileFindings,
     isRevealing: Boolean,
     clipboardClearSeconds: Int,
+    // The active report level, so a zero-findings file cannot claim more than the scan
+    // actually looked at. This screen is the most specific and most trusted surface: at
+    // HIGH_ONLY it would otherwise show a green check and "No sensitive data detected in
+    // this file." for a file whose ten medium-confidence SSNs were filtered out one layer
+    // up in visibleFindingsByPath.
+    sensitivity: FindingSensitivity,
     onReveal: () -> Unit,
     onHide: () -> Unit,
     onBack: () -> Unit,
@@ -237,13 +243,14 @@ fun FileFindingsScreen(
                 item { Notice("Scan did not fully complete — $why.",
                     Icons.Default.Schedule, Confidence.MEDIUM.color) }
             }
-            // `!file.incomplete` is load-bearing, not defensive. A file the engine
-            // could not read comes back with 0 findings and an EMPTY error, so nothing
-            // but `incomplete` distinguishes it from a genuinely clean file — and
-            // without this gate it drew the amber caveat and a green check together.
-            // A user reads the green seal. Same shape iOS fixed in FileFindingsView.
-            if (file.findings.isEmpty() && file.error.isEmpty() && !file.incomplete) {
-                item { Notice("No sensitive data detected in this file.",
+            // Two independent halves of a clean claim, and it needs BOTH. Coverage:
+            // isVerifiedClean, because a file the engine could not read comes back with 0
+            // findings and an EMPTY error, so without it the amber caveat and a green check
+            // were drawn together and a user reads the green seal. Depth:
+            // perFileCleanHeadline, because at a narrowed level "No sensitive data detected"
+            // asserts something the scan never checked.
+            if (file.isVerifiedClean) {
+                item { Notice(sensitivity.perFileCleanHeadline,
                     Icons.Default.CheckCircle, BrandSuccess) }
             } else {
                 item {

@@ -74,7 +74,7 @@ fun DashboardScreen(
                         // Export the whole scan (masked-only) as PDF/CSV — mirrors the
                         // iOS Dashboard's leading Export button.
                         ExportAction(
-                            dataProvider = { exportDataFrom(state) },
+                            dataProvider = { exportDataFrom(state, coverage) },
                             onMessage = onExportMessage,
                         )
                         TextButton(onClick = { showResetConfirm = true }) {
@@ -371,9 +371,18 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
     val high = state.filesWithHigh
     val otherFindings = state.filesWithFindingsNoHigh
     val skipped = state.skipped
+    // Files whose contents are UNKNOWN: opened but not fully read, or never reached at
+    // all (a stopped scan). Carved out of the green segment, where they used to sit
+    // because `cleanFiles` was inferred by subtraction. Files that were partly read but
+    // still produced findings are excluded — they are already in the findings tiers, and
+    // counting them twice would break the bar's partition.
+    val notExamined = state.filesNotExaminedWithoutFindings + state.filesWithNoResult
     // Theme colors resolved in composable scope for the Canvas-free segments.
     val highColor = Confidence.HIGH.color
     val findingsColor = Confidence.MEDIUM.color
+    // Distinct from findingsColor (also amber) so the two tiers are tellable apart, and
+    // deliberately not green: "we don't know" must not read as a pass.
+    val unknownColor = MaterialTheme.colorScheme.tertiary
     val skippedColor = MaterialTheme.colorScheme.outline
     val openHigh = { onOpenResults(ResultsFilter.files(FileHealthFilter.HIGH_RISK)) }
     val openClean = { onOpenResults(ResultsFilter.files(FileHealthFilter.CLEAN_ONLY)) }
@@ -387,12 +396,14 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                 // Proportional stacked capsule — DECORATIVE only. Thin segments can't
                 // meet the 48dp touch minimum and would be unlabeled TalkBack stops
                 // (audit C2); interaction lives on the legend rows below, which
-                // describe the same data. Four tiers (iOS parity): high-risk gets its
-                // own RED segment so the most alarming category keeps its emphasis
-                // rather than folding into the generic "with findings" bucket.
+                // describe the same data. High-risk gets its own RED segment so the most
+                // alarming category keeps its emphasis rather than folding into the
+                // generic "with findings" bucket (iOS parity), and files whose contents
+                // are unknown get their own segment rather than being counted green.
                 val highPart = if (high > 0) "$high high-risk, " else ""
-                val barDescription =
-                    "File health: $highPart$otherFindings with other findings, $clean clean, $skipped skipped."
+                val unknownPart = if (notExamined > 0) "$notExamined not fully examined, " else ""
+                val barDescription = "File health: $highPart$otherFindings with other " +
+                    "findings, ${unknownPart}$clean clean, $skipped skipped."
                 Row(
                     Modifier.fillMaxWidth().height(14.dp).clip(CircleShapeCapsule())
                         .semantics { contentDescription = barDescription },
@@ -401,12 +412,14 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                         .background(highColor))
                     if (otherFindings > 0) Box(Modifier.weight(otherFindings.toFloat()).fillMaxHeight()
                         .background(findingsColor))
+                    if (notExamined > 0) Box(Modifier.weight(notExamined.toFloat()).fillMaxHeight()
+                        .background(unknownColor))
                     if (clean > 0) Box(Modifier.weight(clean.toFloat()).fillMaxHeight()
                         .background(BrandSuccess))
                     if (skipped > 0) Box(Modifier.weight(skipped.toFloat()).fillMaxHeight()
                         .background(skippedColor))
                     // Guard: if everything is zero, show a neutral track.
-                    if (high == 0 && otherFindings == 0 && clean == 0 && skipped == 0) {
+                    if (high == 0 && otherFindings == 0 && notExamined == 0 && clean == 0 && skipped == 0) {
                         Box(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                     }
                 }
@@ -418,6 +431,9 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                     }
                     LegendDot(findingsColor, "$otherFindings with findings",
                         onClickLabel = "Show files with findings", onClick = openWithFindings)
+                    // No deep-link: there is no "not examined" filter, and inventing one
+                    // that silently returned the wrong set would be worse than none.
+                    if (notExamined > 0) LegendDot(unknownColor, "$notExamined not fully examined")
                     LegendDot(BrandSuccess, "$clean clean",
                         onClickLabel = "Show clean files", onClick = openClean)
                     // Skipped isn't a "result"; it has its own screen, so no deep-link.

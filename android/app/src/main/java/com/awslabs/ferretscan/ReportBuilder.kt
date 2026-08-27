@@ -44,6 +44,21 @@ object ReportBuilder {
          * Defaulted so existing callers and tests still compile.
          */
         val stoppedEarly: Boolean = false,
+        /**
+         * How much the scan reported. **Deliberately has no default**, unlike the two
+         * fields above: a report is the surface that outlives the screen, so the compiler
+         * naming every construction site is worth more here than source compatibility.
+         * iOS makes it a required parameter for the same reason.
+         */
+        val sensitivity: FindingSensitivity,
+        /**
+         * The full scope disclosure — disabled detectors AND withheld bands, already
+         * joined (`CoverageInfo.caveat`). Null when the scan was full. Passed in rather
+         * than derived here because the detector counts live in the UI layer; [sensitivity]
+         * alone could only ever tell half of it, which is the understatement this exists
+         * to avoid.
+         */
+        val coverageCaveat: String? = null,
     )
 
     /**
@@ -80,6 +95,9 @@ object ReportBuilder {
         // NULL whenever any file was incomplete: an unqualified clean claim over a
         // partial scan is the same false-clean defect this report used to print.
         val emptyMessage: String?,
+        // Beneath [emptyMessage], naming the confidence bands the scan did not report, so
+        // a clean PDF from a narrowed scan cannot be read as a clean bill of health.
+        val emptyCaveat: String? = null,
         // The partial-scan caveat and one line per unread file. A PDF gets forwarded
         // as evidence long after the screen is gone, so the qualification has to
         // travel with it.
@@ -113,6 +131,9 @@ object ReportBuilder {
     fun csv(
         findings: List<FlatFinding>,
         incompleteFiles: List<IncompleteFile> = emptyList(),
+        // Null means "everything was reported" — no caveat row. A CSV gets filtered,
+        // pivoted and re-shared, so the scope has to be IN the data, not in a covering note.
+        coverageCaveat: String? = null,
     ): String {
         val sb = StringBuilder()
         sb.append("File,Finding Type,Confidence,Score,Line,Masked Value,Detector,Assessment\n")
@@ -143,6 +164,16 @@ object ReportBuilder {
                     .append(q(f.reason.ifBlank { "Scan did not fully complete" }))
                     .append('\n')
             }
+        // One trailing caveat row when the scan was narrowed, in the same shape as the
+        // incomplete rows above so a spreadsheet filter on the type column surfaces both.
+        if (coverageCaveat != null) {
+            sb.append(q("(whole scan)")).append(',')
+                .append(q("(scan narrowed)")).append(',')
+                .append(",,,,")     // confidence, score, line, masked: none apply
+                .append(',')
+                .append(q(coverageCaveat))
+                .append('\n')
+        }
         return sb.toString()
     }
 
@@ -165,6 +196,9 @@ object ReportBuilder {
         // scan's coverage. Say how many were not fully read, right next to the count.
         val summaryLine = buildString {
             append("${summary.filesScanned} files scanned")
+            // The level belongs on a report WITH findings too: "12 findings" over a
+            // high-risk-only scan is a different statement than 12 out of everything.
+            summary.coverageCaveat?.let { append(" ($it)") }
             // "N files scanned" is the count the scan REACHED. Say that it stopped right
             // where the count is read, or the number implies it was the whole folder.
             if (summary.stoppedEarly) append(" (scan stopped early)")
@@ -185,10 +219,16 @@ object ReportBuilder {
             // over a partial scan is a false negative wearing a reassuring label, and a
             // PDF outlives the screen that showed it.
             emptyMessage = if (groups.isEmpty() && incomplete.isEmpty() && !summary.stoppedEarly) {
-                "No sensitive data found."
+                // Level-aware: only EVERYTHING may print "No sensitive data found." The
+                // incomplete/stopped gates stay — they are the COVERAGE half, and Android
+                // added them; the level is the DEPTH half, and a report needs both.
+                "${summary.sensitivity.cleanHeadline}."
             } else {
                 null
             },
+            // Names the bands the clean claim above did not look at. Null at EVERYTHING,
+            // and null whenever emptyMessage is null (there is no claim to qualify).
+            emptyCaveat = summary.sensitivity.cleanCaveat,
             incompleteNote = when {
                 // A stopped scan's unreached files cannot be listed (they were never
                 // opened), so the note has to carry the caveat on its own.

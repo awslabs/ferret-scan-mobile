@@ -189,6 +189,28 @@ data class FileFindings(
 ) {
     val id: String get() = path
 
+    /**
+     * The engine did not read all of this file, so its zero findings prove nothing.
+     *
+     * A file the engine could not read comes back with **zero findings and an empty
+     * error**, so nothing but these two flags distinguishes it from a genuinely clean
+     * one. That is the false-clean defect, and this is the single definition of it —
+     * the file list, the detail screen, the Dashboard tiers, the Clean-only filter and
+     * the exported report each used to spell it out inline, which is how surfaces
+     * drifted apart from one another.
+     */
+    val notFullyExamined: Boolean get() = incomplete || error.isNotEmpty()
+
+    /**
+     * Zero findings AND the whole file was actually read. The only state that may wear
+     * a green seal.
+     *
+     * Note this says nothing about which confidence bands were reported — it is the
+     * COVERAGE half of a clean claim. [FindingSensitivity.perFileCleanHeadline] supplies
+     * the other half, and a surface needs both: "no findings, fully read, at this level".
+     */
+    val isVerifiedClean: Boolean get() = findingCount == 0 && !notFullyExamined
+
     /** The strongest band present, used to color the file row. */
     val topConfidence: Confidence
         get() = when {

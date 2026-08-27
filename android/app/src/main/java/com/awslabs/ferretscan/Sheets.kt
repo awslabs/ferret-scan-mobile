@@ -795,6 +795,9 @@ private fun ReasonHeader(text: String) {
 @Composable
 fun AllFindingsScreen(
     state: ScanUiState,
+    // Needed for the export's scope disclosure: this screen exports the full result set,
+    // and a report has to state what it covered.
+    coverage: CoverageInfo,
     initialFilter: ResultsFilter = ResultsFilter.none,
     // (filePath, focusFindingId?) — a finding row supplies its id so the detail
     // screen lands on that exact finding; a file row supplies null (open at top).
@@ -832,7 +835,7 @@ fun AllFindingsScreen(
                     // the iOS overflow "Export Report".
                     if (flat.isNotEmpty()) {
                         ExportAction(
-                            dataProvider = { exportDataFrom(state) },
+                            dataProvider = { exportDataFrom(state, coverage) },
                             onMessage = onExportMessage,
                         )
                     }
@@ -869,7 +872,8 @@ fun AllFindingsScreen(
             FilterChips(filter, onChange = { filter = it })
 
             when (filter.mode) {
-                ResultsMode.FINDINGS -> FindingsView(flat, filter, group, sort, search, onOpen)
+                ResultsMode.FINDINGS ->
+                    FindingsView(flat, filter, group, sort, search, state.sensitivity, onOpen)
                 ResultsMode.FILES -> FilesView(state, filter, search, onOpen)
             }
         }
@@ -884,6 +888,8 @@ private fun ColumnScope.FindingsView(
     group: FindingGroup,
     sort: FindingSort,
     search: String,
+    // Only for the empty state's level caveat — this screen has no coverage footnote.
+    sensitivity: FindingSensitivity,
     onOpen: (String, String?) -> Unit,
 ) {
     val narrowed = remember(flat, filter) { ResultsFilterer.filterFindings(flat, filter) }
@@ -903,7 +909,11 @@ private fun ColumnScope.FindingsView(
                 search.isNotBlank() -> "No findings match “$search”."
                 filter.isNarrowed -> "No findings match this filter."
                 else -> "No findings."
-            }
+            },
+            // Only when the emptiness is the LEVEL's doing. A search or filter that
+            // matched nothing is explained by the search or filter, and adding the level
+            // caveat there would blame the wrong thing.
+            caveat = if (search.isBlank() && !filter.isNarrowed) sensitivity.cleanCaveat else null,
         )
     } else {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -946,7 +956,12 @@ private fun ColumnScope.FilesView(
                 search.isNotBlank() -> "No files match “$search”."
                 filter.health != FileHealthFilter.ALL -> "No ${filter.health.label.lowercase()} files."
                 else -> "No files."
-            }
+            },
+            caveat = if (search.isBlank() && filter.health == FileHealthFilter.ALL) {
+                state.sensitivity.cleanCaveat
+            } else {
+                null
+            },
         )
     } else {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -970,8 +985,18 @@ private fun ResultFileRowView(row: ResultFileRow, onClick: () -> Unit) {
                     if (row.medium > 0) CountChip(row.medium, Confidence.MEDIUM)
                     if (row.low > 0) CountChip(row.low, Confidence.LOW)
                 }
-            } else {
+            } else if (row.isClean) {
                 Text("Clean", color = BrandSuccess, style = MaterialTheme.typography.bodySmall)
+            } else {
+                // Zero findings without a full read — same three-way as the file list, and
+                // the same reason for Schedule over CheckCircle: it must not read as a pass.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Schedule, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Not fully scanned", color = MaterialTheme.colorScheme.tertiary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         leadingContent = {
@@ -1215,7 +1240,7 @@ private fun AllFindingsEmpty(modifier: Modifier = Modifier, hasSession: Boolean 
 
 /** Empty state for a search/filter that matched nothing, with a specific message. */
 @Composable
-private fun AllResultsEmpty(message: String) {
+private fun AllResultsEmpty(message: String, caveat: String? = null) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -1228,6 +1253,16 @@ private fun AllResultsEmpty(message: String) {
         Spacer(Modifier.height(8.dp))
         Text(message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center)
+        // "Nothing to show" on a narrowed level needs the level said out loud HERE: this
+        // screen has no coverage footnote of its own and is reachable straight from a
+        // Dashboard tile, so nothing else on it qualifies the emptiness.
+        caveat?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center)
+        }
     }
 }
