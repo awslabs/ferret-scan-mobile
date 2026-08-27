@@ -169,7 +169,7 @@ these at parity.
 
 ### 2.8 Settings (all persisted)
 - **Appearance**: System / Light / Dark (segmented). Applies app-wide **including sheets and full-screen covers**, and reverts to System correctly. iOS drives this at the **window level** (`overrideUserInterfaceStyle` via `WindowStyleApplier`), not SwiftUI `preferredColorScheme` (which does not reach sheets reliably and cannot revert to System once set).
-- **Scan options**: Include subfolders · Include hidden files · Hide low-confidence findings · **Remember last folder** (opt-in, default off — see §5 and the lifecycle doc). Now on **both** platforms (Android: persistable SAF grant; iOS: security-scoped bookmark).
+- **Scan options**: Include subfolders · Include hidden files · **Report** (High risk only / Balanced / Everything — which confidence bands a scan reports; replaces the two-state "hide low-confidence findings" toggle, which could not express the level most people want) · **Remember last folder** (opt-in, default off — see §5 and the lifecycle doc). Now on **both** platforms (Android: persistable SAF grant; iOS: security-scoped bookmark).
 - **Privacy**: **Clear clipboard after** (Never / 30s / 1min / 2min, default 1min) — copied finding values get a native pasteboard expiry so raw secrets don't linger; see §2.4 and §7.
 - **Detectors**: the full validator list (from `CheckNames`) with per-detector toggles + **Enable all / Disable all**, each with a short description subtitle. Stored as the **disabled set** (opt-out) so new engine validators are on by default.
 - **Rescan** / **Refresh file list**.

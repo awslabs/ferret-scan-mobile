@@ -34,7 +34,10 @@ import java.util.UUID
 data class ScanSettings(
     val recursive: Boolean = true,
     val includeHidden: Boolean = false,
-    val hideLowConfidence: Boolean = false,
+    // How much a scan reports. Replaces the two-state `hideLowConfidence`, which could not
+    // express "high risk only". Persisted BY NAME (see [SensitivityMigration] for what an
+    // existing install upgrades to — never silently narrower than what it was showing).
+    val sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
     // Off by default (privacy-first): when false, the picked folder is never
     // persisted and no *standing* (persistable) read grant is taken — only the
     // transient session grant — so each launch starts at the "choose a folder"
@@ -139,10 +142,17 @@ data class ScanUiState(
     val aiUnchecked: Set<String> = emptySet(),
     // Paths with an AI verification in flight (drives the per-file "checking…" banner).
     val verifyingAiPaths: Set<String> = emptySet(),
-    // Mirrors ScanSettings.hideLowConfidence. Filtering happens at DISPLAY time via
-    // [visibleFindingsByPath]: the underlying findings stay complete, so toggling
+    // Mirrors ScanSettings.sensitivity. Filtering happens at DISPLAY time via
+    // [visibleFindingsByPath]: the underlying findings stay complete, so changing
     // the setting never requires a rescan and Insights history records everything.
-    val hideLowConfidence: Boolean = false,
+    //
+    // Defaults to EVERYTHING regardless of what ScanSettings defaults to, and
+    // deliberately so: DataStore is asynchronous, so this holds its default until the
+    // first real emission lands. Seeding it PERMISSIVE means that window can only ever
+    // show more than the user asked for — never fewer bands than their stored level,
+    // and never a narrowed clean claim for a level they did not choose. Showing extra
+    // findings for an instant cannot falsely reassure anyone; hiding them can.
+    val sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
     val errorMessage: String? = null,
     val accessErrors: List<String> = emptyList(),
     // True once a content scan has run to completion, EVEN IF it produced no
@@ -230,16 +240,18 @@ data class ScanUiState(
     }
 
     /**
-     * The findings as displayed: AI up-ranks applied (raise-only, pure transform),
-     * then LOW-confidence findings removed when "Hide low-confidence findings" is on.
-     * All UI surfaces + counts read THIS map, so both the AI overlay and the hide-low
-     * setting apply consistently everywhere with no extra plumbing.
+     * The findings as displayed: AI up-ranks applied (raise-only, pure transform), then
+     * the bands [sensitivity] does not report removed. All UI surfaces + counts read THIS
+     * map, so both the AI overlay and the sensitivity level apply consistently everywhere
+     * with no extra plumbing.
+     *
+     * The ORDER is load-bearing and must stay this way round: the AI overlay first, the
+     * band filter second. An AI up-rank of a MEDIUM finding to HIGH is exactly the case
+     * where the model earns its keep, and at HIGH_ONLY the reverse order would filter that
+     * finding out before the overlay could ever raise it.
      */
     val visibleFindingsByPath: Map<String, FileFindings>
-        get() = findingsByPath.mapValues { (_, f) ->
-            val eff = withEffectiveBands(f)
-            if (hideLowConfidence) eff.filteringLowConfidence() else eff
-        }
+        get() = findingsByPath.mapValues { (_, f) -> withEffectiveBands(f).filtering(sensitivity) }
 
     val totalFindings: Int get() = visibleFindingsByPath.values.sumOf { it.findingCount }
     val filesWithHits: Int get() = visibleFindingsByPath.values.count { it.findingCount > 0 }
@@ -381,12 +393,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             )
             reportAppLaunched(resolved.getOrNull().orEmpty())
         }
-        // Mirror the display-time hide-low setting into UI state so every surface
-        // (rows, totals, Dashboard, All Results) filters consistently — and a
-        // toggle applies instantly, no rescan needed.
+        // Mirror the display-time sensitivity level into UI state so every surface
+        // (rows, totals, Dashboard, All Results) filters consistently — and a change
+        // applies instantly, no rescan needed. Collected from the DataStore flow rather
+        // than the eagerly-seeded `settings` StateFlow, so state only ever holds a level
+        // the user actually stored (see ScanUiState.sensitivity on why its own default is
+        // the permissive one).
         viewModelScope.launch {
             store.scanSettings.collect { s ->
-                _state.update { it.copy(hideLowConfidence = s.hideLowConfidence) }
+                _state.update { it.copy(sensitivity = s.sensitivity) }
             }
         }
         // Reschedule the scan reminder on launch (mirrors iOS scheduling on launch),

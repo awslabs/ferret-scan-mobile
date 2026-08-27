@@ -262,8 +262,9 @@ has no auto-managed pre-commit hook, so it needs `go install`.
   **Quick Actions**, **Remember last folder** (opt-in).
 - **Scan honesty / Android-parity guardrails** — refuses to scan when every detector
   is disabled (with a clear message); a "Save scan history" opt-out; a coverage caveat
-  ("Scanned with N of M detectors · low-confidence hidden") on the risk banner and
-  dashboard; and fail-loud handling of files that can't be decoded (marked Skipped ·
+  that NAMES the bands withheld ("Scanned with N of M detectors · high-risk findings
+  only") on the risk banner and dashboard; and fail-loud handling of files that can't
+  be decoded (marked Skipped ·
   "Could not be read", with a partial-results banner).
 
 ## Contributing
