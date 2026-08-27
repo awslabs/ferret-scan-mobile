@@ -56,6 +56,22 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: a scan you stopped was announced as one that finished.** Cancelling
+  keeps the partial results on purpose, so `findingsByPath` stayed non-empty and
+  `hasScanned` stayed true — and every completion surface reads `hasScanned`. The
+  result: "Scan complete — no sensitive data found", the green **No sensitive data
+  found** on the results bar, an **All Clear** gauge sweep on the Dashboard, an
+  auto-jump to that Dashboard, and an exported PDF printing the clean claim in a
+  document that outlives the screen. Stopping during *enumeration* was worse: the
+  empty file list stated that the folder held nothing scannable, about a folder
+  that was never finished being read — and offered no way to retry, because the
+  scan bar hides itself when there are no documents. `ScanUiState.wasCancelled`
+  is now the discriminator all of them consult. Findings a stopped scan did
+  produce are real and are kept (only high-risk levels stand; a zero-findings
+  result is downgraded to *not scanned*, because unreached files are unknown, not
+  clean), and the flag is cleared both when a new run starts and when one
+  finishes — so a cancel landing in the last unsuspended moment of a scan cannot
+  caveat complete results.
 - **Insights: All-Time Total could read LOWER than Active Findings** (measured 131 vs
   90 on a real 6-file scan). `FindingSignature`'s identity is value-blind — `masked`
   erases a value's characters — so several *different* values of the same shape on the

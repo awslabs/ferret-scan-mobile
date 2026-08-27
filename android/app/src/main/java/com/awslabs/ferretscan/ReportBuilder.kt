@@ -36,6 +36,14 @@ object ReportBuilder {
          * report entirely. Defaulted so existing callers and tests still compile.
          */
         val incompleteFiles: List<IncompleteFile> = emptyList(),
+        /**
+         * True when the user stopped the scan before it finished. A different fact from
+         * [incompleteFiles] — those are files the engine opened but could not fully
+         * read, whereas a stopped scan's remaining files were never opened at all, so
+         * they cannot appear in any list here. Both invalidate a clean claim.
+         * Defaulted so existing callers and tests still compile.
+         */
+        val stoppedEarly: Boolean = false,
     )
 
     /**
@@ -157,6 +165,9 @@ object ReportBuilder {
         // scan's coverage. Say how many were not fully read, right next to the count.
         val summaryLine = buildString {
             append("${summary.filesScanned} files scanned")
+            // "N files scanned" is the count the scan REACHED. Say that it stopped right
+            // where the count is read, or the number implies it was the whole folder.
+            if (summary.stoppedEarly) append(" (scan stopped early)")
             if (incomplete.isNotEmpty()) append(" (${incomplete.size} not fully read)")
             append(" · ${summary.totalFindings} findings in ${summary.filesWithFindings} files")
             append(" · ${summary.highRisk} high-risk")
@@ -169,14 +180,30 @@ object ReportBuilder {
             summaryLine = summaryLine,
             groups = groups,
             // Only claim a clean result when the whole scan actually completed. With
-            // any file unread this stays null and the caveat below speaks instead —
-            // "No sensitive data found." over a partial scan is a false negative
-            // wearing a reassuring label, and a PDF outlives the screen that showed it.
-            emptyMessage =
-                if (groups.isEmpty() && incomplete.isEmpty()) "No sensitive data found." else null,
-            incompleteNote = if (incomplete.isEmpty()) null else
-                "${incomplete.size} file(s) could not be fully read and may contain " +
-                    "undetected sensitive data:",
+            // any file unread — or with the scan stopped before it got to them — this
+            // stays null and the caveat below speaks instead: "No sensitive data found."
+            // over a partial scan is a false negative wearing a reassuring label, and a
+            // PDF outlives the screen that showed it.
+            emptyMessage = if (groups.isEmpty() && incomplete.isEmpty() && !summary.stoppedEarly) {
+                "No sensitive data found."
+            } else {
+                null
+            },
+            incompleteNote = when {
+                // A stopped scan's unreached files cannot be listed (they were never
+                // opened), so the note has to carry the caveat on its own.
+                summary.stoppedEarly && incomplete.isEmpty() ->
+                    "This scan was stopped before it finished. Files it did not reach " +
+                        "were never examined and may contain undetected sensitive data."
+                summary.stoppedEarly ->
+                    "This scan was stopped before it finished, and ${incomplete.size} " +
+                        "file(s) it did reach could not be fully read. Anything not " +
+                        "examined may contain undetected sensitive data:"
+                incomplete.isEmpty() -> null
+                else ->
+                    "${incomplete.size} file(s) could not be fully read and may contain " +
+                        "undetected sensitive data:"
+            },
             incompleteLines = incomplete.map { f ->
                 val why = f.reason.ifBlank { "scan did not fully complete" }
                 "${f.name} — $why"
