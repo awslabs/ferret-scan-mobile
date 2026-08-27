@@ -24,13 +24,18 @@ struct PhotoScanView: View {
     @ObservedObject var settings: ScanSettings
     @ObservedObject var insightsStore: InsightsStore
     @StateObject private var scanner = PhotoOCRScanner()
-    // A dedicated VM for the photo results' dashboard, so photo findings never
-    // pollute the shared folder-scan state on the Scan tab.
-    @StateObject private var dashboardVM = ScanViewModel()
+    /// The SHARED results view model, passed in rather than created here.
+    ///
+    /// This sheet used to own a private `ScanViewModel`, so a photo scan wrote its results
+    /// into a model that was destroyed with the sheet — the Scan tab behind it still showed
+    /// whatever folder was loaded, and the photos the user had just scanned existed nowhere
+    /// afterwards. Writing into the shared model is what makes "Scan Photos" land on photo
+    /// results, the same way "Scan a Folder" lands on folder results.
+    @ObservedObject var resultsVM: ScanViewModel
 
     var body: some View {
         PhotoScanContent(settings: settings, insightsStore: insightsStore,
-                         scanner: scanner, dashboardVM: dashboardVM, isModal: true)
+                         scanner: scanner, dashboardVM: resultsVM, isModal: true)
     }
 }
 #endif
@@ -268,7 +273,8 @@ struct PhotoScanContent: View {
                 // reads), so the report matches what the user sees.
                 exportItems = ReportGenerator.items(
                     format: format, folderName: dashboardVM.folderName,
-                    documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath)
+                    documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath,
+                    sensitivity: scanner.sensitivity)
             }
             // Present the share sheet imperatively via UIKit, NOT a nested .sheet:
             // this view is itself a sheet and already hosts .fullScreenCover(s); a
@@ -282,7 +288,7 @@ struct PhotoScanContent: View {
                 guard !items.isEmpty else { return }
                 scanner.insightsStore = insightsStore   // for explicit AI verify/undo syncs
                 scanner.configure(checks: settings.enabledChecks,
-                                  hideLowConfidence: settings.hideLowConfidence,
+                                  sensitivity: settings.sensitivity,
                                   allDetectorsDisabled: settings.allDetectorsDisabled)
                 scanner.scan(items: items)
                 pickedItems = []
@@ -297,7 +303,7 @@ struct PhotoScanContent: View {
                 guard LaunchOptions.seedPhotos else { return }
                 scanner.insightsStore = insightsStore
                 scanner.configure(checks: settings.enabledChecks,
-                                  hideLowConfidence: settings.hideLowConfidence,
+                                  sensitivity: settings.sensitivity,
                                   allDetectorsDisabled: settings.allDetectorsDisabled)
                 scanner.seedDebugResults()
             }
@@ -312,8 +318,23 @@ struct PhotoScanContent: View {
                 guard !scanning, scanner.scannedCount > 0 else { return }
                 let findings = scanner.results.map(\.findings)
                 // Load into the DEDICATED dashboard VM (not the shared folder vm).
+                // Reveal needs the OCR text, which only this scanner holds — so the
+                // shared model gets a provider pointing at it. Without this, photo rows in
+                // the shared results list can never unmask: the device-scan route installed
+                // one, the manual "Scan Photos" route did not, so the same photo finding
+                // was revealable or not depending on how it was scanned.
+                //
+                // Captures the scanner strongly on purpose: the provider is called later,
+                // when a row is tapped, and must outlive this scan.
+                dashboardVM.photoRevealProvider = { [scanner] path in
+                    await scanner.revealedFindings(forPath: path)
+                }
+
+                dashboardVM.photoRemaskHandler = { [scanner] in scanner.maskAllRevealed() }
                 dashboardVM.loadExternalResults(sourceName: "Photos", results: findings,
-                                                 totalScanned: scanner.scannedCount)
+                                                 totalScanned: scanner.scannedCount,
+                                                 cleanNames: scanner.cleanLabels,
+                                       scannedAt: scanner.sensitivity)
                 // Honor the save-scan-history opt-out (privacy): skip persisting.
                 if settings.saveScanHistory {
                     insightsStore.recordScan(
@@ -578,7 +599,7 @@ struct PhotoScanContent: View {
     private func configureAndScan(fileURLs: [URL]) {
         scanner.insightsStore = insightsStore
         scanner.configure(checks: settings.enabledChecks,
-                          hideLowConfidence: settings.hideLowConfidence,
+                          sensitivity: settings.sensitivity,
                           allDetectorsDisabled: settings.allDetectorsDisabled)
         scanner.scan(fileURLs: fileURLs)
     }
@@ -630,7 +651,7 @@ struct PhotoScanContent: View {
                             Text(scanner.scannedCount == 0 && totalFindings == 0
                                  ? "No readable text found"
                                  : totalFindings == 0
-                                    ? "No sensitive data found"
+                                    ? scanner.sensitivity.cleanHeadline
                                     : "\(pluralized(totalFindings, "finding")) in your photos")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
@@ -646,6 +667,8 @@ struct PhotoScanContent: View {
                                 .foregroundStyle(.tint)
                         }
                     }
+                    // Whole row tappable — the Spacer was a dead zone.
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(totalFindings == 0)
@@ -689,7 +712,7 @@ struct PhotoScanContent: View {
                 if !scanner.results.isEmpty {
                     Button {
                         scanner.configure(checks: settings.enabledChecks,
-                                          hideLowConfidence: settings.hideLowConfidence,
+                                          sensitivity: settings.sensitivity,
                                           allDetectorsDisabled: settings.allDetectorsDisabled)
                         scanner.rescan()
                     } label: {

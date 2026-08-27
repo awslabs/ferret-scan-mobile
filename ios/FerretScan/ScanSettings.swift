@@ -27,17 +27,53 @@ final class ScanSettings: ObservableObject {
         didSet { defaults.set(includeHidden, forKey: Keys.includeHidden) }
     }
 
-    /// Hide LOW-confidence findings from the results (reduce noise).
-    @Published var hideLowConfidence: Bool {
-        didSet { defaults.set(hideLowConfidence, forKey: Keys.hideLow) }
+    /// How much to report. See `FindingSensitivity`.
+    @Published var sensitivity: FindingSensitivity {
+        didSet { defaults.set(sensitivity.rawValue, forKey: Keys.sensitivity) }
     }
 
-    /// Off by default (privacy-first): when false, the picked folder is forgotten
-    /// on each launch — no bookmark is persisted and the app opens on the "choose a
-    /// folder" screen. When true, a security-scoped bookmark is stored so the folder
-    /// can be re-opened on the next launch without a re-pick.
+    /// Whether ANY confidence band is being withheld.
+    ///
+    /// Was a stored @Published Bool and the app's only sensitivity control. Now derived, so
+    /// the two can never disagree. Every former call site was migrated to `sensitivity`
+    /// itself (a Bool cannot distinguish high-only from balanced), so this survives only as
+    /// a convenience predicate — `coverageCaveat` and anything else that just needs to know
+    /// "is this scan narrowed at all".
+    var hideLowConfidence: Bool { sensitivity != .everything }
+
+
+    /// ON by default. When true, a security-scoped bookmark is stored so the folder
+    /// can be re-opened on the next launch without a re-pick; when false the picked
+    /// folder is forgotten on each launch and the app opens on "choose a folder".
+    ///
+    /// This was deliberately OFF ("privacy-first") and was flipped on purpose, so the
+    /// reasoning matters. iOS gives an app no way to enumerate Downloads, iCloud Drive
+    /// or anything else outside its container — a user-granted folder is the ONLY
+    /// route. With no persisted grant, a one-tap "scan my device" is impossible: every
+    /// scan would begin with a document picker. Forgetting the grant did not reduce
+    /// what the app could read while running; it only forced the user to re-authorize
+    /// the same folder repeatedly, and the likely outcome of that friction is people
+    /// not scanning at all.
+    ///
+    /// What actually protects the user is unchanged: the bookmark is a scoped grant
+    /// the user chose, revocable by turning this off (which deletes it), it grants no
+    /// access to anything they did not pick, and nothing scanned leaves the device.
+    ///
+    /// `object(forKey:) as? Bool ?? true`, not `bool(forKey:)` — anyone who
+    /// explicitly turned this OFF under the old default keeps their choice; only an
+    /// unset value becomes true.
     @Published var rememberLastFolder: Bool {
         didSet { defaults.set(rememberLastFolder, forKey: Keys.rememberFolder) }
+    }
+
+    /// How many of the most recent photos a device scan examines.
+    ///
+    /// Bounded by default because a full-library OCR pass is minutes of Vision work and
+    /// real battery on a phone with thousands of images, while the risk is heavily
+    /// front-loaded — a screenshotted login from last week, not a holiday photo from
+    /// 2015. `PhotoLibraryAccess.scanAllLimit` means no bound, chosen explicitly.
+    @Published var photoScanLimit: Int {
+        didSet { defaults.set(photoScanLimit, forKey: Keys.photoScanLimit) }
     }
 
     /// Scan reminder enabled.
@@ -101,8 +137,10 @@ final class ScanSettings: ObservableObject {
         static let disabled = "disabledChecks"
         static let recursive = "recursive"
         static let includeHidden = "includeHidden"
-        static let hideLow = "hideLowConfidence"
+        static let hideLow = "hideLowConfidence"        // legacy, migration source only
+        static let sensitivity = "findingSensitivity"
         static let rememberFolder = "rememberLastFolder"
+        static let photoScanLimit = "photoScanLimit"
         static let reminderEnabled = "reminderEnabled"
         static let reminderDays = "reminderDays"
         static let lastScanDate = "lastScanDate"
@@ -121,8 +159,33 @@ final class ScanSettings: ObservableObject {
         // Default recursive = true; only override if the user set it before.
         self.recursive = defaults.object(forKey: Keys.recursive) as? Bool ?? true
         self.includeHidden = defaults.bool(forKey: Keys.includeHidden)
-        self.hideLowConfidence = defaults.bool(forKey: Keys.hideLow)
-        self.rememberLastFolder = defaults.bool(forKey: Keys.rememberFolder)
+        // Migration. A stored level wins. Otherwise, if the user had ever touched the old
+        // toggle, PRESERVE what they were seeing — quietly dropping the medium band from
+        // someone's existing scans would hide findings they had already been shown, which
+        // is the one outcome a scanner must not produce silently. Only a genuinely fresh
+        // install gets the new quieter default.
+        if let raw = defaults.string(forKey: Keys.sensitivity),
+           let stored = FindingSensitivity(rawValue: raw) {
+            self.sensitivity = stored
+        } else if defaults.object(forKey: Keys.hideLow) != nil {
+            self.sensitivity = defaults.bool(forKey: Keys.hideLow) ? .balanced : .everything
+        } else if defaults.object(forKey: Keys.lastScanDate) != nil {
+            // An EXISTING user who never opened Settings. The `hideLow` key is only written
+            // when the old toggle was touched, so "no key" conflated a brand-new install with
+            // someone who had been scanning for months on the old default (lows shown). They
+            // would have opened the app to find the medium AND low bands silently gone from
+            // results they had already reviewed — the exact outcome the branch above exists to
+            // prevent, reached by a different route.
+            //
+            // `lastScanDate` is the marker because it is only ever written after a completed
+            // scan, so its presence means the app has produced results for this user before.
+            self.sensitivity = .everything
+        } else {
+            // Genuinely fresh install: no stored level, no old toggle, no scan history.
+            self.sensitivity = .highOnly
+        }
+        self.rememberLastFolder = defaults.object(forKey: Keys.rememberFolder) as? Bool ?? true
+        self.photoScanLimit = (defaults.object(forKey: Keys.photoScanLimit) as? Int) ?? 200
         self.reminderEnabled = defaults.object(forKey: Keys.reminderEnabled) as? Bool ?? true
         self.reminderDays = (defaults.object(forKey: Keys.reminderDays) as? Int) ?? 14
         self.lastScanDate = defaults.object(forKey: Keys.lastScanDate) as? Date
@@ -162,7 +225,14 @@ final class ScanSettings: ObservableObject {
         if !allChecks.isEmpty && !disabledChecks.isEmpty {
             parts.append("\(enabledCount) of \(allChecks.count) detectors")
         }
-        if hideLowConfidence { parts.append("low-confidence hidden") }
+        // Name the band(s) actually withheld. "low-confidence hidden" understated the
+        // new default, which also withholds the MEDIUM band — a report that omits medium
+        // findings while claiming only lows were hidden misrepresents its own coverage.
+        switch sensitivity {
+        case .highOnly: parts.append("high-risk findings only")
+        case .balanced: parts.append("low-confidence hidden")
+        case .everything: break
+        }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

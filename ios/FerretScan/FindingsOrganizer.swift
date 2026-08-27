@@ -12,7 +12,7 @@ struct FlatFinding: Identifiable, Hashable {
     let fileExt: String
 
     var id: String { finding.qualifiedID(inFileAt: filePath) }
-    var category: FileCategory { FileCategory.from(ext: fileExt) }
+    var category: FileCategory { FileCategory.from(path: filePath, ext: fileExt) }
 }
 
 /// How the aggregated findings list is grouped.

@@ -79,7 +79,8 @@ struct MacScanView: View {
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
                 exportItems = ReportGenerator.items(
                     format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath)
+                    documents: vm.documents, findingsByPath: vm.findingsByPath,
+                    sensitivity: vm.sensitivity)
             }
             .alert("Couldn’t read that folder",
                    isPresented: Binding(get: { vm.errorMessage != nil },
@@ -513,9 +514,19 @@ struct MacScanView: View {
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.orange)
                         } else if vm.totalFindings == 0 {
-                            Label("No sensitive data found", systemImage: "checkmark.seal.fill")
+                            // Level-dependent, matching iOS's ResultsSummaryBar. This was
+                            // left on the literal string when the iOS side was migrated, so
+                            // the Mac made the unqualified claim while the medium and low
+                            // bands were withheld — on a shared setting that now defaults to
+                            // high-risk-only.
+                            Label(vm.sensitivity.cleanHeadline, systemImage: "checkmark.seal.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.green)
+                            if let caveat = vm.sensitivity.cleanCaveat {
+                                Text(caveat)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         } else {
                             Text("\(pluralized(vm.totalFindings, "finding")) in \(pluralized(vm.filesWithHits, "file"))")
                                 .font(.subheadline.bold())
@@ -659,7 +670,7 @@ struct MacScanView: View {
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
                          checks: settings.enabledChecks,
-                         hideLowConfidence: settings.hideLowConfidence,
+                         sensitivity: settings.sensitivity,
                          allDetectorsDisabled: settings.allDetectorsDisabled)
     }
 

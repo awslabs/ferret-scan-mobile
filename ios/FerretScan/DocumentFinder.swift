@@ -15,7 +15,13 @@ struct FoundDocument: Identifiable, Hashable {
     var id: String { path }
 
     /// SF Symbol chosen from the file extension, for a friendly list.
+    ///
+    /// Photo-library rows come from the device scan with a synthetic `photo:<hash>` path
+    /// and NO extension, so this fell through to "doc" and a camera-roll screenshot was
+    /// drawn with a document icon. Checked on the PATH first, because the extension is the
+    /// one thing those rows do not have.
     var iconName: String {
+        if path.hasPrefix("photo:") { return "photo" }
         switch ext.lowercased() {
         case ".pdf": return "doc.richtext"
         case ".doc", ".docx", ".odt", ".rtf": return "doc.text"

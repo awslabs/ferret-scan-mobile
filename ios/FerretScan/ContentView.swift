@@ -65,7 +65,7 @@ struct ContentView: View {
                         vm.applySettings(recursive: settings.recursive,
                                          includeHidden: settings.includeHidden,
                                          checks: settings.enabledChecks,
-                                         hideLowConfidence: settings.hideLowConfidence,
+                                         sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                         vm.scanContents()
                     }
@@ -81,7 +81,7 @@ struct ContentView: View {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
                                      checks: settings.enabledChecks,
-                                     hideLowConfidence: settings.hideLowConfidence,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.selectFolder(url)
                     // Persist a bookmark only when the user opted in.
@@ -103,7 +103,7 @@ struct ContentView: View {
                 DashboardView(vm: vm, coverageCaveat: settings.coverageCaveat)
             }
             .sheet(isPresented: $showingPhotoScan) {
-                PhotoScanView(settings: settings, insightsStore: insightsStore)
+                PhotoScanView(settings: settings, insightsStore: insightsStore, resultsVM: vm)
             }
             .sheet(isPresented: $showingSettings, onDismiss: {
                 // A detector/scan-option change should refresh the current scan so
@@ -113,7 +113,7 @@ struct ContentView: View {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
                                      checks: settings.enabledChecks,
-                                     hideLowConfidence: settings.hideLowConfidence,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.scanContents()
                 }
@@ -129,7 +129,8 @@ struct ContentView: View {
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
                 exportItems = ReportGenerator.items(
                     format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath)
+                    documents: vm.documents, findingsByPath: vm.findingsByPath,
+                    sensitivity: vm.sensitivity)
             }
             .alert("Couldn’t read that folder",
                    isPresented: Binding(get: { vm.errorMessage != nil },
@@ -213,28 +214,12 @@ struct ContentView: View {
                 // unless the user cleared history while it was running, or has opted
                 // out of saving history (privacy: nothing is written, not
                 // written-then-deleted).
-                if vm.hasScanned, settings.saveScanHistory, let folder = vm.folder,
-                   insightsStore.resetGeneration == scanStartResetGeneration {
-                    insightsStore.recordScan(
-                        folderPath: folder.path,
-                        folderName: vm.folderName,
-                        totalFiles: vm.documents.count,
-                        findingsByPath: vm.findingsByPath)
-                }
-                // Badge the app icon with current exposure (raw findings across the
-                // latest scan of each location) — the SAME number Home's "Overall"
-                // card and the widget show, so they always agree.
-                NotificationManager.setBadge(insightsStore.currentExposure.total)
-                // Write widget data and reload the home-screen widget.
-                writeWidgetData()
-                WidgetCenter.shared.reloadAllTimelines()
-                // Record scan date and reschedule reminder.
-                settings.lastScanDate = Date()
-                if settings.reminderEnabled {
-                    NotificationManager.scheduleReminderIfNeeded(
-                        lastScanDate: settings.lastScanDate,
-                        intervalDays: settings.reminderDays)
-                }
+                // Record + badge + widget + reminder, via the shared helper. This block
+                // used to live here inline, which meant it ran only while THIS view was
+                // mounted — so a scan started from Home recorded nothing and Home's
+                // dials (which read insightsStore) stayed empty. See ScanCompletion.
+                ScanCompletion.finish(vm: vm, settings: settings, insightsStore: insightsStore,
+                                      startResetGeneration: scanStartResetGeneration)
                 // Auto-open this scan's dashboard ONLY if the user kicked the scan
                 // off from this tab (its Done returns here to the results). A scan
                 // triggered elsewhere — e.g. a Settings change on Home — must not
@@ -303,7 +288,80 @@ struct ContentView: View {
                                    group: groupMode, sort: sortMode, search: searchText)
     }
 
+#if os(iOS)
+    /// "Scan a Folder" / "Scan Photos", the two actions removed from Home.
+    ///
+    /// Compact and side-by-side so they do not push the results off screen — this tab
+    /// serves both jobs, and neither should require scrolling to find.
+    private var manualScanActions: some View {
+        HStack(spacing: 10) {
+            Button { showingPicker = true } label: {
+                Label("Scan a Folder", systemImage: "folder.badge.plus")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            // BOTH secondary. Prominent here put a second filled blue button on a screen
+            // that already ends in one ("Scan N files for sensitive data") — two primary
+            // actions competing, with nothing saying which is the main one. These two
+            // CHANGE what is loaded; the bottom button scans what already is.
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("ScanAFolder")
+
+            Button { showingPhotoScan = true } label: {
+                Label("Scan Photos", systemImage: "photo.badge.magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("ScanPhotosAction")
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+#endif
+
     private var documentList: some View {
+        VStack(spacing: 0) {
+            #if os(iOS)
+            // The two MANUAL scan actions lead this tab.
+            //
+            // Home owns the automatic scan now, so this tab is where a user comes to scan
+            // something SPECIFIC — but it opened straight onto the previous scan's file
+            // list, which is both stale and already summarised on Home. Landing on last
+            // week's results when you came to scan a new folder is the wrong answer to the
+            // question the tap asked.
+            //
+            // Kept ABOVE the results rather than replacing them: the file list is still
+            // the only place to browse every file (including ones with no findings), so
+            // hiding it behind another tap would trade one dead end for another.
+            manualScanActions
+            #endif
+
+            // A REMEMBERED folder is not a chosen one. Restoring the bookmark enumerates
+            // it, which meant arriving here showed a folder and all its files with nothing
+            // selected in this session — and the primary button read "Scan 7 files for
+            // sensitive data", so it was not even results: it was an unscanned directory
+            // listing presented as if it were the answer.
+            //
+            // Offered instead of imposed: the folder is still one tap away, which is the
+            // whole point of remembering it. `showRestoredFolderPrompt` is hardwired false
+            // on macOS, so this branch is iOS-only WITHOUT splitting a brace across an
+            // #if — which the compiler rejects, since each branch must stand alone.
+            if showRestoredFolderPrompt {
+                restoredFolderLauncher
+                Spacer()
+            } else {
+                resultsContent
+            }
+        }
+    }
+
+    /// The header, risk banner and file listing — everything that describes a scan.
+    @ViewBuilder
+    private var resultsContent: some View {
         VStack(spacing: 0) {
             SummaryHeader(vm: vm, lastScanDate: settings.lastScanDate) { showingSkipped = true }
 
@@ -346,7 +404,7 @@ struct ContentView: View {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
                                      checks: settings.enabledChecks,
-                                     hideLowConfidence: settings.hideLowConfidence,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.scan(thenScanContents: vm.hasScanned)
                 }
@@ -358,6 +416,74 @@ struct ContentView: View {
             }
         }
     }
+
+    /// True while the tab would otherwise show a folder the user did not choose here.
+    ///
+    /// Requires ALL of: the folder came from the bookmark, no findings exist yet, and
+    /// nothing is in flight. Once a scan produces findings the listing is the result of
+    /// something the user asked for, so it stays — and a folder picked in this session is
+    /// never suppressed, because `folderWasRestored` is only set by the restore path.
+    ///
+    /// Always false on macOS: that window shows a persistent sidebar with its own sources
+    /// list, so a restored folder there is visibly one of several things on screen rather
+    /// than the whole view.
+    private var showRestoredFolderPrompt: Bool {
+        #if os(iOS)
+        return vm.shouldOfferRestoredFolder
+        #else
+        return false
+        #endif
+    }
+
+#if os(iOS)
+
+    /// The launcher shown in place of an unrequested listing.
+    private var restoredFolderLauncher: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "magnifyingglass.circle")
+                .font(.system(size: 44))
+                .foregroundStyle(.tint)
+            Text("What do you want to scan?")
+                .font(.headline)
+            Text("Pick a folder or your photos above. Nothing is scanned until you choose.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // The remembered folder, offered by NAME and with its size, so resuming is
+            // one tap — without the tab opening on its contents unbidden.
+            if vm.hasFolder && !vm.documents.isEmpty {
+                Divider().padding(.vertical, 2)
+                // "Saved folder", NOT "last time you scanned". This reads the remembered
+                // BOOKMARK, which is only ever a folder — so after a photo scan it claimed
+                // the last scan was a folder, which was simply false. The two are different
+                // facts and only one of them is in this string.
+                Text("Saved folder")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button {
+                    runContentScan()
+                } label: {
+                    Label("\(vm.folderName) · \(pluralized(vm.documents.count, "file"))",
+                          systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("RescanRememberedFolder")
+                Button("Browse its files without scanning") {
+                    vm.folderWasRestored = false
+                }
+                .font(.footnote)
+                .accessibilityIdentifier("BrowseRememberedFolder")
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 36)
+    }
+#endif
 
     @ViewBuilder
     private func sectionHeader(_ section: DocumentSection) -> some View {
@@ -417,7 +543,23 @@ struct ContentView: View {
 
     @ViewBuilder
     private var scanBar: some View {
+        #if os(iOS)
+        // Suppressed while the launcher is up: it carries its own re-scan button, and two
+        // buttons scanning the same remembered folder is the duplication being removed.
+        if showRestoredFolderPrompt {
+            EmptyView()
+        } else if vm.hasFolder && !vm.documents.isEmpty {
+            scanBarContent
+        }
+        #else
         if vm.hasFolder && !vm.documents.isEmpty {
+            scanBarContent
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var scanBarContent: some View {
             VStack(spacing: 8) {
                 if vm.isDetecting {
                     HStack {
@@ -456,7 +598,6 @@ struct ContentView: View {
             .animation(.easeInOut(duration: 0.3), value: vm.isDetecting)
             .padding(.vertical, 8)
             .background(.bar)
-        }
     }
 
     // MARK: - Toolbar
@@ -467,22 +608,14 @@ struct ContentView: View {
             if vm.hasFolder && !vm.documents.isEmpty {
                 groupSortMenu
             }
+            // NOTE: the "+" menu that briefly lived here is gone. Once the two actions
+            // became visible at the top of the list it was a third copy of them — the
+            // duplication this whole rework exists to remove.
             Menu {
                 Button {
                     showingDashboard = true
                 } label: {
                     Label("Dashboard", systemImage: "gauge.with.dots.needle.33percent")
-                }
-                Divider()
-                Button {
-                    showingPicker = true
-                } label: {
-                    Label("Choose Folder…", systemImage: "folder.badge.plus")
-                }
-                Button {
-                    showingPhotoScan = true
-                } label: {
-                    Label("Scan Photos…", systemImage: "photo.badge.magnifyingglass")
                 }
                 if vm.hasFolder {
                     Divider()
@@ -560,7 +693,7 @@ struct ContentView: View {
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
                          checks: settings.enabledChecks,
-                         hideLowConfidence: settings.hideLowConfidence,
+                         sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
         vm.scan()
     }
@@ -589,7 +722,7 @@ struct ContentView: View {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
                                      checks: settings.enabledChecks,
-                                     hideLowConfidence: settings.hideLowConfidence,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.scan(thenScanContents: true)
                 }
@@ -611,7 +744,7 @@ struct ContentView: View {
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
                          checks: settings.enabledChecks,
-                         hideLowConfidence: settings.hideLowConfidence,
+                         sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
         vm.scanContents()
     }
@@ -631,15 +764,19 @@ private struct SummaryHeader: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "folder.fill")
+            Image(systemName: vm.resultsSourceIcon)
                 .font(.title2)
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text(vm.folderName)
+                Text(vm.resultsSourceTitle)
                     .font(.headline)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Text("\(pluralized(vm.totalFiles, "file")) found")
+                    // Counts per source, not one "N files found" total. A device scan of
+                    // a folder plus the camera roll used to describe itself with the
+                    // folder's name and a folder icon, which made the photo half — often
+                    // where the findings actually are — invisible.
+                    Text(vm.resultsSourceDetail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if vm.skipped > 0 {
@@ -690,9 +827,19 @@ private struct ResultsSummaryBar: View {
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.orange)
                         } else if vm.totalFindings == 0 {
-                            Label("No sensitive data found", systemImage: "checkmark.seal.fill")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(vm.sensitivity.cleanHeadline,
+                                      systemImage: "checkmark.seal.fill")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.green)
+                                // The claim is qualified where it is made, not only in a
+                                // coverage footnote elsewhere.
+                                if let caveat = vm.sensitivity.cleanCaveat {
+                                    Text(caveat)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         } else {
                             Text("\(pluralized(vm.totalFindings, "finding")) in \(pluralized(vm.filesWithHits, "file"))")
                                 .font(.subheadline.bold())

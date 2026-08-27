@@ -95,7 +95,7 @@ final class PhotoImageRenderingTests: XCTestCase {
     /// exactly how it was misread. Requires visible ink and a non-square shape.
     func testSeededPlaceholderIsNotBlank() async throws {
         let scanner = PhotoOCRScanner()
-        scanner.configure(checks: [], hideLowConfidence: false)
+        scanner.configure(checks: [], sensitivity: .everything)
         scanner.seedDebugResults()
 
         // seedDebugResults runs the engine in a Task; wait for it to land.

@@ -23,7 +23,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device.</string>
+	<string>Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device.</string>
 	<key>TelemetryDeckAppID</key>
 	<string>$(TELEMETRY_DECK_APP_ID_IOS)</string>
 	<key>UIFileSharingEnabled</key>

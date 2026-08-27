@@ -24,9 +24,9 @@ packages:
     # Pinned by REVISION (not a version tag): tags are mutable, and the generated
     # .xcodeproj's Package.resolved is gitignored (xcodegen), so this commit SHA
     # is the one durable, committable pin — same discipline as engine.lock.
-    # SDK version: 2.14.1 (the release this revision corresponds to).
+    # SDK version: 2.14.2 (the release this revision corresponds to).
     # To adopt a newer SDK: bump the revision + update the version comment.
-    revision: ad4a03ec7ea7416a4081370f21c86e55b02a5b88
+    revision: 58f436299d3f6710bcedc18aff26480aaf1879fc
 
 settings:
   base:
@@ -95,7 +95,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         # Photo OCR scan: photos are read on-device only (Vision OCR + local scan).
-        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device."
+        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."
         # TelemetryDeck App ID. EMPTY by default: telemetry is fully dormant (SDK
         # never initialized, no connection attempted) until a release build injects
         # the ID, e.g. xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>. Never commit a
@@ -254,7 +254,7 @@ targets:
       properties:
         CFBundleDisplayName: Ferret Scan
         # Photo OCR via the Photos-library picker (secondary source on macOS).
-        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in the photos you choose (on-device) to check for sensitive data. Photos never leave your device."
+        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."
         # macOS is its OWN TelemetryDeck app (separate App ID from iOS), so it
         # reads a DISTINCT build var. Dormant-by-default (empty unless injected).
         TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID_MACOS)"
