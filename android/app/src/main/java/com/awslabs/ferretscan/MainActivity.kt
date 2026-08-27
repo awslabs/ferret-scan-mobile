@@ -671,6 +671,7 @@ fun FerretScanApp(
             composable(Routes.RESULTS_PATTERN, Routes.resultsArgs) { entry ->
                 AllFindingsScreen(
                     state = state,
+                    coverage = coverage,
                     initialFilter = Routes.filterFrom(entry),
                     onOpen = { path, focus -> push(Routes.file(path, focus)) },
                     onExportMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
@@ -843,6 +844,10 @@ private fun FileDetailDestination(
             file = findings,
             focusFindingId = focusFindingId,
             isRevealing = state.isRevealing(path),
+            // state, not settings: `findings` above was filtered by state.sensitivity, so
+            // reading the level from anywhere else could label a filtered file with a
+            // different level's wording during the DataStore load window.
+            sensitivity = state.sensitivity,
             clipboardClearSeconds = settings.clipboardClearSeconds,
             onReveal = { vm.revealValues(path) },
             onHide = { vm.maskValues(path) },
@@ -1546,8 +1551,20 @@ private fun DocumentRow(
                     if (findings.medium > 0) CountChip(findings.medium, Confidence.MEDIUM)
                     if (findings.low > 0) CountChip(findings.low, Confidence.LOW)
                 }
-            } else if (findings != null) {
+            } else if (findings != null && findings.isVerifiedClean) {
                 Text("Clean", color = BrandSuccess, style = MaterialTheme.typography.bodySmall)
+            } else if (findings != null) {
+                // Zero findings but the engine did not read all of it. Deliberately NOT a
+                // green "Clean" and NOT CheckCircle: the whole point is that it must not
+                // read as a pass. Schedule is the icon DocumentOrganizer already uses for
+                // this bucket, and the detail screen for the same caveat.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Schedule, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Not fully scanned", color = MaterialTheme.colorScheme.tertiary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
             } else {
                 Text(doc.sizeHuman, style = MaterialTheme.typography.bodySmall)
             }
@@ -1710,14 +1727,43 @@ private fun ResultsSummaryBar(
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickableNoRipple { if (state.totalFindings > 0) onViewAll() }) {
+                // A zero-findings result earns the green seal only when nothing about the
+                // scan undercuts it. Three ways it can be undercut, in precedence order:
+                // the user stopped the scan, the engine could not fully read some files,
+                // or the level withheld whole confidence bands. The first two are matters
+                // of COVERAGE and cost the green entirely; the third keeps it but must say
+                // what it did not look at, which is what cleanHeadline/cleanCaveat are for.
+                val notExamined = state.filesNotExaminedWithoutFindings + state.filesWithNoResult
                 if (state.totalFindings == 0 && state.wasCancelled) {
                     // NOT the green all-clear: a zero-findings result from a scan that
                     // was stopped says nothing about the files it never opened. Neutral
                     // color and "so far" wording, qualified by the line above.
                     Text("No findings so far", fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (state.totalFindings == 0 && notExamined > 0) {
+                    // Zero findings over files the engine never fully read is not a clean
+                    // result, it is an unknown one. Amber, and it names the count so the
+                    // user can see how much of the verdict is missing.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Schedule, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "No findings — ${pluralize(notExamined, "file")} not fully examined",
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 } else if (state.totalFindings == 0) {
-                    Text("No sensitive data found", color = BrandSuccess, fontWeight = FontWeight.Bold)
+                    // Level-aware: "No sensitive data found" is only true at EVERYTHING.
+                    // At the narrower levels those words assert something the app did not
+                    // check, so the headline changes AND names the bands it skipped.
+                    Text(state.sensitivity.cleanHeadline, color = BrandSuccess,
+                        fontWeight = FontWeight.Bold)
+                    state.sensitivity.cleanCaveat?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 } else {
                     Text(
                         "${pluralize(state.totalFindings, "finding")} in ${pluralize(state.filesWithHits, "file")}",

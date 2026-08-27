@@ -41,6 +41,10 @@ class ReportBuilderTest {
         ReportBuilder.Summary(
             folderName = folder, filesScanned = files, totalFindings = findings,
             filesWithFindings = hitFiles, highRisk = high,
+            // These tests pin the masked-only invariant and the column/line shapes, which
+            // are level-independent. EVERYTHING keeps the report wording unqualified so a
+            // change to the clean-claim rules shows up in the tests that own it.
+            sensitivity = FindingSensitivity.EVERYTHING,
         )
 
     // --- Masked-only invariant ---

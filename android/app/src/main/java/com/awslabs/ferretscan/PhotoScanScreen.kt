@@ -164,6 +164,7 @@ fun PhotoScanScreen(
                     }
                     ResultsState(
                         state = state,
+                        sensitivity = sensitivity,
                         clipboardClearSeconds = clipboardClearSeconds,
                         aiAvailable = aiAvailable,
                         onPickMore = ::pick,
@@ -376,6 +377,9 @@ private fun EmptyState(blockedMessage: String?, onPick: () -> Unit) {
 @Composable
 private fun ResultsState(
     state: PhotoScanState,
+    // The level the results were filtered at, so a zero-findings card cannot claim more
+    // than the scan looked at.
+    sensitivity: FindingSensitivity,
     clipboardClearSeconds: Int,
     aiAvailable: Boolean,
     onPickMore: () -> Unit,
@@ -403,9 +407,22 @@ private fun ResultsState(
                 Card {
                     Column(Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (state.scanned == 0) "No readable text found in those photos."
-                            else "No sensitive data found.",
-                            style = MaterialTheme.typography.bodyMedium)
+                        // "No readable text" stays FIRST: it is a different and more
+                        // specific fact than "nothing sensitive in the text we read".
+                        if (state.scanned == 0) {
+                            Text("No readable text found in those photos.",
+                                style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            // Level-aware, same rule as the folder scan bar: only
+                            // EVERYTHING may say nothing sensitive was found.
+                            Text("${sensitivity.cleanHeadline}.",
+                                style = MaterialTheme.typography.bodyMedium)
+                            sensitivity.cleanCaveat?.let {
+                                Spacer(Modifier.height(4.dp))
+                                Text(it, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

@@ -68,7 +68,8 @@ object ReportExporter {
     ): Boolean = runCatching {
         when (format) {
             Format.CSV -> out.write(
-                ReportBuilder.csv(findings, summary.incompleteFiles).toByteArray(Charsets.UTF_8),
+                ReportBuilder.csv(findings, summary.incompleteFiles, summary.coverageCaveat)
+                    .toByteArray(Charsets.UTF_8),
             )
             Format.PDF -> writePdf(ReportBuilder.pdf(summary, findings, dateLine(nowMillis)), out)
         }
@@ -316,7 +317,10 @@ fun ExportAction(
  * surface. Never reads raw values — [FindingsOrganizer.flatten] carries the
  * [Finding]s, and [ReportBuilder] projects only masked fields off them.
  */
-fun exportDataFrom(state: ScanUiState): Pair<ReportBuilder.Summary, List<FlatFinding>> {
+fun exportDataFrom(
+    state: ScanUiState,
+    coverage: CoverageInfo,
+): Pair<ReportBuilder.Summary, List<FlatFinding>> {
     // Files the engine could not fully read. Taken from visibleFindingsByPath like
     // every other export number — it is a mapValues over the real results, so a file
     // with zero findings is still present as a key and does not fall out here.
@@ -336,6 +340,10 @@ fun exportDataFrom(state: ScanUiState): Pair<ReportBuilder.Summary, List<FlatFin
         // A stopped scan's report must not read as a finished one — see
         // ReportBuilder.Summary.stoppedEarly.
         stoppedEarly = state.wasCancelled,
+        // state, not settings: the numbers above were filtered by state.sensitivity, so
+        // the report must describe the same level that produced them.
+        sensitivity = state.sensitivity,
+        coverageCaveat = coverage.caveat,
     )
     val flat = FindingsOrganizer.flatten(state.documents, state.visibleFindingsByPath)
     return summary to flat

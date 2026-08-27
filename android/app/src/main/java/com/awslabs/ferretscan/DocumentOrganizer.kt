@@ -175,14 +175,12 @@ object DocumentOrganizer {
         return when {
             f.high > 0 || f.medium > 0 -> "Needs review"
             f.low > 0 -> "Low confidence"
-            // "Clean" means no findings AND the engine actually read the whole file —
-            // the same definition the detail screen and the exported report use. A file
-            // that errored or was only partly read comes back with zero findings and an
-            // EMPTY error, so without these two checks the aggregate list filed it
-            // under a green "Clean" heading. That is the false-clean defect, on the one
-            // surface still showing it after the detail view and the export were fixed.
-            f.error.isNotEmpty() || f.incomplete -> "Not fully scanned"
-            else -> "Clean"
+            // "Clean" means no findings AND the engine actually read the whole file.
+            // Via the shared predicate so this surface cannot drift from the detail
+            // screen, the Dashboard tiers, the Clean-only filter or the export — see
+            // FileFindings.isVerifiedClean for why zero findings alone is not enough.
+            f.isVerifiedClean -> "Clean"
+            else -> "Not fully scanned"
         }
     }
 
