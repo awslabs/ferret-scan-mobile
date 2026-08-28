@@ -231,6 +231,13 @@ internal data class PhotoScanState(
     val results: List<PhotoRow> = emptyList(),
     val scanned: Int = 0,
     val noText: Int = 0,
+    // Photos we could not read at all, and photos we read but could not scan. Separate
+    // counters because they are separate facts, and the summary line must not attribute one
+    // to the other — see PhotoScanner.OcrOutcome.
+    val unreadable: Int = 0,
+    val scanFailed: Int = 0,
+    /** Photos read and scanned with nothing in them, content-addressed. */
+    val cleanPhotos: List<PhotoScanner.CleanPhoto> = emptyList(),
     val hasScanned: Boolean = false,
     val blockedMessage: String? = null,
     // The level THIS scan ran at, captured when it started — not read live from settings.
@@ -265,8 +272,18 @@ internal data class PhotoScanState(
         progress = p.fraction,
         scanned = p.scanned,
         noText = p.noText,
+        unreadable = p.unreadable,
+        scanFailed = p.scanFailed,
         results = if (p.result == null) results else results + PhotoRow(p.result),
+        cleanPhotos = if (p.cleanPhoto == null) cleanPhotos else cleanPhotos + p.cleanPhoto,
     )
+
+    /**
+     * Every photo the pass has accounted for. Equal to the number requested once a pass
+     * finishes — that identity is the point: a photo in none of these buckets is one the app
+     * has quietly lost, and its coverage would be overstated by exactly that many.
+     */
+    val accountedFor: Int get() = results.size + cleanPhotos.size + noText + unreadable + scanFailed
 }
 
 /** A photo result plus its (optional) currently-revealed raw findings. */
@@ -486,7 +503,12 @@ private fun ResultsState(
             val summary = buildString {
                 append(pluralize(state.scanned, "photo")).append(" scanned")
                 if (state.totalFindings > 0) append(" · ${pluralize(state.totalFindings, "finding")}")
-                if (state.noText > 0) append(" · ${state.noText} with no text")
+                // Each cause named as itself. "with no text" used to absorb photos we
+                // could not read AND photos whose scan failed, so a memory failure on a
+                // 12MP image was reported to the user as a fact about the photo's contents.
+                if (state.noText > 0) append(" · ${state.noText} read, nothing in them")
+                if (state.unreadable > 0) append(" · ${state.unreadable} couldn't be read")
+                if (state.scanFailed > 0) append(" · ${state.scanFailed} couldn't be scanned")
             }
             Text(summary, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -502,6 +524,15 @@ private fun ResultsState(
                             state.scanned == 0 && state.wasCancelled ->
                                 Text("Stopped before any photo was read.",
                                     style = MaterialTheme.typography.bodyMedium)
+                            // Before the textless message: "no readable text" is a claim
+                            // about the photos' CONTENTS, and it is false for photos the app
+                            // never managed to open. Saying it anyway is the same class of
+                            // error as calling an unread file clean.
+                            state.scanned == 0 && state.unreadable > 0 -> Text(
+                                "${pluralize(state.unreadable, "photo")} couldn't be read, so " +
+                                    "nothing in them was checked.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             state.scanned == 0 ->
                                 Text("No readable text found in those photos.",
                                     style = MaterialTheme.typography.bodyMedium)
@@ -519,6 +550,21 @@ private fun ResultsState(
                                     Spacer(Modifier.height(4.dp))
                                     Text(it, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                // The COVERAGE half, alongside the level half above: some
+                                // photos in this pass were never examined, so the clean
+                                // result covers fewer photos than the user picked. Exactly
+                                // the qualification a folder scan carries for a file it
+                                // could not read.
+                                val unexamined = state.unreadable + state.scanFailed
+                                if (unexamined > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "${pluralize(unexamined, "photo")} couldn't be " +
+                                            "checked, so this doesn't cover them.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
                                 }
                             }
                         }
