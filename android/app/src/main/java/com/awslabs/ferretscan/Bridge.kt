@@ -176,6 +176,15 @@ object Scanner {
                 // not optString: the engine builds this by interpolating the scanned
                 // path, so it is untrusted display text.
                 incompleteReason = r.safeString("incompleteReason"),
+                // Structured coverage disclosure (engine v2.4.0+). Only `cause` is
+                // decoded: the engine's `detail` is internal vocabulary and its `path` is
+                // the scratch-copy path, so both are fields we could only ever get wrong
+                // by rendering. Not decoding them is a stronger guarantee than remembering
+                // not to show them. `cause` still goes through safeString — it is engine
+                // text like every other string crossing this boundary.
+                notExamined = r.optJSONArray("notExamined").mapObjects {
+                    NotExaminedInfo(cause = it.safeString("cause"))
+                },
                 error = r.safeString("error"),
                 findings = findings,
             )

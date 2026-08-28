@@ -236,12 +236,32 @@ fun FileFindingsScreen(
             if (file.error.isNotEmpty()) {
                 item { Notice(file.error, Icons.Default.Warning, Confidence.MEDIUM.color) }
             }
-            if (file.incomplete) {
-                // Say WHY when the engine told us. "no document body part was found in
-                // the archive" is actionable; "results may be partial" is not.
-                val why = file.incompleteReason.ifBlank { "results may be partial" }
-                item { Notice("Scan did not fully complete — $why.",
-                    Icons.Default.Schedule, Confidence.MEDIUM.color) }
+            if (file.notFullyExamined && file.error.isEmpty()) {
+                // Say WHY, in the user's words. This used to render the engine's prose line
+                // verbatim, which is measured to be:
+                //
+                //   cannot parse: /data/…/no_backup/scan-import/<uuid>/payroll.docx: Text
+                //   Extractor: no text extracted from .docx: no document body part was
+                //   found in the archive, so document content was NOT scanned
+                //
+                // — an absolute path inside the app's own cache plus engine vocabulary, on
+                // the screen the user trusts most. coverageExplanation prefers the
+                // structured cause mapped to a sentence and keeps the prose line only as a
+                // fallback for the partial scans the engine states no cause for.
+                //
+                // The headline is cause-aware too: "no body text (metadata still scanned)"
+                // means the file's details WERE checked and may have produced the findings
+                // listed just above, so the generic caveat would contradict them.
+                item {
+                    Notice(
+                        buildString {
+                            append(file.coverageHeadline)
+                            file.coverageExplanation?.let { append(' ').append(it) }
+                        },
+                        Icons.Default.Schedule,
+                        Confidence.MEDIUM.color,
+                    )
+                }
             }
             // Two independent halves of a clean claim, and it needs BOTH. Coverage:
             // isVerifiedClean, because a file the engine could not read comes back with 0

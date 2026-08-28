@@ -88,6 +88,31 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: the file-detail caveat showed an internal filesystem path, and the
+  exported PDF carried it too.** `mobile-shared/scan.go` has forwarded the engine's
+  per-file `notExamined` disclosure all along; Android dropped it at the JSON
+  boundary and rendered the whole-run prose line instead. Measured from the facade,
+  that line is `cannot parse: /data/…/no_backup/scan-import/<uuid>/payroll.docx: Text
+  Extractor: no text extracted from .docx…` — an absolute path inside the app's own
+  scratch directory plus engine-internal vocabulary, on the screen a user trusts
+  most. The structured cause is now decoded (cause only: `detail` is engine
+  vocabulary and `path` is the scratch copy, so neither is decoded at all, which is
+  a stronger guarantee than remembering not to render them) and mapped to a plain
+  sentence per cause. One case gets the OPPOSITE of the generic caveat: "no body
+  text (metadata still scanned)" means the file's details were checked and may have
+  produced the findings shown right above it, a distinction the `incomplete` boolean
+  could not express. Android maps all seven causes the engine documents at v2.4.1 —
+  **iOS is missing "not a regular file"**, which falls through to its generic
+  fallback there.
+- **Android: an exported report could still claim clean over a file whose scan
+  failed.** The report collected its "not fully read" list by testing `incomplete`
+  alone, but a file whose scan errors arrives with a non-empty error and
+  `incomplete = false` — so it was left out of the list, and because the clean claim
+  is gated on that list being empty, the PDF printed "No sensitive data found." over
+  a folder where a scan had failed. Same false-clean class as the on-screen
+  surfaces, one layer along. `FileFindings.notFullyExamined` also consults the
+  engine's stated causes now, so a file the engine says it did not examine can never
+  be counted clean even if `incomplete` is unset.
 - **Android: the photo scan could not be stopped, and stopping it destroyed
   everything it had found.** OCR over a library is minutes, and results were handed
   back only on return — so the only way out, navigating away (which cancels the
