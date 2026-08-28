@@ -60,6 +60,47 @@ object HomeLandingData {
     fun latest(records: List<ScanRecord>): ScanRecord? = records.maxByOrNull { it.dateMillis }
 
     /**
+     * The "Latest scan" card's subject: the whole of the most recent scan, which can span
+     * several locations.
+     *
+     * A device scan writes one record per location, so the newest single record is an arbitrary
+     * one of them — observed on a real scan as "Pictures · All Clear" immediately after a scan
+     * that had just found 74 findings in Downloads. Aggregating the session is what makes the
+     * card describe what the user actually did.
+     */
+    fun latestSessionSummary(
+        records: List<ScanRecord>,
+        sensitivity: FindingSensitivity,
+    ): SessionSummary? {
+        val session = InsightsMath.latestSession(records)
+        if (session.isEmpty()) return null
+        val bands = session.map { bandsOf(it, sensitivity) }
+        return SessionSummary(
+            // One location keeps its own name; several are the device scan, and naming it after
+            // any one of them would understate what was read.
+            name = if (session.size == 1) session.single().folderName else DEVICE_SCAN_LABEL,
+            locationCount = session.size,
+            bands = Bands(
+                high = bands.sumOf { it.high },
+                medium = bands.sumOf { it.medium },
+                low = bands.sumOf { it.low },
+            ),
+            // The newest record of the session, for the "See scan" deep link. The one with the
+            // most findings would be more useful, but tapping through must land somewhere
+            // predictable, and Insights lists the rest.
+            openTarget = session.first(),
+        )
+    }
+
+    /** What the "Latest scan" card renders: one scan, however many locations it covered. */
+    data class SessionSummary(
+        val name: String,
+        val locationCount: Int,
+        val bands: Bands,
+        val openTarget: ScanRecord,
+    )
+
+    /**
      * Active findings across the latest scan of every location — the "Overall" card.
      * Identical to the Insights "Active Findings" tile (SPEC §2.12): the surfaces must
      * always show the same number.
@@ -201,8 +242,8 @@ fun HomeLandingScreen(
     val activeBands = remember(records, sensitivity) {
         HomeLandingData.activeBands(records, sensitivity)
     }
-    val latestBands = remember(latest, sensitivity) {
-        latest?.let { HomeLandingData.bandsOf(it, sensitivity) }
+    val latestSession = remember(records, sensitivity) {
+        HomeLandingData.latestSessionSummary(records, sensitivity)
     }
     val recent = remember(records) { HomeLandingData.recentLocations(records) }
     val remediatedThisScan = remember(records) { HomeLandingData.remediatedThisScan(records) }
@@ -248,18 +289,23 @@ fun HomeLandingScreen(
                 EmptyRiskCard()
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (latest != null && latestBands != null) {
+                    if (latestSession != null) {
+                        val b = latestSession.bands
                         RiskCard(
                             title = "Latest scan",
-                            subtitle = latest.folderName,
-                            high = latestBands.high, medium = latestBands.medium, low = latestBands.low,
-                            level = ThreatLevel.from(
-                                true, latestBands.high, latestBands.medium, latestBands.low,
-                            ),
+                            // "This device · 3 places" rather than one folder's name, so the card
+                            // cannot describe a fraction of what the scan read.
+                            subtitle = if (latestSession.locationCount > 1) {
+                                "${latestSession.name} · ${latestSession.locationCount} places"
+                            } else {
+                                latestSession.name
+                            },
+                            high = b.high, medium = b.medium, low = b.low,
+                            level = ThreatLevel.from(true, b.high, b.medium, b.low),
                             hint = "See scan",
                             a11yHint = "Opens this scan's details",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenScanDetail(latest) },
+                            onClick = { onOpenScanDetail(latestSession.openTarget) },
                         )
                     }
                     RiskCard(
