@@ -132,6 +132,9 @@ private fun SummaryTiles(records: List<ScanRecord>) {
     val active = InsightsMath.activeFindings(records)
     val allTime = InsightsMath.totalUniqueFindings(records)
     val lastNew = InsightsMath.lastScanNewFindings(records)
+    // All-time, not per-scan: Home carries "cleared up in your last scan", and Insights is
+    // where cumulative history belongs. The two are different numbers on purpose.
+    val remediated = InsightsMath.remediation(records).allTime
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             InsightTile("$active", "Active Findings", Icons.Default.Warning,
@@ -142,16 +145,29 @@ private fun SummaryTiles(records: List<ScanRecord>) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             InsightTile("$lastNew", "New (Last Scan)", Icons.Default.AutoAwesome,
                 if (lastNew > 0) MaterialTheme.colorScheme.primary else BrandSuccess, Modifier.weight(1f))
+            // The only tile where a bigger number is better, so it is the only one that is
+            // green when non-zero and neutral when not — inverted from the risk tiles above,
+            // where non-zero is the warning.
+            InsightTile("$remediated", "Cleared Up (All Time)", Icons.Default.CheckCircle,
+                if (remediated > 0) BrandSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             InsightTile("${InsightsMath.totalScans(records)}", "Scans Completed",
                 Icons.Default.Search, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+            InsightTile("${InsightsMath.foldersScanned(records)}", "Locations",
+                Icons.Default.Folder, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
         }
-        // One line so the two headline numbers never read as a bug: one is "now",
-        // the other is "ever" (iOS parity — InsightsView summaryTiles caption).
+        // One line so the headline numbers never read as a bug: one is "now", one is "ever",
+        // and one counts things going AWAY (iOS parity — InsightsView summaryTiles caption).
         Text(
             "“Active findings” reflects each location as of the last time you " +
                 "scanned it — re-scan to refresh after changing or deleting files. " +
                 "“All-Time Total” counts every distinct finding you’ve ever " +
-                "found and only grows.",
+                "found and only grows. “Cleared Up” counts findings that were gone " +
+                "when you scanned the same place again — it is only counted when the " +
+                "same detectors were switched on for both scans, so turning detectors " +
+                "off never looks like progress.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),

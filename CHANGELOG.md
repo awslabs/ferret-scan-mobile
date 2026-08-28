@@ -13,6 +13,23 @@ and this project adheres to
 
 ### Added
 
+- **Android: remediation tracking — the app now says what you cleaned up.** "No
+  current findings" alone never distinguished *dealt with* from *not looked for*.
+  Home shows what the last scan cleared up ("4 findings cleared up in your last
+  scan"), Insights carries a **Cleared Up (All Time)** tile, and the two are
+  deliberately different numbers: the landing answers "what just happened", trends
+  belong on Insights. All-time counts **events**, not a set — clear a finding, watch
+  it come back, clear it again and that is 2, which no set difference over the
+  history can express.
+
+  The honesty guard is the load-bearing part: turning a detector off makes
+  everything it found vanish from the next scan, and a naive diff would report that
+  as progress — the app congratulating you for data still sitting on the device. Each
+  record now carries a fingerprint of the detectors that ran, and a comparison only
+  happens when both scans carry the same one. History written before the field
+  decodes as *unknown* rather than *nothing changed*, so the first scan after
+  updating cannot claim your existing findings were freshly cleared. The Insights
+  caption discloses the rule. **This has no iOS counterpart yet.**
 - **Android: anonymous usage telemetry (TelemetryDeck)** — the Android half of
   §2.14, matching iOS event-for-event (same events, parameter keys and bucket
   boundaries, ported test-for-test) so one dashboard compares platforms.
@@ -88,6 +105,20 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: a finding that was cleaned up and came back was never reported as
+  new.** The "new since last scan" delta compared against every signature ever seen
+  in that location, so once a signature was recorded it could never be new again: a
+  secret you deleted and then re-introduced showed up as nothing at all, the delta
+  stayed flat and the reminder never fired. It now compares against that location's
+  **previous scan**, which also makes "new" and "cleared up" two directions of one
+  comparison that can never disagree about which scan they are relative to.
+- **Android: a clean photo re-scan never superseded the old one.** `PhotoScanner`
+  only returns photos that had findings, so a clean pass produced an empty map — and
+  the record was skipped as "nothing to store". The stale, worse photo record stayed
+  the only one for that location, so deleting the flagged screenshots and re-scanning
+  showed a clean screen while Insights, Home and the home-screen widget went on
+  reporting the old findings indefinitely. The real precondition is that at least one
+  photo was actually read.
 - **Android: the file-detail caveat showed an internal filesystem path, and the
   exported PDF carried it too.** `mobile-shared/scan.go` has forwarded the engine's
   per-file `notExamined` disclosure all along; Android dropped it at the JSON

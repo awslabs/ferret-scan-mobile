@@ -64,6 +64,17 @@ object HomeLandingData {
      */
     fun activeFindings(records: List<ScanRecord>): Int = InsightsMath.activeFindings(records)
 
+    /**
+     * How many findings the most recent scan cleared up — the reward half of the answer.
+     *
+     * On Home this is deliberately the PER-SCAN figure, not the all-time one: the landing
+     * answers "what just happened", and the cumulative total belongs on Insights where
+     * trends live. Zero is not rendered — "0 remediated" after a scan that found nothing to
+     * clear is noise, and this line exists to acknowledge work the user actually did.
+     */
+    fun remediatedThisScan(records: List<ScanRecord>): Int =
+        InsightsMath.remediation(records).thisScan
+
     /** High/Medium/Low across the latest scan of every location — powers the Overall donut. */
     fun activeBands(records: List<ScanRecord>): Bands {
         val latest = InsightsMath.latestPerLocation(records).values
@@ -153,6 +164,7 @@ fun HomeLandingScreen(
     val latest = remember(records) { HomeLandingData.latest(records) }
     val activeBands = remember(records) { HomeLandingData.activeBands(records) }
     val recent = remember(records) { HomeLandingData.recentLocations(records) }
+    val remediatedThisScan = remember(records) { HomeLandingData.remediatedThisScan(records) }
 
     Scaffold(
         topBar = {
@@ -206,6 +218,29 @@ fun HomeLandingScreen(
                         modifier = Modifier.weight(1f),
                         onClick = onOpenInsights,
                     )
+                }
+                // What the last scan cleaned up. Sits under the two risk cards because it
+                // qualifies them: a lower "Overall" number is only good news if it is
+                // because findings went away rather than because less was looked at, and
+                // this is the line that says which. Hidden at zero.
+                if (remediatedThisScan > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = BrandSuccess,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "${pluralize(remediatedThisScan, "finding")} cleared up in your last scan",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
