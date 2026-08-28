@@ -11,6 +11,13 @@ struct FoundDocument: Identifiable, Hashable {
     let ext: String
     let size: Int64
     let sizeHuman: String
+    /// Last-modified time, seconds since the Unix epoch; 0 when the source did not report
+    /// one (photo rows have no filesystem mtime).
+    ///
+    /// Carried for a consumer that wants "has this changed since I last looked" without
+    /// reading the file. Unused by the current UI — see the facade's `modTimeUnix` for why
+    /// it is produced now rather than added later.
+    var modTimeUnix: Int64 = 0
 
     var id: String { path }
 
@@ -126,7 +133,8 @@ enum DocumentFinder {
                     name: (d["name"] as? String ?? "").displaySafe,
                     ext: d["ext"] as? String ?? "",
                     size: (d["size"] as? NSNumber)?.int64Value ?? 0,
-                    sizeHuman: d["sizeHuman"] as? String ?? ""
+                    sizeHuman: d["sizeHuman"] as? String ?? "",
+                    modTimeUnix: (d["modTimeUnix"] as? NSNumber)?.int64Value ?? 0
                 )
             }
         }
