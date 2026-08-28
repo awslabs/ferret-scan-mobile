@@ -118,7 +118,7 @@ struct FileFindingsView: View {
             if file.isVerifiedClean {
                 Section {
                     // Level-dependent, like the scan-level bar. `isVerifiedClean` is
-                    // findingCount == 0, and `filtering(sensitivity:)` RECOMPUTES that count
+                    // findingCount == 0, and the scan-time FindingPolicy has already removed the
                     // from the kept set — so a file whose findings were all withheld is
                     // indistinguishable from a genuinely empty one and earns the same green
                     // seal. Under the high-risk-only default that made this screen contradict

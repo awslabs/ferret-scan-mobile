@@ -135,7 +135,7 @@ final class CoverageDisclosureTests: XCTestCase {
                              incompleteReason: "cut short",
                              notExamined: [NotExaminedInfo(cause: "coverage cut short", detail: "d")],
                              error: "", findings: [])
-        let filtered = f.filtering(sensitivity: .highOnly)
+        let filtered = FindingPolicy(sensitivity: .highOnly).apply(to: f)
         XCTAssertEqual(filtered.notExamined.count, 1, "the filter dropped notExamined")
         XCTAssertEqual(filtered.incompleteReason, "cut short")
     }

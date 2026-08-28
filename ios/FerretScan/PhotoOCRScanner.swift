@@ -130,6 +130,10 @@ final class PhotoOCRScanner: ObservableObject {
     /// How much to report; see `FindingSensitivity`. Replaces a hide-low Bool.
     var sensitivity: FindingSensitivity = .highOnly
 
+    /// The scan-time filter, as one value. Captured into detached tasks instead of a bare
+    /// level, so every site applies the same predicate rather than re-deriving it.
+    var policy: FindingPolicy { FindingPolicy(sensitivity: sensitivity) }
+
     /// The in-flight OCR+scan task, so a long photo scan can be cancelled the
     /// same way a folder scan can (ScanViewModel.cancelScan). OCR over 100 images
     /// is minutes of work; without this the only way out was to quit the app.
@@ -266,7 +270,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = items.count
         let scanStart = Date()
 
@@ -372,7 +376,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = assets.count
         let scanStart = Date()
 
@@ -482,7 +486,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = urls.count
         let scanStart = Date()
 
@@ -585,7 +589,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let existing = self.results        // retains (label, image, ocrText) per photo
         let total = existing.count
         let scanStart = Date()
@@ -600,7 +604,7 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks)
                 }.value
                 if var r = result {
-                    r = r.filtering(sensitivity: sensitivity)
+                    r = policy.apply(to: r)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: photo.label, image: photo.image,
                                                      findings: r, ocrText: text,
@@ -709,7 +713,7 @@ final class PhotoOCRScanner: ObservableObject {
         let text = photo.ocrText
         guard !text.isEmpty else { return false }
         let identity = "photo:\(Self.stableHash(text))"
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let revealed = await Task.detached(priority: .userInitiated) {
             Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks, showMatch: true)
         }.value
@@ -723,7 +727,7 @@ final class PhotoOCRScanner: ObservableObject {
         // Without this, a photo shown with LOW findings hidden would cache the
         // unfiltered set, and shownFinding's count-equality guard would reject
         // every reveal (spinner then nothing).
-        revealedByPhoto[photo.id] = revealed.filtering(sensitivity: sensitivity).findings
+        revealedByPhoto[photo.id] = policy.apply(to: revealed.findings)
         return true
     }
 
@@ -881,7 +885,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         // Canned OCR text per synthetic photo. These are AWS-reserved documentation
         // example values (same as seed-sim-testdata.sh) plus obvious card/SSN
         // patterns, so several validators fire deterministically.
@@ -897,7 +901,7 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
                 }.value
                 if var r = result {
-                    r = r.filtering(sensitivity: sensitivity)
+                    r = policy.apply(to: r)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: label,
                                                      image: Self.placeholderImage(text: text),
@@ -988,7 +992,7 @@ final class PhotoOCRScanner: ObservableObject {
             Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
         }.value
         guard var r = result else { return nil }
-        r = r.filtering(sensitivity: sensitivity)
+        r = policy.apply(to: r)
         return (findings: r, text: text)
     }
 
