@@ -118,6 +118,7 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | [`FEATURES.md`](FEATURES.md) | feature tiers (Basic vs Enhanced) and implementation status |
 | [`UPSTREAM.md`](UPSTREAM.md) | history of the ask to ferret-scan for a public file-scan API — **landed; the inject step is gone** |
 | [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md) | open iOS parity issue: Insights signature collapses distinct values (fixed on Android) |
+| [`docs/ios-issues-coverage-and-remediation.md`](docs/ios-issues-coverage-and-remediation.md) | open iOS parity issues: the exported report makes an unqualified clean claim, the Insights delta never re-reports a returning finding, and remediation tracking is absent (all fixed/added on Android) |
 | [`docs/upstream-request-pkg-scan-context.md`](docs/upstream-request-pkg-scan-context.md) | the match-context ask (**shipped** in engine `aed0678`), kept as the rationale |
 | [`docs/threat-model.md`](docs/threat-model.md) | STRIDE threat model |
 | [`docs/telemetry.md`](docs/telemetry.md) | what the opt-in telemetry sends |
