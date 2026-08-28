@@ -211,9 +211,17 @@ class FalseCleanTest {
             "and must not re-spell the conditions inline, which is how surfaces drifted",
             src.contains("file.findings.isEmpty() && file.error.isEmpty()"),
         )
-        // And the caveat should use the engine's reason when there is one.
+        // And the caveat must still say WHY — but through coverageExplanation, which maps
+        // the engine's structured cause to a sentence and keeps the prose line only as a
+        // fallback. Rendering `incompleteReason` directly is the defect that replaced:
+        // measured, it is an absolute path inside the app's own cache plus engine
+        // vocabulary. The fallback behaviour itself is asserted in NotExaminedTest.
         assertTrue(
-            "the incomplete notice must surface incompleteReason",
+            "the incomplete notice must surface coverageExplanation",
+            src.contains("file.coverageExplanation"),
+        )
+        assertFalse(
+            "and must not render the engine's prose line directly",
             src.contains("file.incompleteReason"),
         )
     }

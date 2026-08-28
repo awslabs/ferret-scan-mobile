@@ -327,8 +327,22 @@ fun exportDataFrom(
     // Ordered by the document list so the report follows the same order as the UI.
     val incomplete = state.documents.mapNotNull { doc ->
         state.visibleFindingsByPath[doc.path]
-            ?.takeIf { it.incomplete }
-            ?.let { ReportBuilder.IncompleteFile(doc.name, it.incompleteReason) }
+            // notFullyExamined, not `incomplete`: a file whose scan ERRORED arrives with a
+            // non-empty error, `incomplete = false` and zero findings (the facade sets
+            // fr.Error and never touches fr.Incomplete), so keying on `incomplete` left it
+            // out of this list entirely — and because the clean claim is gated on the list
+            // being empty, the PDF then printed "No sensitive data found." over a folder
+            // where a file's scan had failed. Same false-clean class as the on-screen
+            // surfaces, one layer along.
+            ?.takeIf { it.notFullyExamined }
+            ?.let {
+                // coverageExplanation, not incompleteReason: the prose line embeds the
+                // absolute path of the app's scratch copy plus engine vocabulary, and a PDF
+                // is shared. Deliberately does NOT fall back to `error`, which can embed
+                // the same path — the file is listed either way, so the clean claim is
+                // correctly suppressed, and ReportBuilder supplies the generic line.
+                ReportBuilder.IncompleteFile(doc.name, it.coverageExplanation.orEmpty())
+            }
     }
     val summary = ReportBuilder.Summary(
         folderName = state.folderName,
