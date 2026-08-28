@@ -37,6 +37,28 @@ and this project adheres to
 
 ### Changed
 
+- **Android: "Hide low-confidence findings" is now a three-way Report setting** —
+  High risk only / Balanced / Everything — matching iOS's `FindingSensitivity`
+  band-for-band and string-for-string. A two-state toggle could only express two
+  of the three useful answers, and the one most people want, high risk only, was
+  not among them. One level also means the app never holds two overlapping
+  opinions about what to show: `FileFindings.filtering(sensitivity)` replaces
+  `filteringLowConfidence()` and now **counts** the low band instead of hardcoding
+  it to zero, which the two-state version got away with only because it existed
+  solely to remove lows. The AI overlay still applies before the band filter, so a
+  medium finding the model raises to HIGH is visible at High-risk-only rather than
+  filtered out before the overlay can reach it. Coverage caveats now name the
+  bands actually withheld ("high-risk findings only" vs "low-confidence hidden") —
+  a flat "low-confidence hidden" at the narrowest level would claim only lows were
+  withheld while the medium band was gone too, which is worse than saying nothing
+  because it reads as a complete disclosure.
+
+  Upgrading cannot narrow what you were already being shown. A DataStore
+  migration runs once, before the first read: a stored level wins; else the old
+  toggle's value is preserved (`true` → Balanced, `false` → Everything); else a
+  device that has completed a scan before keeps Everything; else nothing is
+  written and the default stands. **The default is unchanged in this entry** —
+  the new-install default moves separately.
 - **The engine is now an ordinary pinned Go module dependency.** This repo is
   its own Go module and `mobile-shared/` imports ferret-scan's **public**
   `pkg/scan`, so `gomobile bind` runs directly on it. The build no longer clones

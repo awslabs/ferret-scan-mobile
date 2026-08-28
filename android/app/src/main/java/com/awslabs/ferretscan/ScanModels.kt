@@ -20,6 +20,88 @@ enum class Confidence(val raw: String, val label: String, val sortRank: Int) {
     }
 }
 
+/**
+ * How much the app reports — the single source of truth for which confidence bands reach
+ * the user. Mirrors iOS `FindingSensitivity`.
+ *
+ * Replaces the old "hide low-confidence findings" toggle, which could only express two of
+ * the three useful answers. One level means the app never holds two overlapping opinions
+ * about what to show.
+ *
+ * Persisted BY NAME, never by ordinal, so reordering these cases cannot silently
+ * reinterpret stored data (iOS persists the `rawValue` string for the same reason).
+ */
+enum class FindingSensitivity {
+    /**
+     * High-confidence only. A first scan that returns dozens of maybes reads as noise,
+     * and the high band is what a non-expert can act on.
+     */
+    HIGH_ONLY,
+
+    /** High + medium. */
+    BALANCED,
+
+    /** Everything, including low. */
+    EVERYTHING;
+
+    val title: String
+        get() = when (this) {
+            HIGH_ONLY -> "High risk only"
+            BALANCED -> "Balanced"
+            EVERYTHING -> "Everything"
+        }
+
+    val blurb: String
+        get() = when (this) {
+            HIGH_ONLY -> "Only findings we're confident about. Fewest false alarms."
+            BALANCED -> "Adds likely findings that are worth a look."
+            EVERYTHING -> "Every possible match, including weak guesses."
+        }
+
+    /**
+     * What a ZERO-findings result may honestly claim.
+     *
+     * "No sensitive data found" is only true at [EVERYTHING]. At the narrower levels the
+     * scan withheld whole confidence bands, so the same words assert something the app
+     * did not check — a file full of medium-confidence PII reported as "No sensitive data
+     * found". That is the one sentence a scanner must never get wrong.
+     */
+    val cleanHeadline: String
+        get() = when (this) {
+            EVERYTHING -> "No sensitive data found"
+            BALANCED -> "No findings above low confidence"
+            HIGH_ONLY -> "No high-risk findings"
+        }
+
+    /**
+     * Per-FILE wording for a zero-findings file. Separate from [cleanHeadline], which is
+     * phrased about a whole scan; same rule, because at the narrower levels
+     * [FileFindings.filtering] has already removed findings from the count the file
+     * detail reads.
+     */
+    val perFileCleanHeadline: String
+        get() = when (this) {
+            EVERYTHING -> "No sensitive data detected in this file."
+            BALANCED -> "Nothing above low confidence in this file."
+            HIGH_ONLY -> "No high-risk findings in this file."
+        }
+
+    /** Names what was not looked at, for beside [cleanHeadline] where there is room. */
+    val cleanCaveat: String?
+        get() = when (this) {
+            EVERYTHING -> null
+            BALANCED -> "Low-confidence matches weren't included."
+            HIGH_ONLY -> "Medium and low-confidence matches weren't included."
+        }
+
+    /** Is a finding at this confidence reported? */
+    fun includes(confidence: Confidence): Boolean = when (this) {
+        HIGH_ONLY -> confidence == Confidence.HIGH
+        BALANCED -> confidence != Confidence.LOW
+        EVERYTHING -> true
+    }
+}
+
 /** One thing the engine detected inside a file. */
 data class Finding(
     val type: String,            // e.g. "SSN", "VISA", "EMAIL"
@@ -115,14 +197,26 @@ data class FileFindings(
             else -> Confidence.LOW
         }
 
-    /** A copy with LOW-confidence findings removed and counts recomputed. */
-    fun filteringLowConfidence(): FileFindings {
-        val kept = findings.filter { it.confidence != Confidence.LOW }
+    /**
+     * A copy holding only the findings [sensitivity] reports, with all three counts
+     * recomputed. A no-op filter at [FindingSensitivity.EVERYTHING].
+     *
+     * `low` is COUNTED, not zeroed. The two-state predecessor hardcoded `low = 0`, which
+     * was true only because the filter ran exclusively to remove lows; with a third level
+     * that keeps them, zeroing would make EVERYTHING under-report its own low band. iOS
+     * hit exactly this bug (ScanModels.swift:421-424).
+     *
+     * `copy()` carries [incompleteReason] and every other field through, so unlike iOS
+     * this needs no companion "rebuild with these findings" helper.
+     */
+    fun filtering(sensitivity: FindingSensitivity): FileFindings {
+        val kept = findings.filter { sensitivity.includes(it.confidence) }
+        if (kept.size == findings.size) return this
         return copy(
             findingCount = kept.size,
             high = kept.count { it.confidence == Confidence.HIGH },
             medium = kept.count { it.confidence == Confidence.MEDIUM },
-            low = 0,
+            low = kept.count { it.confidence == Confidence.LOW },
             findings = kept,
         )
     }

@@ -58,12 +58,12 @@ class TrustGuardsTest {
     )
 
     @Test
-    fun hideLowFiltersDisplayButKeepsUnderlyingFindings() {
+    fun aNarrowerLevelFiltersDisplayButKeepsUnderlyingFindings() {
         val state = ScanUiState(
             findingsByPath = mapOf(
                 "/a" to file("/a", listOf(finding(Confidence.HIGH), finding(Confidence.LOW))),
             ),
-            hideLowConfidence = true,
+            sensitivity = FindingSensitivity.BALANCED,
         )
         // Displayed: LOW dropped, counts recomputed.
         assertEquals(1, state.visibleFindingsByPath.getValue("/a").findingCount)
@@ -74,10 +74,10 @@ class TrustGuardsTest {
     }
 
     @Test
-    fun hideLowOffShowsEverything() {
+    fun everythingShowsEveryBand() {
         val state = ScanUiState(
             findingsByPath = mapOf("/a" to file("/a", listOf(finding(Confidence.LOW)))),
-            hideLowConfidence = false,
+            sensitivity = FindingSensitivity.EVERYTHING,
         )
         assertEquals(1, state.totalFindings)
         assertEquals(1, state.totalLow)
@@ -85,12 +85,12 @@ class TrustGuardsTest {
 
     @Test
     fun cleanFilesReflectsDisplayedFindings() {
-        // A file with ONLY low findings counts as clean when hide-low is on —
-        // consistent with every other displayed total.
+        // A file with ONLY low findings counts as clean at BALANCED — consistent with
+        // every other displayed total.
         val state = ScanUiState(
             documents = listOf(FoundDocument("/a", "a.txt", ".txt", 1, "1 B")),
             findingsByPath = mapOf("/a" to file("/a", listOf(finding(Confidence.LOW)))),
-            hideLowConfidence = true,
+            sensitivity = FindingSensitivity.BALANCED,
         )
         assertEquals(0, state.filesWithHits)
         assertEquals(1, state.cleanFiles)
@@ -100,38 +100,39 @@ class TrustGuardsTest {
 
     @Test
     fun fullCoverageHasNoCaveat() {
-        assertNull(CoverageInfo(enabledDetectors = 12, totalDetectors = 12, lowHidden = false).caveat)
+        assertNull(coverage(12, 12, FindingSensitivity.EVERYTHING).caveat)
     }
 
     @Test
     fun narrowedDetectorsProduceCaveat() {
-        assertEquals(
-            "9 of 12 detectors",
-            CoverageInfo(enabledDetectors = 9, totalDetectors = 12, lowHidden = false).caveat,
-        )
+        assertEquals("9 of 12 detectors", coverage(9, 12, FindingSensitivity.EVERYTHING).caveat)
     }
 
     @Test
-    fun hiddenLowProducesCaveat() {
-        assertEquals(
-            "low-confidence hidden",
-            CoverageInfo(enabledDetectors = 12, totalDetectors = 12, lowHidden = true).caveat,
-        )
+    fun eachNarrowerLevelNamesTheBandsItWithheld() {
+        // The wording is the honesty contract, not chrome: a flat "low-confidence hidden"
+        // at HIGH_ONLY would claim only lows were withheld while the MEDIUM band was gone
+        // too — a disclosure that reads complete while being wrong.
+        assertEquals("low-confidence hidden", coverage(12, 12, FindingSensitivity.BALANCED).caveat)
+        assertEquals("high-risk findings only", coverage(12, 12, FindingSensitivity.HIGH_ONLY).caveat)
     }
 
     @Test
     fun bothNarrowingsCombine() {
         assertEquals(
-            "9 of 12 detectors · low-confidence hidden",
-            CoverageInfo(enabledDetectors = 9, totalDetectors = 12, lowHidden = true).caveat,
+            "9 of 12 detectors · high-risk findings only",
+            coverage(9, 12, FindingSensitivity.HIGH_ONLY).caveat,
         )
     }
 
     @Test
     fun unknownDetectorListYieldsNoDetectorCaveat() {
         // Engine list not loaded (0 total): don't claim narrowed coverage we can't prove.
-        assertNull(CoverageInfo(enabledDetectors = 0, totalDetectors = 0, lowHidden = false).caveat)
+        assertNull(coverage(0, 0, FindingSensitivity.EVERYTHING).caveat)
     }
+
+    private fun coverage(enabled: Int, total: Int, sensitivity: FindingSensitivity) =
+        CoverageInfo(enabledDetectors = enabled, totalDetectors = total, sensitivity = sensitivity)
 
     // --- E3: scan-history persistence is on by default but opt-out-able ---
 
@@ -146,7 +147,7 @@ class TrustGuardsTest {
         // …and can be turned off without disturbing other settings (recordCompletedScan
         // gates on this flag; the pure contract is that it's a standalone opt-out).
         val off = ScanSettings(
-            recursive = false, includeHidden = true, hideLowConfidence = true,
+            recursive = false, includeHidden = true, sensitivity = FindingSensitivity.BALANCED,
             rememberLastFolder = true, disabledChecks = setOf("SSN"),
         ).copy(saveScanHistory = false)
         assertFalse(off.saveScanHistory)

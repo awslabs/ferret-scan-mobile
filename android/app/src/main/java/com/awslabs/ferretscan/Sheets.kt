@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -109,9 +111,12 @@ fun SettingsScreen(
                 }
             }
             item {
-                ToggleRow("Hide low-confidence findings", Icons.Default.FilterAlt, settings.hideLowConfidence,
-                    subtitle = "Reduce noise; low-confidence hits are hidden from results") {
-                    onChange(settings.copy(hideLowConfidence = it))
+                // Three choices, not a toggle: "hide low-confidence findings" could only
+                // express two of the three useful answers, and the one most people want —
+                // high risk only — was not among them. Stays where that toggle was, and
+                // keeps iOS's "Report" label (SettingsView.swift:87-98).
+                SensitivitySelector(settings.sensitivity) {
+                    onChange(settings.copy(sensitivity = it))
                 }
             }
             item {
@@ -581,6 +586,67 @@ private fun PrivacyRow(
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(body, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * The sensitivity level: which confidence bands a scan reports.
+ *
+ * Three `selectable` rows in a `selectableGroup`, not a segmented row — the same choice
+ * iOS's Picker makes, for a reason that matters more here than layout: each level's
+ * consequence needs a sentence, and the caveat naming the bands a clean result will NOT
+ * have looked at has to be readable BEFORE the choice, not discovered afterwards. Follows
+ * [ToggleRow]'s accessibility shape: the row is the one semantic control (label + role +
+ * selected state as a single TalkBack node) and the trailing RadioButton renders state only.
+ */
+@Composable
+private fun SensitivitySelector(
+    selected: FindingSensitivity,
+    onChange: (FindingSensitivity) -> Unit,
+) {
+    Column(Modifier.selectableGroup()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.FilterAlt, contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Text("Report", style = MaterialTheme.typography.titleSmall)
+        }
+        FindingSensitivity.entries.forEach { level ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = level == selected,
+                        role = Role.RadioButton,
+                        onClick = { onChange(level) },
+                    )
+                    .padding(start = 52.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(level.title)
+                    Text(
+                        level.blurb,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                RadioButton(selected = level == selected, onClick = null)
+            }
+        }
+        // What a clean result at this level will NOT have looked at. Null at EVERYTHING,
+        // where a zero-findings scan really does mean nothing was found.
+        selected.cleanCaveat?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp),
+            )
         }
     }
 }
