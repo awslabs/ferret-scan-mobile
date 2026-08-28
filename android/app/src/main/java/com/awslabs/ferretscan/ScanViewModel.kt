@@ -1648,7 +1648,22 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * equivalent three things in its own ON_STOP; this is the folder screen catching up.
      */
     fun onLeavingForeground() {
-        importer.clearMirror()
+        // Skipped while an import/scan is in flight, and that is not a weakening of the
+        // wipe. `clearMirror()` is `mirrorRoot.deleteRecursively()` called from the main
+        // thread with no lock, while the scan loop holds `importLock` and does
+        // importOne → Scanner.scanOrNull → deleteMirror inside one withContext(IO). A
+        // background transition landing between the copy and the engine call deleted the
+        // file out from under the engine, so a perfectly readable file came back as
+        // "could not read" — the app stating a coverage failure it had caused itself.
+        //
+        // The property the wipe protects still holds without it: the loop deletes each
+        // mirrored file immediately after scanning it, so peak on-disk plaintext during a
+        // scan is ~one file (that is the documented reason the loop is per-file at all),
+        // and MainActivity.onCreate purges the whole scan-import directory at launch, so
+        // nothing survives to the next session even if the process is killed mid-scan.
+        // Waiting on importLock instead would be worse: it is held for the entire scan, so
+        // the wipe would be deferred for minutes on a large folder.
+        if (reloadJob?.isActive != true && scanJob?.isActive != true) importer.clearMirror()
 
         // Drop every revealed raw value and its surrounding context. Without this, a
         // folder scan's plaintext sat in the suspended process image — reachable in a
