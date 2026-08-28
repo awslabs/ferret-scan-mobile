@@ -321,8 +321,16 @@ object InsightsMath {
      * Rises when a new/worse location is scanned, FALLS when a location comes back
      * cleaner — unlike the all-time unique total which only grows.
      */
-    fun activeFindings(records: List<ScanRecord>): Int =
-        latestPerLocation(records).values.sumOf { it.totalFindings }
+    fun activeFindings(
+        records: List<ScanRecord>,
+        sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
+    ): Int = latestPerLocation(records).values.sumOf { r ->
+        // Band-filtered so this agrees with the Dashboard and Home about the same scan.
+        // Defaulted to EVERYTHING: an unknown level must never under-report.
+        (if (sensitivity.includes(Confidence.HIGH)) r.highCount else 0) +
+            (if (sensitivity.includes(Confidence.MEDIUM)) r.mediumCount else 0) +
+            (if (sensitivity.includes(Confidence.LOW)) r.lowCount else 0)
+    }
 
     /**
      * The home-screen widget's snapshot of current exposure, built from the latest
@@ -334,15 +342,29 @@ object InsightsMath {
      * the top finding TYPES (never masked values or paths) — nothing here can leak a
      * file, folder, or raw value even though the widget renders in a separate process.
      */
-    fun widgetSnapshot(records: List<ScanRecord>, topLimit: Int = 5): WidgetSnapshot {
+    fun widgetSnapshot(
+        records: List<ScanRecord>,
+        topLimit: Int = 5,
+        sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
+    ): WidgetSnapshot {
         val latest = latestPerLocation(records).values
-        val high = latest.sumOf { it.highCount }
-        val medium = latest.sumOf { it.mediumCount }
-        val low = latest.sumOf { it.lowCount }
-        val total = latest.sumOf { it.totalFindings }
-        // Top types across the active set (by occurrence), highest first.
+        // Narrowed to the bands the app REPORTS, so a home screen cannot contradict the app
+        // about the same scan. Records are stored unfiltered on purpose (widening the level
+        // later needs no rescan), and filtering by band is exact: a record's totalFindings is
+        // highCount + mediumCount + lowCount by construction.
+        val high = if (sensitivity.includes(Confidence.HIGH)) latest.sumOf { it.highCount } else 0
+        val medium = if (sensitivity.includes(Confidence.MEDIUM)) latest.sumOf { it.mediumCount } else 0
+        val low = if (sensitivity.includes(Confidence.LOW)) latest.sumOf { it.lowCount } else 0
+        val total = high + medium + low
+        // Top types across the active set (by occurrence), highest first — counted from the
+        // SIGNED findings so the same band filter applies to the breakdown as to the totals.
         val typeCounts = HashMap<String, Int>()
-        for (r in latest) for (s in r.signatures) typeCounts[s.type] = (typeCounts[s.type] ?: 0) + 1
+        for (r in latest) {
+            for (f in r.findings) {
+                if (!sensitivity.includes(f.confidence)) continue
+                typeCounts[f.signature.type] = (typeCounts[f.signature.type] ?: 0) + 1
+            }
+        }
         val top = typeCounts.entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .take(topLimit)
@@ -676,6 +698,35 @@ class InsightsStore(context: Context) {
     /** The previous good snapshot, kept so [load] can fall back. Same directory, so the
      *  rename in [writeSnapshot] stays on one filesystem and therefore atomic. */
     private val backup = File(context.noBackupFilesDir, "scan_history.json.bak")
+
+    /**
+     * The Report level the app is currently DISPLAYING at, as one line beside the history.
+     *
+     * Exists for the home-screen widget, which renders in a SEPARATE PROCESS and so cannot
+     * read the app's DataStore (Preferences DataStore is explicitly not multi-process safe).
+     * Without it the widget summed every recorded band while the app showed the level's
+     * subset, so a home screen could read "128 findings" next to an app saying 74.
+     *
+     * A plain file rather than a field inside scan_history.json: that file's shape is load
+     * bearing for the atomic-write and corruption-quarantine path, and a display preference
+     * has no business being able to invalidate scan history.
+     */
+    private val levelFile = File(context.noBackupFilesDir, "display_level")
+
+    /**
+     * The persisted display level, or [FindingSensitivity.EVERYTHING] when absent or
+     * unreadable — permissive on purpose, the same reasoning as `ScanUiState.sensitivity`'s
+     * seed: an unknown level must never cause a surface to show FEWER findings than the user
+     * asked for.
+     */
+    fun readDisplayLevel(): FindingSensitivity = runCatching {
+        FindingSensitivity.valueOf(levelFile.readText().trim())
+    }.getOrDefault(FindingSensitivity.EVERYTHING)
+
+    /** Record the level the app is displaying at, for the widget process. Best-effort. */
+    fun writeDisplayLevel(level: FindingSensitivity) {
+        runCatching { levelFile.writeText(level.name) }
+    }
 
     /**
      * Bumped every time history is [reset]. A scan captures this when it STARTS and

@@ -452,6 +452,9 @@ fun FerretScanApp(
                 val deepScanActive = settings.deepScanEnabled && deepScanGranted
                 HomeLandingScreen(
                     records = insightsRecords,
+                    // state, not settings: the Dashboard filters through state.sensitivity, and
+                    // Home must not disagree with it about the same scan.
+                    sensitivity = state.sensitivity,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     // Launch pad → SAF folder picker. selectTree navigates to the file
                     // list once the folder resolves (see treePicker below).
@@ -634,6 +637,7 @@ fun FerretScanApp(
             composable(Routes.INSIGHTS) {
                 InsightsScreen(
                     records = insightsRecords,
+                    sensitivity = state.sensitivity,
                     onSelect = { push(Routes.insightsDetail(it.id)) },
                     onReset = { vm.resetInsights() },
                     onBack = { navController.popBackStack() },
@@ -664,7 +668,7 @@ fun FerretScanApp(
                     // History was reset (or a stale restored route): nothing to show.
                     LaunchedEffect(Unit) { navController.popBackStack() }
                 } else {
-                    ScanRecordDetailScreen(record) { navController.popBackStack() }
+                    ScanRecordDetailScreen(record, state.sensitivity) { navController.popBackStack() }
                 }
             }
 
