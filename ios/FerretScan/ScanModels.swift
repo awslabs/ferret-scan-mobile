@@ -442,15 +442,46 @@ struct FileFindings: Identifiable {
         return .low
     }
 
-    /// Drop findings the sensitivity level does not report.
-    ///
-    /// One line now. It used to rebuild the struct by hand and recount three bands, which is
-    /// how it came to hardcode `low: 0` for a level that KEEPS the low band, and how it
-    /// dropped `notExamined` when that field was added. With the counts derived, neither is
-    /// expressible: `withFindings` carries every other field and the counts follow the array.
-    func filtering(sensitivity: FindingSensitivity) -> FileFindings {
-        withFindings(findings.filter { sensitivity.includes($0.confidence) })
-    }
+}
+
+/// The single decision about which findings a scan reports.
+///
+/// Every scan-time filter goes through here. There were six independent call sites applying
+/// `sensitivity.includes(...)` by hand — two in ScanViewModel, four in PhotoOCRScanner — so a
+/// second criterion (suppression, say) would have to be added correctly to all six, and missing
+/// one produces a finding that is counted on one screen and absent on another.
+///
+/// WHY THIS IS A PREDICATE AND NOT "one filter function": the two things that differ between
+/// those sites deliberately stay OUT of it.
+///
+///  - TYPE. Five sites hold a `FileFindings`; the photo reveal path holds a bare `[Finding]`.
+///    Both adapters below are therefore provided, and the struct one is defined in terms of the
+///    array one so they cannot drift.
+///  - DISPOSAL. ScanViewModel keeps a row that the filter emptied; the photo paths DELETE an
+///    emptied photo. Folding that choice in behind a flag would make one function answer two
+///    unrelated questions, so disposal stays at the call site.
+///
+/// THE INVARIANT THAT MAKES THIS LOAD-BEARING: `PhotoOCRScanner.shownFinding` refuses to unmask
+/// anything unless `revealed.count == photo.findings.findings.count`. So the display path and
+/// the reveal path must apply the identical predicate, in an order-preserving way. If they ever
+/// diverge, every photo index becomes unresolvable and reveal stops working with no error, no
+/// log and no crash — a failure the reveal code's own comment records as having shipped once.
+/// Routing both through one predicate is what makes divergence impossible rather than unlikely.
+///
+/// `Sendable` and free of actor state so it can cross into the detached scan tasks that do the
+/// filtering off the main actor.
+struct FindingPolicy: Sendable, Equatable {
+    let sensitivity: FindingSensitivity
+
+    /// Does this policy report the finding?
+    func includes(_ finding: Finding) -> Bool { sensitivity.includes(finding.confidence) }
+
+    /// Order-preserving: `filter` keeps relative order, which the reveal-index invariant needs.
+    func apply(to findings: [Finding]) -> [Finding] { findings.filter(includes) }
+
+    /// Defined via the array adapter, so the two can never disagree. Counts follow the array
+    /// automatically because `withFindings` derives them.
+    func apply(to file: FileFindings) -> FileFindings { file.withFindings(apply(to: file.findings)) }
 }
 
 /// Swift facade over the Go `MobileScanDocuments` / `MobileCheckNames`.
