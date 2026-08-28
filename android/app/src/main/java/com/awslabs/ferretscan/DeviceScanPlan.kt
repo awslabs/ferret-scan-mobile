@@ -1,0 +1,173 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package com.awslabs.ferretscan
+
+/**
+ * One place the device scan will read.
+ *
+ * [directPath] is a real filesystem path, readable only with All-files access (Deep scan);
+ * null means the source is reached some other way (a SAF tree the user granted).
+ */
+data class DeviceScanSource(
+    val label: String,
+    val directPath: String?,
+)
+
+/**
+ * What the one-button device scan is going to do, computed before it runs.
+ *
+ * This type exists so the button can never overstate itself. Everything the card renders —
+ * the label, the coverage line, the gap line — is derived from [sources], so the wording and
+ * the behaviour cannot drift apart: widening what the scan covers automatically widens what
+ * the card says, and there is no second place holding a copy of the claim.
+ *
+ * That matters here more than it usually would. Android's access to shared storage is
+ * conditional in ways iOS's is not — the OS refuses a SAF tree grant on the Downloads root at
+ * all, so without All-files access there is simply no door to it — and a single "Scan My
+ * Device" button that quietly covered one folder would be the same class of lie as a clean
+ * verdict over files that were never read.
+ */
+data class DeviceScanPlan(
+    /** The sources this scan WILL read. Empty means there is nothing to scan yet. */
+    val sources: List<DeviceScanSource>,
+    /**
+     * Places this scan will NOT reach — plain names only, so they read as a list rather than as
+     * a list of excuses. The single actionable [gapHint] carries the reason.
+     */
+    val notCovered: List<String>,
+    /**
+     * One sentence telling the user how to close the gap, or null when there is nothing they
+     * can do about it. Separate from [notCovered] because repeating a reason per item produced
+     * "Camera (scan it from the tiles below), Pictures (scan it from the tiles below) and your
+     * photo library" — accurate and unreadable.
+     */
+    val gapHint: String? = null,
+) {
+    val hasAnySource: Boolean get() = sources.isNotEmpty()
+
+    /**
+     * The primary button's label, derived rather than fixed.
+     *
+     * Names the single place when that is all the scan covers, and only becomes the
+     * device-wide claim once the scan genuinely spans more than one. So the label upgrades
+     * itself as coverage grows, and can never be the aspirational version of what the button
+     * actually does.
+     */
+    val buttonLabel: String
+        get() = when {
+            sources.isEmpty() -> "Choose what to scan"
+            sources.size == 1 -> "Scan ${sources.single().label}"
+            else -> "Scan My Device"
+        }
+
+    /** e.g. "Covers Downloads, Camera and Pictures", or null when there is nothing to cover. */
+    val coverageLine: String?
+        get() = if (sources.isEmpty()) null else "Covers ${joinHumanly(sources.map { it.label })}"
+
+    /** What this scan will miss, or null when it misses nothing known. */
+    val gapLine: String?
+        get() = if (notCovered.isEmpty()) null else "Not included: ${joinHumanly(notCovered)}"
+
+    /** True when the scan reaches everything the app knows how to reach. */
+    val isComplete: Boolean get() = hasAnySource && notCovered.isEmpty()
+
+    private fun joinHumanly(items: List<String>): String = joinList(items)
+}
+
+/**
+ * Works out what a device scan can actually reach right now.
+ *
+ * Pure: every input is passed in, so the whole decision is unit-testable without an Android
+ * runtime. The Android facts it encodes are the ones that make this non-obvious:
+ *
+ *  - **Downloads is unreachable without All-files access.** Android 11+ refuses an
+ *    `ACTION_OPEN_DOCUMENT_TREE` grant on the Downloads root, which is exactly why
+ *    `QuickScanPreset.DOWNLOADS.safRootGrantable` is false. So "scan my Downloads" is not a
+ *    thing the app can offer a user who has not opted into Deep scan — and saying otherwise
+ *    would send them into a picker the OS is guaranteed to reject.
+ *  - **A remembered SAF tree is a real source** and needs no permission, so it is what the
+ *    scan falls back to.
+ */
+/** "a", "a and b", "a, b and c" — shared by the plan's lines and the planner's hint. */
+private fun joinList(items: List<String>): String = when (items.size) {
+    0 -> ""
+    1 -> items[0]
+    2 -> "${items[0]} and ${items[1]}"
+    else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
+}
+
+object DeviceScanPlanner {
+
+    /**
+     * @param deepScanGranted the app holds All-files access, so [directPathFor] is readable.
+     * @param directPathFor resolves a preset to a real path, or null when the volume/folder is
+     *   absent. Injected rather than called directly so this stays free of `Environment`,
+     *   which is a non-functional stub under JVM unit tests.
+     * @param rememberedTreeName display name of a SAF folder the user has already granted.
+     * @param photosAvailable whether the photo library can be scanned without a picker. False
+     *   today — the photo-permission work has not landed — so photos are reported as a gap.
+     */
+    fun plan(
+        deepScanGranted: Boolean,
+        directPathFor: (QuickScanPreset) -> String?,
+        rememberedTreeName: String?,
+        photosAvailable: Boolean = false,
+    ): DeviceScanPlan {
+        val sources = mutableListOf<DeviceScanSource>()
+        val notCovered = mutableListOf<String>()
+        var hint: String? = null
+
+        if (deepScanGranted) {
+            // Worst-case-first: documents people download, then the camera roll, then
+            // everything else images land in.
+            val present = listOf(
+                QuickScanPreset.DOWNLOADS, QuickScanPreset.CAMERA, QuickScanPreset.PICTURES,
+            ).mapNotNull { preset ->
+                val path = directPathFor(preset)
+                // An ABSENT folder is reported as absent, never as a missing permission: a
+                // fresh emulator has no DCIM, and telling that user to grant something would
+                // send them to fix a problem they do not have.
+                if (path == null) {
+                    notCovered += "${preset.label} (not on this device)"
+                    null
+                } else {
+                    DeviceScanSource(preset.label, path)
+                }
+            }
+            // ONLY THE FIRST, for now, and that is why `sources` is a list rather than one
+            // value. A scan session currently reads a single source — each entry point resets
+            // the results map before it finds, so a second folder would erase the first — and
+            // the multi-source session is its own piece of work. Listing three here while
+            // scanning one would make `buttonLabel` read "Scan My Device" over a scan that
+            // covered a third of it, which is exactly the overstatement this type exists to
+            // prevent. When the session accumulates, this takes `present` whole, the label
+            // becomes the device-wide one on its own, and the gap lines disappear — with no
+            // change to the card.
+            sources += present.take(1)
+            val deferred = present.drop(1).map { it.label }
+            notCovered += deferred
+            if (deferred.isNotEmpty()) {
+                hint = "Scan ${joinList(deferred)} from the tiles below."
+            }
+        } else {
+            if (rememberedTreeName != null) {
+                sources += DeviceScanSource(rememberedTreeName, directPath = null)
+            }
+            // Named explicitly rather than left silent. Without All-files access the OS gives
+            // no way to reach these at all, so a user who expects "my device" to include them
+            // needs to be told why it does not — and what would change it.
+            notCovered += listOf("Downloads", "Camera", "Pictures")
+            hint = "Turn on All-files access in Settings to include Downloads, Camera and Pictures."
+        }
+
+        if (!photosAvailable) {
+            notCovered += "your photo library"
+            // Only when there is nothing more pressing to say: the storage gap is the one the
+            // user can fix in one step, so it keeps the single hint line.
+            if (hint == null) hint = "Scan photos from the tiles below."
+        }
+
+        return DeviceScanPlan(sources = sources, notCovered = notCovered, gapHint = hint)
+    }
+}
