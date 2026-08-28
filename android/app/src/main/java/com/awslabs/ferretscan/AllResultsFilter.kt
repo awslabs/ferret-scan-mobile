@@ -15,9 +15,12 @@ enum class ResultsMode(val label: String) {
 }
 
 /**
- * File-health filter for the Files view. "Clean" means a scanned file with zero
- * findings; "high-risk" means at least one HIGH finding. Only meaningful in
- * [ResultsMode.FILES].
+ * File-health filter for the Files view. "Clean" means a file that was fully read AND
+ * reported zero findings ([FileFindings.isVerifiedClean]) — NOT merely "scanned with zero
+ * findings", which is what this comment used to say and is why the code matched it: a file
+ * the engine could not read reports zero findings too, so that definition let the
+ * Clean-only list fill up with files whose contents are unknown. "High-risk" means at least
+ * one HIGH finding. Only meaningful in [ResultsMode.FILES].
  */
 enum class FileHealthFilter(val label: String) {
     ALL("All files"),
@@ -88,7 +91,10 @@ data class ResultFileRow(
     val high: Int get() = findings?.high ?: 0
     val medium: Int get() = findings?.medium ?: 0
     val low: Int get() = findings?.low ?: 0
-    val isClean: Boolean get() = findings != null && findings.findingCount == 0
+    // Zero findings is NOT enough: a file the engine could not read also reports zero,
+    // so "Clean only" used to admit exactly the files whose contents are unknown. The
+    // shared predicate is the single definition — see FileFindings.isVerifiedClean.
+    val isClean: Boolean get() = findings?.isVerifiedClean == true
     val topConfidence: Confidence get() = findings?.topConfidence ?: Confidence.LOW
 }
 
