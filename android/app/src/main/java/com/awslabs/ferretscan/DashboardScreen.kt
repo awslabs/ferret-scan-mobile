@@ -158,7 +158,10 @@ private fun ThreatGauge(level: ThreatLevel, state: ScanUiState, coverage: Covera
             label = "gaugeFill",
         )
         val gaugeDescription = if (state.hasScanned) {
-            "Threat level: ${level.label}. ${pluralize(state.totalFindings, "finding")}."
+            // The stopped caveat belongs in the gauge's own description too: it is the
+            // one node a TalkBack user is guaranteed to land on when the verdict is read.
+            val stopped = if (state.wasCancelled) " Scan was stopped; results are partial." else ""
+            "Threat level: ${level.label}. ${pluralize(state.totalFindings, "finding")}.$stopped"
         } else {
             "Threat level: not scanned yet."
         }
@@ -217,6 +220,16 @@ private fun ThreatGauge(level: ThreatLevel, state: ScanUiState, coverage: Covera
             coverage.caveat?.let {
                 Text("Scanned with $it", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // The file count above is what the scan REACHED, not the folder's size, so a
+            // stopped scan needs that said out loud — otherwise the gauge reads as a
+            // verdict over the whole folder.
+            if (state.wasCancelled) {
+                Text(
+                    "You stopped this scan — the files it never reached are unknown, not clean",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             if (state.accessErrors.isNotEmpty()) {
                 Text(
@@ -484,9 +497,25 @@ enum class ThreatLevel(val label: String, val gaugeValue: Float) {
         }
 
     companion object {
-        fun of(state: ScanUiState): ThreatLevel =
-            from(hasScanned = state.hasScanned, high = state.totalHigh,
+        /**
+         * The level for the live scan session.
+         *
+         * A scan the user STOPPED can never earn [CLEAN]. Findings it did produce are
+         * real, so those levels stand unchanged — but zero findings from a scan that
+         * never reached most of the files means *unknown*, not clean, so the all-clear
+         * is downgraded to [NOT_SCANNED] (the conservative direction: a false unknown
+         * costs a rescan, a false all-clear costs the user their data). The gauge's
+         * caveat line says why in words.
+         *
+         * Deliberately handled here and not as a new enum case: the count-only
+         * [from] overload also serves persisted records (Home landing, widget), which
+         * have no notion of cancellation because a cancelled scan is never recorded.
+         */
+        fun of(state: ScanUiState): ThreatLevel {
+            val level = from(hasScanned = state.hasScanned, high = state.totalHigh,
                 medium = state.totalMedium, low = state.totalLow)
+            return if (level == CLEAN && state.wasCancelled) NOT_SCANNED else level
+        }
 
         /**
          * Derive the level from raw H/M/L counts (e.g. a persisted [ScanRecord] on the

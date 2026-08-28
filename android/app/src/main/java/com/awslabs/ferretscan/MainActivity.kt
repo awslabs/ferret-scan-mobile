@@ -197,6 +197,8 @@ fun FerretScanApp(
     //    richer Dashboard (dismissible; back → the file list).
     //  - Anywhere else, a snackbar announces it with a "View" action, so the
     //    operation is never silent and we never yank them off the page they chose.
+    //  - If the user STOPPED it, the same edge fires but nothing above applies —
+    //    see the wasCancelled branch.
     // rememberSaveable, not remember: the scan-completion edge (isDetecting true→false)
     // can land in the exact window of a config-change / process-death recreation. The
     // VM (and its conflated state) survives, so the recreated composition would read
@@ -206,7 +208,30 @@ fun FerretScanApp(
     // Saveable.)
     var wasDetecting by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.isDetecting) {
-        if (wasDetecting && !state.isDetecting && state.hasScanned) {
+        if (wasDetecting && !state.isDetecting && state.wasCancelled) {
+            // The user STOPPED this scan, so the same true→false edge fires — but none
+            // of the above applies. Never the word "complete", never a clean verdict
+            // (the files it never reached are unknown, not clean), and never the
+            // auto-navigation: being yanked to a Dashboard is not what "stop" means.
+            // The partial findings are kept and still worth offering. (iOS: "Scan
+            // stopped. Showing what was found before you stopped it.")
+            val msg = if (state.totalFindings > 0) {
+                "Scan stopped — showing what was found before you stopped it"
+            } else {
+                "Scan stopped — no findings so far"
+            }
+            scope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = msg,
+                    actionLabel = if (state.totalFindings > 0) "View" else null,
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    navController.navigate(Routes.DASHBOARD) { launchSingleTop = true }
+                }
+            }
+        } else if (wasDetecting && !state.isDetecting && state.hasScanned) {
             if (navController.currentDestination?.route == Routes.FILES) {
                 navController.navigate(Routes.DASHBOARD) { launchSingleTop = true }
             } else {
@@ -1194,7 +1219,14 @@ private fun DocumentList(
                     Text("Finding documents in ${state.folderName}…")
                 }
             }
-            state.documents.isEmpty() -> NoDocuments(state.folderName)
+            state.documents.isEmpty() -> NoDocuments(
+                folderName = state.folderName,
+                // Stopping during enumeration also lands here with an empty list — and
+                // "didn't find any files it can scan" would then be a factual claim
+                // about a folder that was never finished being read.
+                stopped = state.wasCancelled,
+                onRetry = if (canRefresh) onRefresh else null,
+            )
             else -> {
                 DocumentSearchField(search, state.documents.size, onSearch)
                 if (sections.isEmpty()) {
@@ -1636,6 +1668,22 @@ private fun ResultsSummaryBar(
     onRescan: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        // A stopped scan reached only some of the files, so — exactly like an unreadable
+        // file — the verdict below is PARTIAL. This bar persists (unlike the completion
+        // snackbar), so without it "All Clear" sits on screen indefinitely for a scan
+        // the user cut short.
+        if (state.wasCancelled) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                Icon(Icons.Default.Warning, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "You stopped this scan — results cover only the files it reached",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         // Files that could not be read mean the verdict below is PARTIAL — say so
         // before the verdict, in the error color (fail loudly, design guide §2).
         if (state.accessErrors.isNotEmpty()) {
@@ -1652,7 +1700,13 @@ private fun ResultsSummaryBar(
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickableNoRipple { if (state.totalFindings > 0) onViewAll() }) {
-                if (state.totalFindings == 0) {
+                if (state.totalFindings == 0 && state.wasCancelled) {
+                    // NOT the green all-clear: a zero-findings result from a scan that
+                    // was stopped says nothing about the files it never opened. Neutral
+                    // color and "so far" wording, qualified by the line above.
+                    Text("No findings so far", fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (state.totalFindings == 0) {
                     Text("No sensitive data found", color = BrandSuccess, fontWeight = FontWeight.Bold)
                 } else {
                     Text(
@@ -1732,8 +1786,15 @@ private fun EmptyState(onChoose: () -> Unit, onLoadSample: (() -> Unit)? = null)
     }
 }
 
+/**
+ * Empty document list. [stopped] distinguishes the two very different reasons the list
+ * can be empty: the folder really holds nothing scannable, or the user stopped the app
+ * before it finished reading the folder. Only the first is a fact about the folder — and
+ * the stopped case gets the retry the scan bar cannot offer (it hides itself when there
+ * are no documents), so this is not a dead end.
+ */
 @Composable
-private fun NoDocuments(folderName: String) {
+private fun NoDocuments(folderName: String, stopped: Boolean = false, onRetry: (() -> Unit)? = null) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -1742,10 +1803,28 @@ private fun NoDocuments(folderName: String) {
         Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(52.dp))
         Spacer(Modifier.height(12.dp))
-        Text("No scannable documents", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (stopped) "Stopped before the folder was read" else "No scannable documents",
+            style = MaterialTheme.typography.titleMedium,
+        )
         Spacer(Modifier.height(8.dp))
-        Text("Ferret Scan didn't find any files it can scan in “$folderName”.",
+        Text(
+            if (stopped) {
+                "You stopped before Ferret Scan finished reading “$folderName”, so this " +
+                    "list is incomplete — it isn't a result about the folder."
+            } else {
+                "Ferret Scan didn't find any files it can scan in “$folderName”."
+            },
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (stopped && onRetry != null) {
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onRetry) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Read the folder again")
+            }
+        }
     }
 }
