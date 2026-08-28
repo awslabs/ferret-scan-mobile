@@ -89,8 +89,7 @@ final class TelemetryExpandedTests: XCTestCase {
                     rationale: "", verdict: "uncertain", ordinal: 0)
         }
         // 3 findings from 2 distinct validators → breadth 2 (dedup by validator).
-        let file = FileFindings(path: "/p", name: "p", findingCount: 3, high: 3, medium: 0, low: 0,
-                                incomplete: false, error: "",
+        let file = FileFindings(path: "/p", name: "p", incomplete: false, error: "",
                                 findings: [finding("SSN"), finding("SSN"), finding("EMAIL")])
         XCTAssertEqual(Telemetry.distinctValidatorCount(in: [file]), 2)
         // Reported through the SENSITIVE tier — breadth is footprint-adjacent.

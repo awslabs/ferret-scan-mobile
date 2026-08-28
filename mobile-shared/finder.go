@@ -50,6 +50,18 @@ type document struct {
 	Ext       string `json:"ext"`
 	Size      int64  `json:"size"`
 	SizeHuman string `json:"sizeHuman"`
+	// ModTimeUnix is the file's last-modified time, seconds since the Unix epoch.
+	//
+	// Emitted for a consumer that wants to tell "this file changed since I last looked"
+	// without reading its bytes. Nothing in the app uses it yet; it is here because the
+	// walk already has the FileInfo in hand, so producing it costs one call, whereas
+	// adding it later means re-walking every tree to build a baseline.
+	//
+	// Deliberately (mtime, size) rather than a content hash: hashing means reading every
+	// file, which is the cost the comparison exists to avoid. The pair is a cheap
+	// CHANGE HINT, not proof of equality — a same-size edit inside one mtime granularity
+	// is undetectable, so a consumer that needs certainty must still read the file.
+	ModTimeUnix int64 `json:"modTimeUnix"`
 }
 
 // skippedFile describes a regular file the engine cannot scan, and why.
@@ -125,11 +137,12 @@ func FindDocuments(reqJSON string) (out string) {
 		resp.TotalFiles++
 		if ok, reason := scan.CanProcessFile(path); ok {
 			resp.Documents = append(resp.Documents, document{
-				Path:      path,
-				Name:      fi.Name(),
-				Ext:       filepath.Ext(path),
-				Size:      fi.Size(),
-				SizeHuman: humanBytes(fi.Size()),
+				Path:        path,
+				Name:        fi.Name(),
+				Ext:         filepath.Ext(path),
+				Size:        fi.Size(),
+				SizeHuman:   humanBytes(fi.Size()),
+				ModTimeUnix: fi.ModTime().Unix(),
 			})
 		} else {
 			resp.Skipped++

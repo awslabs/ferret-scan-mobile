@@ -10,10 +10,30 @@ final class DocumentOrganizerTests: XCTestCase {
         FoundDocument(path: "/x/\(name)", name: name, ext: ext, size: size, sizeHuman: "\(size) B")
     }
 
+    /// Builds a row with REAL findings in the requested bands.
+    ///
+    /// It used to pass `findingCount: high+medium+low` with an EMPTY findings array — the one
+    /// place in the codebase where the counts deliberately disagreed with the array. That
+    /// worked only while the counts were caller-supplied; now they are derived, so an empty
+    /// array means zero findings and every fixture row classified as Clean.
+    ///
+    /// Fixed by giving it findings rather than by keeping a count-accepting initializer:
+    /// retaining one would preserve exactly the hole (a count outliving the array it
+    /// describes) that deriving them exists to close.
     private func findings(_ path: String, high: Int, medium: Int, low: Int) -> FileFindings {
-        FileFindings(path: path, name: (path as NSString).lastPathComponent,
-                     findingCount: high + medium + low, high: high, medium: medium, low: low,
-                     incomplete: false, error: "", findings: [])
+        func band(_ c: Confidence, _ n: Int, from line: Int) -> [Finding] {
+            (0..<n).map { i in
+                Finding(type: "SSN", validator: "ssn", confidence: c,
+                        confidenceScore: c == .high ? 95 : c == .medium ? 60 : 20,
+                        line: line + i, masked: "•••-••-••••", matchText: "",
+                        rationale: "", verdict: "match", ordinal: line + i)
+            }
+        }
+        let all = band(.high, high, from: 1)
+            + band(.medium, medium, from: 100)
+            + band(.low, low, from: 200)
+        return FileFindings(path: path, name: (path as NSString).lastPathComponent,
+                            incomplete: false, error: "", findings: all)
     }
 
     private let sample = [

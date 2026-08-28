@@ -15,9 +15,7 @@ import XCTest
 final class CoverageDisclosureTests: XCTestCase {
 
     private func file(notExamined: [NotExaminedInfo], reason: String = "") -> FileFindings {
-        FileFindings(path: "/f/x.docx", name: "x.docx", findingCount: 0,
-                     high: 0, medium: 0, low: 0,
-                     incomplete: true, incompleteReason: reason,
+        FileFindings(path: "/f/x.docx", name: "x.docx", incomplete: true, incompleteReason: reason,
                      notExamined: notExamined, error: "", findings: [])
     }
 
@@ -111,8 +109,7 @@ final class CoverageDisclosureTests: XCTestCase {
     /// the feature was dead in the app, because nothing covered the copy in between.
     func testRelabellingCarriesTheCoverageFieldsThrough() throws {
         let original = FileFindings(
-            path: "/scratch/tmp-copy.docx", name: "tmp-copy.docx", findingCount: 0,
-            high: 0, medium: 0, low: 0, incomplete: true,
+            path: "/scratch/tmp-copy.docx", name: "tmp-copy.docx", incomplete: true,
             incompleteReason: "cannot parse: /x.docx: no document body part",
             notExamined: [NotExaminedInfo(cause: "cannot parse", detail: "no body part")],
             error: "", findings: [])
@@ -134,12 +131,11 @@ final class CoverageDisclosureTests: XCTestCase {
     /// The sensitivity filter is the other copy on that path, and must not strip them
     /// either — a user reporting only high-risk findings would otherwise lose the caveat.
     func testSensitivityFilterKeepsTheCoverageFields() {
-        let f = FileFindings(path: "/x.docx", name: "x.docx", findingCount: 0,
-                             high: 0, medium: 0, low: 0, incomplete: true,
+        let f = FileFindings(path: "/x.docx", name: "x.docx", incomplete: true,
                              incompleteReason: "cut short",
                              notExamined: [NotExaminedInfo(cause: "coverage cut short", detail: "d")],
                              error: "", findings: [])
-        let filtered = f.filtering(sensitivity: .highOnly)
+        let filtered = FindingPolicy(sensitivity: .highOnly).apply(to: f)
         XCTAssertEqual(filtered.notExamined.count, 1, "the filter dropped notExamined")
         XCTAssertEqual(filtered.incompleteReason, "cut short")
     }

@@ -20,6 +20,26 @@ struct PhotoResult: Identifiable {
     /// is backgrounded. `maskAll()` does not clear it (see there for why), so unlike
     /// revealed values this is not re-masked on leaving the foreground.
     let ocrText: String
+
+    /// `PHAsset.localIdentifier` for a camera-roll photo; nil when the photo came from the
+    /// out-of-process picker, which hands over an image without exposing the library.
+    ///
+    /// The ONE piece of a photo result that cannot be recomputed later. Everything else a
+    /// future action would need — full-resolution pixels, OCR text regions, even the box for
+    /// a single substring — is derivable from the asset at the moment of acting. Without the
+    /// identity there is no route from a row back to a photo at all, because
+    /// `FileFindings.path` is `photo:<hash of the OCR text>`, which identifies TEXT, not an
+    /// image.
+    ///
+    /// Nothing reads this yet. It is captured now because a scan that did not record it
+    /// cannot be repaired without re-scanning the library.
+    ///
+    /// NOTE on the text-hash identity, deliberately left alone here: two different photos
+    /// holding the same text collapse onto one `path`, so one row can stand for several
+    /// assets. Changing the identity scheme would re-key reveal, the AI-verdict overlay and
+    /// the persisted history all at once, so it is a decision for whoever builds the acting
+    /// flow — not a change to smuggle in alongside exposing this field.
+    let assetIdentifier: String?
 }
 
 /// Scans user-selected photos for sensitive data: extracts text on-device with
@@ -109,6 +129,10 @@ final class PhotoOCRScanner: ObservableObject {
     private(set) var checks: [String] = []
     /// How much to report; see `FindingSensitivity`. Replaces a hide-low Bool.
     var sensitivity: FindingSensitivity = .highOnly
+
+    /// The scan-time filter, as one value. Captured into detached tasks instead of a bare
+    /// level, so every site applies the same predicate rather than re-deriving it.
+    var policy: FindingPolicy { FindingPolicy(sensitivity: sensitivity) }
 
     /// The in-flight OCR+scan task, so a long photo scan can be cancelled the
     /// same way a folder scan can (ScanViewModel.cancelScan). OCR over 100 images
@@ -246,7 +270,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = items.count
         let scanStart = Date()
 
@@ -273,7 +297,8 @@ final class PhotoOCRScanner: ObservableObject {
                     scanned += 1
                     if result.findings.findingCount > 0 {
                         collected.append(PhotoResult(label: label, image: image,
-                                                     findings: result.findings, ocrText: result.text))
+                                                     findings: result.findings, ocrText: result.text,
+                                                     assetIdentifier: item.itemIdentifier))
                     } else {
                         // Keep the label of a photo read and cleared, so the dashboard can
                         // NAME it rather than pad with anonymous "Clean photo" rows.
@@ -351,7 +376,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = assets.count
         let scanStart = Date()
 
@@ -398,7 +423,8 @@ final class PhotoOCRScanner: ObservableObject {
                     scanned += 1
                     if result.findings.findingCount > 0 {
                         collected.append(PhotoResult(label: label, image: image,
-                                                     findings: result.findings, ocrText: result.text))
+                                                     findings: result.findings, ocrText: result.text,
+                                                     assetIdentifier: asset.localIdentifier))
                     } else {
                         clean.append(label)
                     }
@@ -460,7 +486,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = urls.count
         let scanStart = Date()
 
@@ -496,7 +522,8 @@ final class PhotoOCRScanner: ObservableObject {
                     scanned += 1
                     if result.findings.findingCount > 0 {
                         collected.append(PhotoResult(label: label, image: image,
-                                                     findings: result.findings, ocrText: result.text))
+                                                     findings: result.findings, ocrText: result.text,
+                                                     assetIdentifier: nil))
                     } else {
                         // Keep the label of a photo read and cleared, so the dashboard can
                         // NAME it rather than pad with anonymous "Clean photo" rows.
@@ -562,7 +589,7 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let existing = self.results        // retains (label, image, ocrText) per photo
         let total = existing.count
         let scanStart = Date()
@@ -577,10 +604,11 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks)
                 }.value
                 if var r = result {
-                    r = r.filtering(sensitivity: sensitivity)
+                    r = policy.apply(to: r)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: photo.label, image: photo.image,
-                                                     findings: r, ocrText: text))
+                                                     findings: r, ocrText: text,
+                                                     assetIdentifier: photo.assetIdentifier))
                     }
                 }
                 self.progress = Double(idx + 1) / Double(total)
@@ -685,7 +713,7 @@ final class PhotoOCRScanner: ObservableObject {
         let text = photo.ocrText
         guard !text.isEmpty else { return false }
         let identity = "photo:\(Self.stableHash(text))"
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let revealed = await Task.detached(priority: .userInitiated) {
             Self.scanExtractedText(text, identity: identity, label: photo.label, checks: checks, showMatch: true)
         }.value
@@ -699,7 +727,7 @@ final class PhotoOCRScanner: ObservableObject {
         // Without this, a photo shown with LOW findings hidden would cache the
         // unfiltered set, and shownFinding's count-equality guard would reject
         // every reveal (spinner then nothing).
-        revealedByPhoto[photo.id] = revealed.filtering(sensitivity: sensitivity).findings
+        revealedByPhoto[photo.id] = policy.apply(to: revealed.findings)
         return true
     }
 
@@ -857,7 +885,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         // Canned OCR text per synthetic photo. These are AWS-reserved documentation
         // example values (same as seed-sim-testdata.sh) plus obvious card/SSN
         // patterns, so several validators fire deterministically.
@@ -873,11 +901,12 @@ final class PhotoOCRScanner: ObservableObject {
                     Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
                 }.value
                 if var r = result {
-                    r = r.filtering(sensitivity: sensitivity)
+                    r = policy.apply(to: r)
                     if r.findingCount > 0 {
                         collected.append(PhotoResult(label: label,
                                                      image: Self.placeholderImage(text: text),
-                                                     findings: r, ocrText: text))
+                                                     findings: r, ocrText: text,
+                                                     assetIdentifier: nil))
                     }
                 }
             }
@@ -963,7 +992,7 @@ final class PhotoOCRScanner: ObservableObject {
             Self.scanExtractedText(text, identity: identity, label: label, checks: checks)
         }.value
         guard var r = result else { return nil }
-        r = r.filtering(sensitivity: sensitivity)
+        r = policy.apply(to: r)
         return (findings: r, text: text)
     }
 
@@ -985,8 +1014,28 @@ final class PhotoOCRScanner: ObservableObject {
         guard (try? handler.perform([request])) != nil,
               let observations = request.results else { return nil }
 
-        let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        // Keep the observation beside its text, and DO NOT compact.
+        //
+        // This was `observations.compactMap { ...string }`, which silently dropped any
+        // observation with no candidate. Two consequences, one of them a live bug:
+        //
+        // 1. LINE NUMBERS DRIFT. The engine reports a finding's `line` as a position in the
+        //    joined text, and the app shows that number. After a dropped observation, line N
+        //    of the text is observation N+1 on screen — so a photo finding pointed at a
+        //    different visual line than the user would count.
+        // 2. A future consumer that needs the on-image REGION of a finding (Vision gives a
+        //    normalized `boundingBox` per observation, and even per substring) has no way to
+        //    get from a line number back to an observation.
+        //
+        // Substituting a placeholder for a candidate-less observation keeps index N of the
+        // text aligned with index N of `observations` for the whole image. The regions
+        // themselves are deliberately NOT stored: they are re-derivable by re-running OCR on
+        // the asset, whereas this alignment is a property of how the text is built and would
+        // be wrong forever if it were lost here.
+        let recognized: [(text: String, observation: VNRecognizedTextObservation)] =
+            observations.map { ($0.topCandidates(1).first?.string ?? "", $0) }
+        guard recognized.contains(where: { !$0.text.isEmpty }) else { return nil }
+        return recognized.map(\.text).joined(separator: "\n")
     }
 
     // MARK: - Scratch-file scan (same lifecycle as file scans)
@@ -1010,9 +1059,11 @@ final class PhotoOCRScanner: ObservableObject {
 
         guard let r = Scanner.scan(paths: [file.path], checks: checks, showMatch: showMatch).first else { return nil }
         // `path` = content identity (for dedup); `name` = display label.
-        return FileFindings(
-            path: identity, name: label, findingCount: r.findingCount,
-            high: r.high, medium: r.medium, low: r.low,
-            incomplete: r.incomplete, error: r.error, findings: r.findings)
+        //
+        // `relabelled`, not a hand-rebuild. This site was the SIXTH in the codebase to list
+        // FileFindings' fields by hand, and like the other five it dropped the ones added
+        // after it was written — `incompleteReason` and `notExamined` — so a photo whose text
+        // extraction was partial reported no coverage caveat at all.
+        return r.relabelled(path: identity, name: label)
     }
 }

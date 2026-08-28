@@ -31,8 +31,7 @@ final class MacLifecycleTests: XCTestCase {
                                confidenceScore: 95, line: 1, masked: "•••-••-••••",
                                matchText: "123-45-6789", rationale: "", verdict: "likely_real")
         vm.findingsByPath["/tmp/x.txt"] = FileFindings(
-            path: "/tmp/x.txt", name: "x.txt", findingCount: 1,
-            high: 1, medium: 0, low: 0, incomplete: false, error: "", findings: [revealed])
+            path: "/tmp/x.txt", name: "x.txt", incomplete: false, error: "", findings: [revealed])
 
         NotificationCenter.default.post(
             name: NSApplication.didResignActiveNotification, object: nil)
@@ -57,8 +56,7 @@ final class MacLifecycleTests: XCTestCase {
                                confidenceScore: 95, line: 1, masked: "•••-••-••••",
                                matchText: "123-45-6789", rationale: "", verdict: "likely_real")
         vm.findingsByPath["/tmp/x.txt"] = FileFindings(
-            path: "/tmp/x.txt", name: "x.txt", findingCount: 1,
-            high: 1, medium: 0, low: 0, incomplete: false, error: "", findings: [revealed])
+            path: "/tmp/x.txt", name: "x.txt", incomplete: false, error: "", findings: [revealed])
 
         DistributedNotificationCenter.default().post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         // Distributed notifications deliver on the main runloop — let it turn.

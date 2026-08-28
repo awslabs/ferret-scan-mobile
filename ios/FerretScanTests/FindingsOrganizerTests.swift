@@ -18,10 +18,6 @@ final class FindingsOrganizerTests: XCTestCase {
 
     private func fileFindings(_ path: String, _ name: String, _ fs: [Finding]) -> FileFindings {
         FileFindings(path: path, name: name,
-                     findingCount: fs.count,
-                     high: fs.filter { $0.confidence == .high }.count,
-                     medium: fs.filter { $0.confidence == .medium }.count,
-                     low: fs.filter { $0.confidence == .low }.count,
                      incomplete: false, error: "", findings: fs)
     }
 

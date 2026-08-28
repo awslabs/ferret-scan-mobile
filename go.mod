@@ -9,7 +9,7 @@ module github.com/awslabs/ferret-scan-mobile
 
 go 1.26
 
-require github.com/awslabs/ferret-scan/v2 v2.4.1
+require github.com/awslabs/ferret-scan/v2 v2.4.2
 
 require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
