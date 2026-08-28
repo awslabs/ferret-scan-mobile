@@ -322,18 +322,24 @@ struct AllFindingsView: View {
                     systemImage: "doc.text.magnifyingglass")
             }
             ForEach(fileRows, id: \.doc.path) { row in
-                // Tap a file row to drill into that file's findings detail. Photo
-                // findings use a synthetic identity and have no per-file detail
-                // screen (the photo flow has its own viewer), so only real files are
-                // navigable — a photo row stays a plain, non-tappable row.
-                if row.doc.path.hasPrefix("photo:") {
+                // EVERY row drills in, photos included.
+                //
+                // Photo rows used to be excluded on the grounds that a photo finding "has no
+                // per-file detail screen (the photo flow has its own viewer)". That stopped
+                // being true when photo results moved into the shared view model:
+                // FileFindingsView reads `vm.findingsByPath[path]` and never touches the
+                // filesystem, and it already handles `photo:` paths explicitly (its own
+                // `canReveal` allows them once a provider is installed).
+                //
+                // Leaving the exclusion in place made a finding VISIBLE BUT UNREACHABLE — the
+                // row showed "1 high" and a flame with no chevron and no response to a tap.
+                // Worse, it was inconsistent: DashboardView's file lists navigate the same
+                // photo row without any gate, so the same finding opened from one screen and
+                // not the other.
+                NavigationLink {
+                    FileFindingsView(path: row.doc.path, vm: vm)
+                } label: {
                     fileRow(row)
-                } else {
-                    NavigationLink {
-                        FileFindingsView(path: row.doc.path, vm: vm)
-                    } label: {
-                        fileRow(row)
-                    }
                 }
             }
         }
@@ -341,7 +347,8 @@ struct AllFindingsView: View {
     }
 
     /// One file row's content (name + finding tally). Extracted so it can be used
-    /// both inside a NavigationLink (real files) and standalone (photo findings).
+    /// inside a NavigationLink. (It was also used standalone for photo rows, which is why
+    /// this stayed a separate function; every row is navigable now.)
     @ViewBuilder
     private func fileRow(_ row: (doc: FoundDocument, findings: FileFindings?)) -> some View {
         HStack {
