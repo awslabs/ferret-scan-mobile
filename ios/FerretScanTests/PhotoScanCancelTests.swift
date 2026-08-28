@@ -20,7 +20,7 @@ final class PhotoScanCancelTests: XCTestCase {
 
     private func photo(_ label: String, text: String) -> PhotoResult {
         PhotoResult(label: label, image: PlatformImage(),
-                    findings: findings("photo:\(label)"), ocrText: text)
+                    findings: findings("photo:\(label)"), ocrText: text, assetIdentifier: nil)
     }
 
     /// Cancelling clears the in-flight flag and progress so the UI leaves the
