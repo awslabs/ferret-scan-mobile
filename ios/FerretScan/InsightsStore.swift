@@ -156,7 +156,9 @@ final class InsightsStore: ObservableObject {
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.fileURL = dir.appendingPathComponent("scan_history.json")
-        self.records = Self.load(from: fileURL)
+        let loaded = Self.load(from: fileURL)
+        self.records = loaded.records
+        self.loadedSchemaVersion = loaded.version
     }
 
     // MARK: - Public API
@@ -466,8 +468,44 @@ final class InsightsStore: ObservableObject {
         return sigs
     }
 
+    /// On-disk format version for `scan_history.json`.
+    ///
+    /// The file was an unversioned bare `[ScanRecord]` array. That is fine until the shape
+    /// has to change: without a version there is no way to tell a v1 file from a corrupt
+    /// one, so a migration has to guess, and any exported history inherits the same
+    /// ambiguity. Written from now on; absent means v1, which is the only thing an older
+    /// file can be.
+    ///
+    /// Bump this ONLY for a change the decoder cannot absorb. Adding an optional field does
+    /// not qualify — `FailableRecord` salvage already tolerates that.
+    static let currentSchemaVersion = 2
+
+    /// What `load` found on disk, so a caller can tell "this history predates versioning"
+    /// from "this history is current". Read-only; nothing branches on it yet.
+    private(set) var loadedSchemaVersion = currentSchemaVersion
+
+    /// The versioned envelope. Encoding always writes this; decoding accepts either it or a
+    /// bare array (v1).
+    private struct HistoryFile: Codable {
+        let schemaVersion: Int
+        let records: [ScanRecord]
+    }
+
+    /// The envelope with per-record salvage, so ONE bad record inside a current-format file
+    /// drops only itself.
+    ///
+    /// Needed because the salvage path decodes the whole file. When the format was a bare
+    /// array, `[FailableRecord]` could be tried against the file directly; against an
+    /// envelope that decode fails outright and the entire history is lost — which is what a
+    /// test caught the moment versioning went in.
+    private struct FailableHistoryFile: Decodable {
+        let schemaVersion: Int
+        let records: [FailableRecord]
+    }
+
     private func save() {
-        let data = try? JSONEncoder().encode(records)
+        let data = try? JSONEncoder().encode(
+            HistoryFile(schemaVersion: Self.currentSchemaVersion, records: records))
         try? data?.write(to: fileURL, options: .atomic)
         // The scan history is a persistent index of where sensitive data lives
         // (folder paths, per-finding file paths, types, lines, masked shapes).
@@ -476,23 +514,44 @@ final class InsightsStore: ObservableObject {
         FileProtection.hardenPersistent(file: fileURL)
     }
 
-    private static func load(from url: URL) -> [ScanRecord] {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return [] }
+    private static func load(from url: URL) -> (records: [ScanRecord], version: Int) {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return ([], currentSchemaVersion)
+        }
 
-        // Fast path: whole array decodes.
+        // Versioned envelope (v2+).
+        if let file = try? JSONDecoder().decode(HistoryFile.self, from: data) {
+            return (file.records, file.schemaVersion)
+        }
+
+        // v1: a bare array, written before the file carried a version. Not an error —
+        // it is the only thing an unversioned file can be, and the next save() rewrites
+        // it in the current format.
         if let records = try? JSONDecoder().decode([ScanRecord].self, from: data) {
-            return records
+            return (records, 1)
         }
 
         // Lenient path: decode record-by-record so one bad entry drops only itself
         // instead of wiping the whole history. If ANY record was dropped, back the
         // original up first — the next save() will rewrite the salvaged subset, so
         // the dropped records would otherwise be unrecoverable.
+        //
+        // Envelope form first, then the bare-array form, mirroring the strict attempts
+        // above. Both are needed: a current-format file with one bad record, and a v1 file
+        // with one bad record, are different shapes and each must salvage.
+        if let file = try? JSONDecoder().decode(FailableHistoryFile.self, from: data) {
+            let records = file.records.compactMap(\.value)
+            if !records.isEmpty {
+                if records.count < file.records.count { backup(url) }
+                return (records, file.schemaVersion)
+            }
+        }
         if let salvaged = try? JSONDecoder().decode([FailableRecord].self, from: data) {
             let records = salvaged.compactMap(\.value)
             if !records.isEmpty {
                 if records.count < salvaged.count { backup(url) }
-                return records
+                // Salvage runs on a bare array, so this is a v1 file by definition.
+                return (records, 1)
             }
         }
 
@@ -500,7 +559,7 @@ final class InsightsStore: ObservableObject {
         // would let the next save() overwrite recoverable data. Back the file up
         // first so it's diagnosable and recoverable, then start fresh.
         backup(url)
-        return []
+        return ([], currentSchemaVersion)
     }
 
     /// Preserve the on-disk history at `scan_history.corrupt.json` before we

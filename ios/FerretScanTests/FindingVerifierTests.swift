@@ -374,7 +374,8 @@ final class FindingVerifierTests: XCTestCase {
         let photo = PhotoResult(label: "P1", image: PlatformImage(),
                                 findings: file("photo:test",
                                     [finding("EMAIL", .medium, line: 1, masked: "•••", raw: "")]),
-                                ocrText: "contact me at jane@example.com")
+                                ocrText: "contact me at jane@example.com",
+                                assetIdentifier: nil)
         scanner.results = [photo]
 
         // Active: reveal caches raw values (guard sanity — proves the fixture reveals).
@@ -434,14 +435,16 @@ final class FindingVerifierTests: XCTestCase {
         }
         let f = finding("SSN", .high, line: 1, raw: "123-45-6789")
         let photoA = PhotoResult(label: "P1", image: PlatformImage(),
-                                 findings: file("photo:samehash", [f]), ocrText: "t")
+                                 findings: file("photo:samehash", [f]), ocrText: "t",
+                                assetIdentifier: nil)
         let s1 = makeScanner(photoA, revealed: [f])
         await s1.verifyWithAI(photoA)
         XCTAssertEqual(counting.calls, 1, "first judgment runs the model")
 
         // "Re-pick" the same photo (new PhotoResult uuid, identical content).
         let photoB = PhotoResult(label: "P2", image: PlatformImage(),
-                                 findings: file("photo:samehash", [f]), ocrText: "t")
+                                 findings: file("photo:samehash", [f]), ocrText: "t",
+                                assetIdentifier: nil)
         let s2 = makeScanner(photoB, revealed: [f])
         await s2.verifyWithAI(photoB)
         XCTAssertEqual(counting.calls, 1, "cached verdict → model NOT re-run")
@@ -461,7 +464,8 @@ final class FindingVerifierTests: XCTestCase {
         // Background wipe → next verify runs the model again.
         await AIVerdictCache.shared.wipe()
         let photoC = PhotoResult(label: "P3", image: PlatformImage(),
-                                 findings: file("photo:samehash", [f]), ocrText: "t")
+                                 findings: file("photo:samehash", [f]), ocrText: "t",
+                                assetIdentifier: nil)
         let s3 = makeScanner(photoC, revealed: [f])
         await s3.verifyWithAI(photoC)
         XCTAssertEqual(counting.calls, 3, "wiped cache → model runs again")
@@ -511,7 +515,8 @@ final class FindingVerifierTests: XCTestCase {
         let f = finding("SSN", .low, line: 1, raw: "123-45-6789")
         let ff = file("photo:abc", [f])
         let photo = PhotoResult(label: "Photo 1", image: PlatformImage(),
-                                findings: ff, ocrText: "irrelevant")
+                                findings: ff, ocrText: "irrelevant",
+                                assetIdentifier: nil)
         scanner.results = [photo]
         // Pre-reveal so verifyWithAI has raw values + a shown index.
         scanner.revealedByPhoto[photo.id] = [f]
