@@ -10,6 +10,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -37,11 +39,10 @@ import kotlin.coroutines.resume
  */
 class PhotoScanner(private val context: Context) {
 
-    /** One scanned photo: its findings + the thumbnail bytes and the OCR text. */
+    /** One scanned photo: its findings and the OCR text it was scanned from. */
     data class PhotoResult(
         val id: String,               // stable per-session id (index-based label key)
         val label: String,            // "Photo 1"
-        val thumbnail: Uri,           // the picked image Uri (for display only)
         val findings: FileFindings,   // path = photo:<hash> identity, name = label
         // The OCR text, kept IN MEMORY only (never written to disk beyond the
         // transient scratch) so Reveal can re-scan the exact same text — re-running
@@ -51,10 +52,33 @@ class PhotoScanner(private val context: Context) {
 
     /** The outcome of scanning a batch of picked photos. */
     data class ScanOutcome(
-        val results: List<PhotoResult>,   // photos that had findings (findingCount > 0)
+        // Photos that had findings, at EVERY confidence band. Filtering happens at
+        // DISPLAY time (see PhotoScanState.sensitivity), like the folder path — so the
+        // Insights record holds the whole result and a later widening of the level does
+        // not need a re-OCR of the library.
+        val results: List<PhotoResult>,
         val scanned: Int,                 // photos with extractable text (OCR succeeded)
         val noText: Int,                  // photos with no text / undecodable
     )
+
+    /**
+     * Published after each photo, so the caller can accumulate results AS THEY ARRIVE.
+     *
+     * This exists for cancellation: OCR over a library is minutes, and a scan that only
+     * handed back its results on return meant stopping threw away every finding already
+     * produced — the user punished for stopping. The counters are cumulative so a
+     * cancelled scan's partial state is complete and consistent without the return value.
+     */
+    data class Progress(
+        val done: Int,
+        val total: Int,
+        val scanned: Int,
+        val noText: Int,
+        /** The photo just scanned, if it had findings; null otherwise. */
+        val result: PhotoResult?,
+    ) {
+        val fraction: Float get() = if (total == 0) 0f else done.toFloat() / total
+    }
 
     private val cache = PhotoScanCache()
     // Monotonic per-scan generation, folded into each result's id so ids from two
@@ -63,38 +87,47 @@ class PhotoScanner(private val context: Context) {
     private var generation = 0
 
     /**
-     * OCR + scan each [uris] photo. Returns the outcome; per-photo progress is
-     * reported via [onProgress] (0..1). Runs entirely off the main thread. Refuses
-     * (returns an empty outcome) — the caller guards all-detectors-disabled first.
+     * OCR + scan each [uris] photo. Returns the outcome; [onProgress] is called after
+     * every photo with the cumulative counters and that photo's result, so the caller can
+     * publish incrementally. Runs entirely off the main thread.
+     *
+     * CANCELLABLE, and the cancellation point is per PHOTO — the granularity that matters,
+     * because one photo's OCR plus engine call is the unit of work a user waits on. A
+     * cancelled scan throws, so everything the caller has already accumulated from
+     * [onProgress] is what survives; nothing is returned and nothing is discarded.
      */
     suspend fun scan(
         uris: List<Uri>,
         checks: List<String>,
-        sensitivity: FindingSensitivity,
-        onProgress: (Float) -> Unit,
+        onProgress: (Progress) -> Unit,
     ): ScanOutcome = withContext(Dispatchers.IO) {
         val gen = ++generation
         val results = ArrayList<PhotoResult>()
         var scanned = 0
         var noText = 0
         uris.forEachIndexed { idx, uri ->
+            // Before the work, not after: stopping must not pay for one more photo's OCR.
+            currentCoroutineContext().ensureActive()
             val label = "Photo ${idx + 1}"
             val text = runCatching { ocrText(uri) }.getOrNull()
+            var produced: PhotoResult? = null
             if (text.isNullOrBlank()) {
                 noText++
             } else {
                 scanned++
                 val identity = photoIdentity(text)
+                // Unfiltered: the display applies the level (PhotoScanState.sensitivity),
+                // so what is recorded to Insights is the complete result.
                 val ff = scanExtractedText(text, identity, label, checks, showMatch = false)
-                    ?.let { it.filtering(sensitivity) }
                 if (ff != null && ff.findingCount > 0) {
                     // A per-RESULT unique id (scan generation + position), so a stale
                     // in-flight reveal from a previous scan can never match a row in a
                     // fresh scan (index-only ids repeat across scans and would collide).
-                    results += PhotoResult("g$gen-$idx", label, uri, ff, text)
+                    produced = PhotoResult("g$gen-$idx", label, ff, text)
+                    results += produced
                 }
             }
-            onProgress((idx + 1).toFloat() / uris.size)
+            onProgress(Progress(idx + 1, uris.size, scanned, noText, produced))
         }
         ScanOutcome(results, scanned, noText)
     }
@@ -102,19 +135,23 @@ class PhotoScanner(private val context: Context) {
     /**
      * Re-scan a single photo's CACHED OCR text with raw values revealed
      * (`showMatch=true`), returning the revealed findings in the SAME order as the
-     * masked scan (deterministic — the engine sorts stably). Applies the same
-     * sensitivity filter the display used so the revealed set matches 1:1. Null
-     * on failure. No re-OCR — the text is the exact text the masked scan used.
+     * masked scan (deterministic — the engine sorts stably). Null on failure. No re-OCR —
+     * the text is the exact text the masked scan used.
+     *
+     * Deliberately UNFILTERED, matching what [scan] stores. The revealed list is matched
+     * POSITIONALLY against the stored masked list, so both sides must be the same set; the
+     * display filter is then applied identically to whichever of the two is on screen.
+     * Filtering here against a live level was a real hazard: widen the level between scan
+     * and reveal and the revealed list is longer than the displayed one, so raw values land
+     * on the wrong rows — a masked SSN row showing another finding's plaintext.
      */
     suspend fun reveal(
         photo: PhotoResult,
         checks: List<String>,
-        sensitivity: FindingSensitivity,
     ): List<Finding>? = withContext(Dispatchers.IO) {
         if (photo.ocrText.isBlank()) return@withContext null
-        val ff = scanExtractedText(photo.ocrText, photo.findings.path, photo.label, checks, showMatch = true)
-            ?.let { it.filtering(sensitivity) }
-        ff?.findings
+        scanExtractedText(photo.ocrText, photo.findings.path, photo.label, checks, showMatch = true)
+            ?.findings
     }
 
     /** Drop the session OCR cache (call when leaving the screen / on background). */
