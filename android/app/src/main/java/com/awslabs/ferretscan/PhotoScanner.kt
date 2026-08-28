@@ -9,6 +9,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -50,6 +51,18 @@ class PhotoScanner(private val context: Context) {
         val ocrText: String,
     )
 
+    /**
+     * What reading one photo produced. Three outcomes, because a scanner must never report
+     * a hole in its coverage as a result: [Unreadable] means the photo's contents are
+     * UNKNOWN, [NoText] means it was read and there was nothing in it to scan.
+     */
+    internal sealed interface OcrOutcome {
+        data class Text(val text: String) : OcrOutcome
+        data object NoText : OcrOutcome
+        /** [cause] is for the log/counters only — never shown; it names our failure, not the user's. */
+        data class Unreadable(val cause: String) : OcrOutcome
+    }
+
     /** The outcome of scanning a batch of picked photos. */
     data class ScanOutcome(
         // Photos that had findings, at EVERY confidence band. Filtering happens at
@@ -57,9 +70,34 @@ class PhotoScanner(private val context: Context) {
         // Insights record holds the whole result and a later widening of the level does
         // not need a re-OCR of the library.
         val results: List<PhotoResult>,
-        val scanned: Int,                 // photos with extractable text (OCR succeeded)
-        val noText: Int,                  // photos with no text / undecodable
+        val scanned: Int,                 // photos whose text was extracted (OCR succeeded)
+        // Read successfully, no text in them. NOT the same as unreadable — see OcrOutcome.
+        val noText: Int,
+        // Could not be read at all: the image would not decode (commonly memory pressure on
+        // a full-resolution photo) or ML Kit's recognizer failed. Their contents are UNKNOWN.
+        val unreadable: Int = 0,
+        // Text WAS extracted, but the engine call for it failed — scratch dir, write, or an
+        // undecodable engine response. Its own bucket rather than folded into `unreadable`,
+        // because "we read the photo but could not scan the text" is a different fact, and
+        // rolling it into either neighbour would state something we did not observe.
+        val scanFailed: Int = 0,
+        // Photos that were read and scanned cleanly. Carried so a caller can account for
+        // every requested photo, and so a merged device scan can represent them as real
+        // rows rather than inferring them by subtraction.
+        val cleanPhotos: List<CleanPhoto> = emptyList(),
     )
+
+    /**
+     * A photo that was read and scanned and held nothing.
+     *
+     * CONTENT-addressed, using the same [photoIdentity] hash a findings row would get — not
+     * an index. iOS pads its results with index-keyed `photo:clean:<n>` rows and records in
+     * its own source that re-running a device scan accumulated them and inflated the
+     * "files scanned" count, worked around by stripping all prior photo rows first. A
+     * content-addressed identity is idempotent, so merging the same photo twice cannot grow
+     * anything and Android does not acquire that bug.
+     */
+    data class CleanPhoto(val identity: String, val label: String)
 
     /**
      * Published after each photo, so the caller can accumulate results AS THEY ARRIVE.
@@ -74,8 +112,12 @@ class PhotoScanner(private val context: Context) {
         val total: Int,
         val scanned: Int,
         val noText: Int,
+        val unreadable: Int = 0,
+        val scanFailed: Int = 0,
         /** The photo just scanned, if it had findings; null otherwise. */
         val result: PhotoResult?,
+        /** Set when the photo just scanned was read and clean. */
+        val cleanPhoto: CleanPhoto? = null,
     ) {
         val fraction: Float get() = if (total == 0) 0f else done.toFloat() / total
     }
@@ -103,33 +145,68 @@ class PhotoScanner(private val context: Context) {
     ): ScanOutcome = withContext(Dispatchers.IO) {
         val gen = ++generation
         val results = ArrayList<PhotoResult>()
+        val cleanPhotos = ArrayList<CleanPhoto>()
         var scanned = 0
         var noText = 0
+        var unreadable = 0
+        var scanFailed = 0
         uris.forEachIndexed { idx, uri ->
             // Before the work, not after: stopping must not pay for one more photo's OCR.
             currentCoroutineContext().ensureActive()
             val label = "Photo ${idx + 1}"
-            val text = runCatching { ocrText(uri) }.getOrNull()
+            // NOT runCatching. It catches Throwable, which includes CancellationException —
+            // so a stop landing inside the OCR was swallowed and the photo was then counted
+            // as one we had read and found empty, attributing a coverage hole to a read
+            // result we never observed. Cancellation is rethrown; everything else (chiefly
+            // OutOfMemoryError from decoding a full-resolution image) is what it says it is:
+            // a photo we could not read.
+            val outcome = try {
+                ocrText(uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                OcrOutcome.Unreadable("decode")
+            }
             var produced: PhotoResult? = null
-            if (text.isNullOrBlank()) {
-                noText++
-            } else {
-                scanned++
-                val identity = photoIdentity(text)
-                // Unfiltered: the display applies the level (PhotoScanState.sensitivity),
-                // so what is recorded to Insights is the complete result.
-                val ff = scanExtractedText(text, identity, label, checks, showMatch = false)
-                if (ff != null && ff.findingCount > 0) {
-                    // A per-RESULT unique id (scan generation + position), so a stale
-                    // in-flight reveal from a previous scan can never match a row in a
-                    // fresh scan (index-only ids repeat across scans and would collide).
-                    produced = PhotoResult("g$gen-$idx", label, ff, text)
-                    results += produced
+            var clean: CleanPhoto? = null
+            when (outcome) {
+                is OcrOutcome.Unreadable -> unreadable++
+                OcrOutcome.NoText -> noText++
+                is OcrOutcome.Text -> {
+                    scanned++
+                    val identity = photoIdentity(outcome.text)
+                    // Unfiltered: the display applies the level (PhotoScanState.sensitivity),
+                    // so what is recorded to Insights is the complete result.
+                    val ff = scanExtractedText(outcome.text, identity, label, checks, showMatch = false)
+                    when {
+                        // The engine call failed after the text was extracted. Its own
+                        // bucket, and deliberately NOT written as `(ff?.findingCount ?: 0)
+                        // == 0`: that spelling turns an engine failure into a clean photo,
+                        // which is the false-clean defect this whole area exists to prevent.
+                        ff == null -> scanFailed++
+                        ff.findingCount > 0 -> {
+                            // A per-RESULT unique id (scan generation + position), so a stale
+                            // in-flight reveal from a previous scan can never match a row in a
+                            // fresh scan (index-only ids repeat across scans and would collide).
+                            produced = PhotoResult("g$gen-$idx", label, ff, outcome.text)
+                            results += produced
+                        }
+                        else -> {
+                            clean = CleanPhoto(identity, label)
+                            cleanPhotos += clean
+                        }
+                    }
                 }
             }
-            onProgress(Progress(idx + 1, uris.size, scanned, noText, produced))
+            onProgress(
+                Progress(
+                    done = idx + 1, total = uris.size, scanned = scanned, noText = noText,
+                    unreadable = unreadable, scanFailed = scanFailed,
+                    result = produced, cleanPhoto = clean,
+                ),
+            )
         }
-        ScanOutcome(results, scanned, noText)
+        ScanOutcome(results, scanned, noText, unreadable, scanFailed, cleanPhotos)
     }
 
     /**
@@ -164,26 +241,49 @@ class PhotoScanner(private val context: Context) {
      * empty string means "no text found" — so textless photos also skip re-OCR.
      * Content-keyed: an edited photo has different bytes → fresh OCR.
      */
-    private suspend fun ocrText(uri: Uri): String? {
+    private suspend fun ocrText(uri: Uri): OcrOutcome {
         // If we can't hash the bytes (unreadable), OCR without caching.
         val bytesHash = cache.imageHash(context, uri) ?: return recognize(uri)
-        cache.get(bytesHash)?.let { return it.ifEmpty { null } }
-        val text = recognize(uri).orEmpty()
-        cache.put(bytesHash, text)
-        return text.ifEmpty { null }
+        // A cached EMPTY string means "we read this photo and it had no text" — a real
+        // result worth not re-OCR'ing. Mapping it back to NoText rather than to a null that
+        // the caller re-reads as "unreadable" is what keeps the cache from corrupting the
+        // coverage arithmetic on the second pass over the same photo.
+        cache.get(bytesHash)?.let {
+            return if (it.isEmpty()) OcrOutcome.NoText else OcrOutcome.Text(it)
+        }
+        val outcome = recognize(uri)
+        // Deliberately NOT caching Unreadable. A decode failure is usually memory pressure,
+        // which is transient — caching it would mark the photo permanently unreadable for
+        // the session, so a retry after the pressure passes could never succeed.
+        when (outcome) {
+            is OcrOutcome.Text -> cache.put(bytesHash, outcome.text)
+            OcrOutcome.NoText -> cache.put(bytesHash, "")
+            is OcrOutcome.Unreadable -> {}
+        }
+        return outcome
     }
 
     /** Run ML Kit OCR on the image at [uri]. Bundled Latin model — on-device. */
-    private suspend fun recognize(uri: Uri): String? {
-        val image = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull() ?: return null
+    private suspend fun recognize(uri: Uri): OcrOutcome {
+        // Each failure mode gets its own answer. This used to return `String?`, which
+        // collapsed THREE different things into one null — a decode failure, a recognizer
+        // failure, and a photo that genuinely has no text in it — so the caller could not
+        // tell "we could not read this" from "we read it and there was nothing". The first
+        // is a hole in the scan's coverage; the second is a result. Reporting either as the
+        // other is a false statement about what was examined.
+        val image = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
+            ?: return OcrOutcome.Unreadable("decode")
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
-            val text = suspendCancellableCoroutine { cont: CancellableContinuation<String?> ->
+            suspendCancellableCoroutine { cont: CancellableContinuation<OcrOutcome> ->
                 recognizer.process(image)
-                    .addOnSuccessListener { cont.resume(it.text.ifBlank { null }) }
-                    .addOnFailureListener { cont.resume(null) }
+                    .addOnSuccessListener {
+                        cont.resume(
+                            if (it.text.isBlank()) OcrOutcome.NoText else OcrOutcome.Text(it.text),
+                        )
+                    }
+                    .addOnFailureListener { cont.resume(OcrOutcome.Unreadable("recognizer")) }
             }
-            text
         } finally {
             recognizer.close()   // native resources — always release
         }

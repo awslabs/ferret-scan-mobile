@@ -105,6 +105,25 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: a photo the app could not read was reported as a photo with no text
+  in it.** `recognize()` returned a bare `String?`, and `null` already meant three
+  different things — the image would not decode, ML Kit's recognizer failed, or the
+  photo genuinely had no text. They were all counted as "with no text", so a
+  full-resolution decode failure (commonly an `OutOfMemoryError`) was shown to the
+  user as a fact about the photo's *contents* rather than as a hole in the scan's
+  coverage. The outcome is now decided inside `recognize`, where the three causes are
+  still distinguishable, and the summary names each as itself: "read, nothing in
+  them" / "couldn't be read" / "couldn't be scanned".
+
+  Two more holes closed with it. A photo whose text was extracted but whose **engine
+  call failed** was previously counted as scanned and then silently produced nothing;
+  it now has its own bucket, and deliberately not the `(ff?.findingCount ?: 0) == 0`
+  spelling, which would have turned an engine failure into a clean photo.
+  **Cancellation was swallowed** by `runCatching`, which catches `Throwable` — so a
+  stop landing inside the OCR was counted as a photo that had been read and found
+  empty, attributing a coverage hole to a read result the app never observed. Every
+  requested photo now falls into exactly one of five outcomes, asserted as an
+  identity, and a clean claim discloses any photo it could not check.
 - **Android: a finding that was cleaned up and came back was never reported as
   new.** The "new since last scan" delta compared against every signature ever seen
   in that location, so once a signature was recorded it could never be new again: a
