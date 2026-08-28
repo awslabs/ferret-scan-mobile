@@ -152,6 +152,18 @@ data class ScanUiState(
     // would be suppressed, making an engine failure read like an ordinary skip
     // (A-3 fail-loud regression). Set only on the content-scan completion path.
     val contentScanCompleted: Boolean = false,
+    // True when the user STOPPED the last find/scan ([ScanViewModel.cancelScan])
+    // instead of letting it finish. Cleared as each new find/scan begins.
+    //
+    // Partial results are kept on cancel deliberately — the user asked to stop, not to
+    // throw away work already done — which is exactly why this flag has to exist. A
+    // stopped scan leaves a non-empty findingsByPath, so `hasScanned` is true and every
+    // completion surface (the completion snackbar, the results bar, the Dashboard
+    // gauge, the exported PDF) would otherwise announce a scan that finished. The files
+    // it never reached are UNKNOWN, not clean, so none of them may state a clean
+    // verdict. iOS says the same thing in words: "Showing what was found before you
+    // stopped it" (DeviceScanCoordinator).
+    val wasCancelled: Boolean = false,
 ) {
     /**
      * True when the app has results to show OR a content scan completed at all
@@ -580,6 +592,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // previous folder can't bleed into this one.
                 canRefresh = false, contentScanCompleted = false, findingsByPath = emptyMap(),
                 delta = null,
+                // A new run is starting — the previous one's "you stopped this" state
+                // must not qualify these results (or, worse, outlive them silently).
+                wasCancelled = false,
                 // Fresh source → drop any prior AI overlay so stale verdicts can't
                 // bleed onto the new scan's findings.
                 aiVerdicts = emptyMap(), aiUnchecked = emptySet(), verifyingAiPaths = emptySet(),
@@ -698,6 +713,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 folderName = folderLabel.ifBlank { "Selected files" },
                 hasFolder = true,
                 canRefresh = true,   // a SAF tree can be re-enumerated
+                wasCancelled = false,   // a new run supersedes any earlier stop
                 // A rescan/refresh REPLACES results — drop the AI overlay so a prior
                 // verdict can't re-key onto a fresh finding sharing a Finding.id
                 // (matches iOS's unconditional clear at every content-scan start).
@@ -861,6 +877,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         // partial-results warning surfaces (A-3). Metadata-only finds
                         // (scanNow=false) are not scan events.
                         contentScanCompleted = if (scanNow) true else it.contentScanCompleted,
+                        // Reaching this line means the whole loop finished, so nothing
+                        // was stopped — clears the flag in the narrow race where a
+                        // cancel lands after the last file (cancellation only takes
+                        // effect at a suspension point, and there is none left here).
+                        // Complete results must not carry a "you stopped this" caveat.
+                        wasCancelled = false,
                     )
                 }
                 // A content scan just completed → record it in the persistent
@@ -917,7 +939,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
         _state.update {
             it.copy(isDetecting = true, detectProgress = 0f, findingsByPath = emptyMap(),
-                contentScanCompleted = false,
+                contentScanCompleted = false, wasCancelled = false,
                 aiVerdicts = emptyMap(), aiUnchecked = emptySet(), verifyingAiPaths = emptySet())
         }
         val paths = docs.map { it.path }
@@ -934,7 +956,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             // confirmation instead of stranding the user on an empty list. Findings
             // stay empty (hasFindings=false), so nothing is recorded as a clean scan.
             if (docs.isEmpty()) {
-                _state.update { it.copy(isDetecting = false, contentScanCompleted = true) }
+                _state.update {
+                    it.copy(isDetecting = false, contentScanCompleted = true,
+                        // Finishing means nothing was stopped — see the same clear in
+                        // reload(). Complete results never carry the stopped caveat.
+                        wasCancelled = false)
+                }
                 // An empty scan is still a completed scan — reset the reminder clock so
                 // scanning an empty folder counts as "you scanned" (parity with iOS).
                 markScanCompleted()
@@ -951,7 +978,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(detectProgress = done.toFloat() / paths.size, findingsByPath = snapshot)
                 }
             }
-            _state.update { it.copy(isDetecting = false, contentScanCompleted = true) }
+            _state.update {
+                it.copy(isDetecting = false, contentScanCompleted = true,
+                    // Finishing means nothing was stopped — see the same clear in
+                    // reload(). Complete results never carry the stopped caveat.
+                    wasCancelled = false)
+            }
             recordCompletedScan()
             markScanCompleted()
             reportScanCompleted(startedAtMillis = scanStartMillis)
@@ -1425,11 +1457,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * Cancel any in-flight find/scan, keeping whatever partial results have already
      * been published. The user stays in control of long operations (design guide §2);
      * jobs were already cancellable internally — this exposes it.
+     *
+     * Keeping the partial results is what makes [ScanUiState.wasCancelled] necessary:
+     * see its comment. Note it is published in the SAME emission as `isDetecting =
+     * false`, so the composition that observes the completion edge also observes WHY it
+     * happened — there is no snapshot in which a stopped scan looks like a finished one.
+     *
+     * Almost nothing can write state after this: every loop iteration in [reload] and
+     * [scanContents] publishes only after a `withContext`, which throws on resume once
+     * cancelled, so a cancelled scan does not go on to set `contentScanCompleted` or
+     * record itself. The one exception is a cancel arriving after the LAST file, with no
+     * suspension point left to observe it — that run really did finish, and its
+     * completion update clears the flag again for exactly that reason.
      */
     fun cancelScan() {
         scanJob?.cancel()
         reloadJob?.cancel()
-        _state.update { it.copy(isScanning = false, isDetecting = false) }
+        _state.update { it.copy(isScanning = false, isDetecting = false, wasCancelled = true) }
         // Event only. Cancellation is a UX signal (are scans too slow to sit through?)
         // and carries nothing about the folder or the partial results.
         Telemetry.send(Telemetry.Event.SCAN_CANCELLED)

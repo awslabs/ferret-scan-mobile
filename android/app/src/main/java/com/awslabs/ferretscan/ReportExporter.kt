@@ -333,6 +333,9 @@ fun exportDataFrom(state: ScanUiState): Pair<ReportBuilder.Summary, List<FlatFin
         filesWithFindings = state.filesWithHits,
         highRisk = state.totalHigh,
         incompleteFiles = incomplete,
+        // A stopped scan's report must not read as a finished one — see
+        // ReportBuilder.Summary.stoppedEarly.
+        stoppedEarly = state.wasCancelled,
     )
     val flat = FindingsOrganizer.flatten(state.documents, state.visibleFindingsByPath)
     return summary to flat
