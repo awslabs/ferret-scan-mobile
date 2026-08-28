@@ -10,6 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -1036,17 +1038,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 markScanCompleted()
                 return@launch
             }
-            val collected = LinkedHashMap<String, FileFindings>()
-            var done = 0
-            paths.chunked(4).forEach { chunk ->
-                val results = withContext(Dispatchers.IO) { Scanner.scan(chunk, checks) }
-                for (r in results) collected[r.path] = r
-                done += chunk.size
-                val snapshot = collected.toMap()
-                _state.update {
-                    it.copy(detectProgress = done.toFloat() / paths.size, findingsByPath = snapshot)
-                }
-            }
+            runContentScan(paths, checks)
             _state.update {
                 it.copy(isDetecting = false, contentScanCompleted = true,
                     // Finishing means nothing was stopped — see the same clear in
@@ -1238,6 +1230,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             totalFiles = s.documents.size,
             findingsByPath = s.findingsByPath,
             coverageKey = coverageKeyForScan(),
+            // A session of one, stamped rather than left empty so every record written from
+            // here on is self-describing.
+            sessionId = UUID.randomUUID().toString(),
         )
         _insightsRecords.value = insights.records
         // Persist off the main thread — scan completion shouldn't block the UI on I/O.
@@ -1294,6 +1289,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             totalFiles = totalScanned,
             findingsByPath = findingsByPath,
             coverageKey = coverageKeyForScan(),
+            sessionId = UUID.randomUUID().toString(),
         )
         _insightsRecords.value = insights.records
         viewModelScope.launch { withContext(Dispatchers.IO) { insights.writeSnapshot(json) } }
@@ -1534,30 +1530,189 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Run the device scan described by [DeviceScanPlanner.plan] — the Home card's one button.
+     * Scan [paths] in chunks, publishing findings into state as they land.
      *
-     * Deliberately thin: it resolves the plan's single source and hands it to the existing
-     * entry points, so the card's button drives exactly the scan path that is already tested
-     * rather than a second one written for it. A direct path goes through [selectDirectPath]
-     * (walked in place, never mirrored); a remembered SAF tree goes through [reload].
+     * Factored out so the single-source and device-scan passes share ONE scan loop. Two copies
+     * of a loop that publishes partial results is how the two paths would drift on the things
+     * that matter here — the incremental publish (which is what makes a cancel keep what it
+     * found) and the progress denominator.
+     */
+    private suspend fun runContentScan(paths: List<String>, checks: List<String>) {
+        val collected = LinkedHashMap<String, FileFindings>()
+        var done = 0
+        paths.chunked(4).forEach { chunk ->
+            val results = withContext(Dispatchers.IO) { Scanner.scan(chunk, checks) }
+            for (r in results) collected[r.path] = r
+            done += chunk.size
+            val snapshot = collected.toMap()
+            _state.update {
+                it.copy(detectProgress = done.toFloat() / paths.size, findingsByPath = snapshot)
+            }
+        }
+    }
+
+    /**
+     * Scan every source in one session: find across all of them, scan the union once, then
+     * record ONE Insights entry per location.
      *
-     * Takes no argument and re-plans HERE rather than accepting the card's plan, so the scan
-     * cannot act on a plan computed before a grant changed — All-files access is toggled in the
-     * system Settings app, so the value the card composed with may already be stale.
+     * The reason this is not a loop over [selectDirectPath] is that every existing entry point
+     * REPLACES the session — it clears findingsByPath and overwrites documents before it finds —
+     * so a second folder would erase the first, fire the completion side effects N times, and
+     * write N Insights rows for a single user action. One begin, N sources, one completion.
      */
     fun scanDevice() {
+        // Re-planned HERE rather than taking the card's plan as an argument: All-files access is
+        // toggled in the system Settings app, so the plan the card composed with may already be
+        // stale — it could name a path the app can no longer read, or omit one it now can.
         val plan = DeviceScanPlanner.plan(
             deepScanGranted = DeepScanAccess.isGranted() && settings.value.deepScanEnabled,
             directPathFor = { it.directPath() },
             rememberedTreeName = folderLabel.ifBlank { null },
         )
-        val source = plan.sources.firstOrNull() ?: return
-        val path = source.directPath
-        if (path != null) {
-            selectDirectPath(path, source.label, thenScanContents = true)
-        } else {
-            // No direct path means the source is the remembered SAF tree, which reload() owns.
+        if (plan.sources.isEmpty()) return
+        if (!guardDetectorsEnabled()) return
+        // A lone SAF tree is precisely what reload() already does; do not reimplement it.
+        val roots = plan.sources.filter { it.directPath != null }
+        if (roots.isEmpty()) {
             reload(thenScanContents = true)
+            return
+        }
+
+        // Captured at the START, like every other record path: the point is to notice a
+        // "Clear History" that happens while this is running.
+        scanStartResetGeneration = insights.resetGeneration
+        sourceTreeUri = null
+        sampleRoot = null
+        folderLabel = DEVICE_SCAN_LABEL
+        _state.update {
+            it.copy(
+                isScanning = true, errorMessage = null, accessErrors = emptyList(),
+                folderName = DEVICE_SCAN_LABEL, hasFolder = true,
+                // Pull-to-refresh re-enumerates a single SAF tree; it has no meaning for a
+                // multi-root session, and offering it would re-run only part of the scan.
+                canRefresh = false,
+                documents = emptyList(), skippedFiles = emptyList(), totalFiles = 0, skipped = 0,
+                findingsByPath = emptyMap(), contentScanCompleted = false, delta = null,
+                // Session-scoped: cleared once here, at the session's start, and never by an
+                // individual source finishing.
+                wasCancelled = false,
+                aiVerdicts = emptyMap(), aiUnchecked = emptySet(), verifyingAiPaths = emptySet(),
+            )
+        }
+
+        val recursive = settings.value.recursive
+        val includeHidden = settings.value.includeHidden
+        val checks = activeChecks()
+        val startedAt = System.currentTimeMillis()
+
+        scanJob?.cancel()
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            // Keyed by path so two roots that somehow overlap contribute a file once, not
+            // twice — a duplicated document would double-count in every Dashboard tier.
+            val docs = LinkedHashMap<String, FoundDocument>()
+            val skipped = mutableListOf<SkippedFile>()
+            val errors = mutableListOf<String>()
+            for (src in roots) {
+                // Per source, before its work: stopping must not pay for another whole folder
+                // walk. Cancelling here keeps every source already found.
+                currentCoroutineContext().ensureActive()
+                val found = withContext(Dispatchers.IO) {
+                    DocumentFinder.find(src.directPath!!, recursive, includeHidden)
+                }
+                found.documents.forEach { docs[it.path] = it }
+                skipped += found.skippedFiles
+                errors += found.errors
+                _state.update { st ->
+                    st.copy(
+                        documents = docs.values.toList().sortedByNameInsensitive { it.name },
+                        skippedFiles = skipped.sortedByNameInsensitive { it.name },
+                        totalFiles = docs.size + skipped.size,
+                        skipped = skipped.size,
+                        accessErrors = errors.toList(),
+                    )
+                }
+            }
+
+            val paths = docs.keys.toList()
+            _state.update { it.copy(isScanning = false, isDetecting = true, detectProgress = 0f) }
+            if (paths.isEmpty()) {
+                // Nothing scannable anywhere. Still a completed scan, so the true→false edge
+                // fires and the user is not stranded — but findingsByPath stays empty, so
+                // nothing is recorded and no location's history is overwritten with a zero.
+                _state.update {
+                    it.copy(isDetecting = false, contentScanCompleted = true, wasCancelled = false)
+                }
+                markScanCompleted()
+                return@launch
+            }
+            runContentScan(paths, checks)
+            _state.update {
+                it.copy(isDetecting = false, contentScanCompleted = true, wasCancelled = false)
+            }
+            recordDeviceScan(roots)
+            markScanCompleted()
+            reportScanCompleted(startedAtMillis = startedAt)
+        }
+    }
+
+    /**
+     * Record a finished device scan as ONE Insights entry per location.
+     *
+     * Per location, not one merged row, because the whole of Insights is keyed on
+     * `folderPath`: [InsightsMath.latestPerLocation] sums locations, and new/remediated
+     * findings are diffed against the previous scan OF THE SAME LOCATION. A single merged row
+     * would make every device scan its own new "location" and never dedup against anything.
+     *
+     * THE PRECONDITION, and the reason this is not a loop with a global guard: a location that
+     * contributed NOTHING is not recorded at all. The two single-source record paths each carry
+     * their own version of this — `recordCompletedScan` returns early on an empty findings map,
+     * `recordPhotoScan` on nothing having been read — and a merged predicate over the whole
+     * session would lose it. What that costs is concrete: scan Downloads and find 74 findings,
+     * then run a device scan on a phone where Downloads has since been removed or turned
+     * unreadable, and Downloads would get a fresh record with zero findings. `latestPerLocation`
+     * treats the newest record as the current truth, so active exposure would drop to zero and
+     * the app would report a clean device while the data sat there untouched.
+     */
+    private fun recordDeviceScan(roots: List<DeviceScanSource>) {
+        if (!settings.value.saveScanHistory) return
+        // History was cleared while this ran. Completing a scan is not consent to bring it back.
+        if (insights.resetGeneration != scanStartResetGeneration) return
+        val s = _state.value
+        val coverage = coverageKeyForScan()
+        // ONE id across every location this session writes, so Home can show "your latest scan"
+        // as the session rather than as whichever location happened to be recorded last.
+        val session = UUID.randomUUID().toString()
+        // Longest prefix wins, so a root nested inside another attributes its files to the
+        // deeper one instead of both. The default set does not nest; a future one might.
+        val byDepth = roots.sortedByDescending { it.directPath!!.length }
+        fun rootFor(path: String): DeviceScanSource? =
+            byDepth.firstOrNull { path.startsWith(it.directPath!!.trimEnd('/') + "/") }
+
+        val findingsByRoot = s.findingsByPath.entries.groupBy { rootFor(it.key) }
+        val filesByRoot = s.documents.groupingBy { rootFor(it.path) }.eachCount()
+        var json: String? = null
+        for (root in roots) {
+            val slice = findingsByRoot[root]?.associate { it.key to it.value } ?: continue
+            // See the KDoc: no slice means this location was never examined in this session, so
+            // its previous record stands rather than being superseded by a zero.
+            if (slice.isEmpty()) continue
+            json = insights.recordScan(
+                id = UUID.randomUUID().toString(),
+                dateMillis = System.currentTimeMillis(),
+                folderPath = root.directPath!!,
+                folderName = root.label,
+                totalFiles = filesByRoot[root] ?: slice.size,
+                findingsByPath = slice,
+                coverageKey = coverage,
+                sessionId = session,
+            )
+        }
+        if (json == null) return
+        _insightsRecords.value = insights.records
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { insights.writeSnapshot(json) }
+            refreshWidget()
         }
     }
 

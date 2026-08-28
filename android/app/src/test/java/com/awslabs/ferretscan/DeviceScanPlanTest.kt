@@ -41,14 +41,29 @@ class DeviceScanPlanTest {
     // --- the label can never outrun the scan ------------------------------------
 
     @Test
-    fun oneSourceIsNamed_neverCalledTheWholeDevice() {
-        // THE property. A session reads one source today, so the plan resolves to one, so the
-        // button says which one. If this ever reads "Scan My Device" while `sources` holds a
-        // single entry, the button is overclaiming.
+    fun theLabelMatchesHowManyPlacesTheScanReads() {
+        // THE property, in both directions: the label must never claim more than `sources` holds,
+        // and must not undersell either. With all-files access and three folders present the
+        // session reads all three, so the device-wide claim is now earned.
+        val all = plan(deepScan = true)
+        assertEquals(3, all.sources.size)
+        assertEquals("Scan My Device", all.buttonLabel)
+
+        // One place present => named, never called "My Device".
+        val one = plan(deepScan = true, paths = { if (it == QuickScanPreset.DOWNLOADS) "/d" else null })
+        assertEquals(1, one.sources.size)
+        assertEquals("Scan Downloads", one.buttonLabel)
+        assertFalse(one.buttonLabel.contains("My Device"))
+    }
+
+    @Test
+    fun coveringEverythingKnownLeavesNoGapButPhotos() {
+        // The scan now spans all three folders, so the only thing left uncovered is the photo
+        // library — and once that lands the card has nothing to disclose at all.
         val p = plan(deepScan = true)
-        assertEquals(1, p.sources.size)
-        assertEquals("Scan Downloads", p.buttonLabel)
-        assertFalse(p.buttonLabel.contains("My Device"))
+        assertEquals("Covers Downloads, Camera and Pictures", p.coverageLine)
+        assertEquals(listOf("your photo library"), p.notCovered)
+        assertTrue(plan(deepScan = true, photos = true).isComplete)
     }
 
     @Test
@@ -85,25 +100,18 @@ class DeviceScanPlanTest {
     @Test
     fun everySourceItSkipsIsNamed() {
         val p = plan(deepScan = true)
-        // Camera and Pictures exist and are deliberately deferred; photos are not reachable yet.
-        assertTrue(p.notCovered.contains("Camera"))
-        assertTrue(p.notCovered.contains("Pictures"))
         assertTrue(p.notCovered.contains("your photo library"))
-        assertEquals(
-            "Not included: Camera, Pictures and your photo library",
-            p.gapLine,
-        )
+        assertEquals("Not included: your photo library", p.gapLine)
         assertFalse("a plan with gaps is not complete", p.isComplete)
     }
 
     @Test
     fun theGapCarriesOneActionableHintNotAReasonPerItem() {
-        // The first spelling repeated the reason per entry and produced "Camera (scan it from
+        // An earlier spelling repeated the reason per entry and produced "Camera (scan it from
         // the tiles below), Pictures (scan it from the tiles below) and your photo library" —
         // accurate and unreadable. One list, one instruction.
         val p = plan(deepScan = true)
-        val hint = requireNotNull(p.gapHint)
-        assertEquals("Scan Camera and Pictures from the tiles below.", hint)
+        assertEquals("Scan photos from the tiles below.", p.gapHint)
         p.notCovered.forEach {
             assertFalse("a gap name must not carry its own reason: $it", it.contains("("))
         }
@@ -123,6 +131,15 @@ class DeviceScanPlanTest {
             "Turn on All-files access in Settings to include Downloads, Camera and Pictures.",
             p.gapHint,
         )
+    }
+
+    @Test
+    fun aPresentFolderIsScannedAndAnAbsentOneIsNotClaimed() {
+        // Mixed reality on a real device: DCIM missing on a fresh emulator, the other two there.
+        val p = plan(deepScan = true, paths = { if (it == QuickScanPreset.CAMERA) null else "/x/${it.label}" })
+        assertEquals(listOf("Downloads", "Pictures"), p.sources.map { it.label })
+        assertEquals("Scan My Device", p.buttonLabel)
+        assertTrue(p.notCovered.any { it == "Camera (not on this device)" })
     }
 
     @Test
@@ -165,8 +182,7 @@ class DeviceScanPlanTest {
         val p = plan(deepScan = false, remembered = "Docs", photos = false)
         assertTrue(p.gapHint!!.contains("All-files access"))
         // …and with storage sorted, the photo hint gets the line.
-        val q = plan(deepScan = true, paths = { if (it == QuickScanPreset.DOWNLOADS) "/d" else null })
-        assertNotNull(q.gapHint)
+        assertEquals("Scan photos from the tiles below.", plan(deepScan = true).gapHint)
     }
 
     // --- the wiring -------------------------------------------------------------
@@ -201,10 +217,10 @@ class DeviceScanPlanTest {
         val fn = vm.substringAfter("fun scanDevice()").substringBefore("\n    }")
         assertTrue("must re-plan inside the scan", fn.contains("DeviceScanPlanner.plan("))
         assertFalse("must not take a plan as a parameter", vm.contains("fun scanDevice(plan:"))
-        // And it must route through the existing, tested entry points rather than a second
-        // scan implementation written for the card.
-        assertTrue(fn.contains("selectDirectPath("))
-        assertTrue(fn.contains("reload("))
+        // A lone SAF tree still goes through reload(), which already owns that path — the
+        // session is for MULTIPLE direct-path roots, not a reimplementation of the single-tree
+        // case.
+        assertTrue(fn.contains("reload(thenScanContents = true)"))
     }
 
     @Test
@@ -218,6 +234,114 @@ class DeviceScanPlanTest {
             home.contains("onScanPreset(QuickScanPreset.PICTURES)"),
         )
         assertTrue("and the preset must exist", source("QuickScan.kt").contains("PICTURES("))
+    }
+
+    // --- the session, and the record it must NOT write -------------------------
+
+    @Test
+    fun aLocationThatContributedNothingIsNotRecorded() {
+        // THE dangerous case, and the one an adversarial review of the plan caught before this
+        // was written. Insights treats the NEWEST record for a location as the current truth
+        // (latestPerLocation), so writing a zero-findings record for a folder the session never
+        // actually examined would drop that folder's exposure to zero — the app reporting a
+        // clean device while the data sits there untouched.
+        //
+        // The per-location loop is in the ViewModel, which is not JVM-constructible (its
+        // property initialisers build SafImporter/SettingsStore/InsightsStore and its init
+        // calls into the gomobile .so). The guard is therefore pinned by reading it, with the
+        // arithmetic it protects asserted below as real data.
+        val fn = source("ScanViewModel.kt")
+            .substringAfter("private fun recordDeviceScan(").substringBefore("\n    }")
+        assertTrue(
+            "a location with no slice must be skipped, not recorded as empty",
+            Regex("""\?: continue""").containsMatchIn(fn) || fn.contains("if (slice.isEmpty()) continue"),
+        )
+        assertTrue("and it must still honour the save-history opt-out", fn.contains("saveScanHistory"))
+        assertTrue(
+            "and the reset generation, like every other record path",
+            fn.contains("insights.resetGeneration != scanStartResetGeneration"),
+        )
+    }
+
+    @Test
+    fun anEmptyRecordWouldIndeedWipeALocationsExposure() {
+        // The arithmetic behind the guard above, as data rather than assertion-by-comment: if a
+        // zero-findings record for a location IS written, active exposure for it becomes 0.
+        // That is why the skip matters.
+        val findings = mapOf(
+            "/d/x.txt" to FileFindings(
+                path = "/d/x.txt", name = "x.txt", findingCount = 1, high = 1, medium = 0, low = 0,
+                incomplete = false, error = "",
+                findings = listOf(
+                    Finding(
+                        type = "SSN", validator = "ssn", confidence = Confidence.HIGH,
+                        confidenceScore = 90, line = 1, masked = "•••", matchText = "",
+                        rationale = "", verdict = "",
+                    ),
+                ),
+            ),
+        )
+        var recs = InsightsMath.appended(
+            emptyList(), "1", 100, "/d", "Downloads", 1, findings, coverageKey = "k",
+        )
+        assertEquals(1, InsightsMath.activeFindings(recs, FindingSensitivity.EVERYTHING))
+
+        // The record the guard prevents: same location, nothing found because nothing was read.
+        recs = InsightsMath.appended(
+            recs, "2", 200, "/d", "Downloads", 0, emptyMap(), coverageKey = "k",
+        )
+        assertEquals(
+            "an empty record for a location silently zeroes its exposure",
+            0, InsightsMath.activeFindings(recs, FindingSensitivity.EVERYTHING),
+        )
+    }
+
+    @Test
+    fun theSessionRecordsPerLocationNotOneMergedRow() {
+        // Everything in Insights is keyed on folderPath: latestPerLocation sums locations, and
+        // new/remediated are diffed against the previous scan OF THE SAME location. One merged
+        // row per device scan would make each scan its own "location" and never dedup.
+        val fn = source("ScanViewModel.kt")
+            .substringAfter("private fun recordDeviceScan(").substringBefore("\n    }")
+        assertTrue("must loop the roots", fn.contains("for (root in roots)"))
+        assertTrue("keyed by the root's real path", fn.contains("folderPath = root.directPath!!"))
+        assertTrue("named by the source", fn.contains("folderName = root.label"))
+        // And the session label must never become a location key — it spans several.
+        assertFalse(fn.contains("DEVICE_SCAN_LABEL"))
+    }
+
+    @Test
+    fun theSessionAccumulatesAcrossSourcesRatherThanReplacing() {
+        // Every existing entry point clears findingsByPath and overwrites documents before it
+        // finds, so a loop over them would have each folder erase the previous one, fire the
+        // completion side effects N times, and write N Insights rows for one user action.
+        val fn = source("ScanViewModel.kt")
+            .substringAfter("fun scanDevice()").substringBefore("private fun recordDeviceScan")
+        assertTrue("one accumulating document map", fn.contains("LinkedHashMap<String, FoundDocument>"))
+        assertTrue("keyed by path so overlapping roots contribute a file once",
+            fn.contains("docs[it.path] = it"))
+        assertTrue("one content pass over the union", fn.contains("runContentScan(paths, checks)"))
+        assertTrue("cancellable per source", fn.contains("currentCoroutineContext().ensureActive()"))
+        // Pull-to-refresh re-enumerates ONE tree, so it must be off for a multi-root session or
+        // it would silently re-run part of the scan.
+        assertTrue(fn.contains("canRefresh = false"))
+    }
+
+    @Test
+    fun thereIsOneScanLoopNotTwo() {
+        // The single-source pass and the device pass share runContentScan. Two copies of a loop
+        // that publishes partial results is how they would drift on the two things that matter:
+        // the incremental publish (what makes a cancel keep what it found) and the progress
+        // denominator.
+        val vm = source("ScanViewModel.kt")
+        assertEquals(
+            "exactly one chunked scan loop",
+            1, Regex("""paths\.chunked\(4\)""").findAll(vm).count(),
+        )
+        assertEquals(
+            "used by both passes", 2,
+            Regex("""runContentScan\(paths, checks\)""").findAll(vm).count(),
+        )
     }
 
     @Test

@@ -120,6 +120,66 @@ class HomeLandingDataTest {
     }
 
     @Test
+    fun theLatestScanCardDescribesTheWholeSessionNotOneOfItsLocations() {
+        // Observed on a real device scan: three locations recorded milliseconds apart, and the
+        // card showed "Pictures · All Clear" immediately after the scan had found 74 findings in
+        // Downloads — because Pictures happened to be written last and "latest" meant "newest
+        // single record".
+        val session = "s1"
+        val hit = mapOf("/d/x" to file("/d/x", listOf(fnd("SSN", Confidence.HIGH, 1))))
+        var recs = InsightsMath.appended(
+            emptyList(), "1", 100, "/d", "Downloads", 1, hit, sessionId = session,
+        )
+        recs = InsightsMath.appended(
+            recs, "2", 101, "/dcim", "Camera", 0, emptyMap(), sessionId = session,
+        )
+        recs = InsightsMath.appended(
+            recs, "3", 102, "/pics", "Pictures", 0, emptyMap(), sessionId = session,
+        )
+
+        val summary = requireNotNull(HomeLandingData.latestSessionSummary(records = recs, sensitivity = EVERYTHING))
+        assertEquals("the session spans three places", 3, summary.locationCount)
+        assertEquals("This device", summary.name)
+        assertEquals("and its findings are the session's, not one location's", 1, summary.bands.total)
+        assertEquals(1, summary.bands.high)
+    }
+
+    @Test
+    fun aSingleLocationScanStillShowsItsOwnName() {
+        // The control: the aggregation must not rename an ordinary one-folder scan.
+        val hit = mapOf("/d/x" to file("/d/x", listOf(fnd("SSN", Confidence.HIGH, 1))))
+        val recs = InsightsMath.appended(
+            emptyList(), "1", 100, "/d", "Downloads", 1, hit, sessionId = "s1",
+        )
+        val summary = requireNotNull(HomeLandingData.latestSessionSummary(recs, EVERYTHING))
+        assertEquals("Downloads", summary.name)
+        assertEquals(1, summary.locationCount)
+    }
+
+    @Test
+    fun aRecordWrittenBeforeSessionsIsItsOwnSession() {
+        // Pre-field history has an empty session id. Grouping by it would lump EVERY old record
+        // into one giant "session", so an empty id has to mean "a session of one" — which is
+        // exactly what those records were.
+        var recs = InsightsMath.appended(emptyList(), "1", 100, "/a", "A", 1, emptyMap())
+        recs = InsightsMath.appended(recs, "2", 200, "/b", "B", 1, emptyMap())
+        val session = InsightsMath.latestSession(recs)
+        assertEquals(1, session.size)
+        assertEquals("2", session.single().id)
+    }
+
+    @Test
+    fun anEarlierSessionIsNotMixedIntoTheLatest() {
+        val hit = mapOf("/d/x" to file("/d/x", listOf(fnd("SSN", Confidence.HIGH, 1))))
+        var recs = InsightsMath.appended(emptyList(), "old", 100, "/d", "Downloads", 1, hit, sessionId = "s0")
+        recs = InsightsMath.appended(recs, "new1", 200, "/dcim", "Camera", 1, emptyMap(), sessionId = "s1")
+        recs = InsightsMath.appended(recs, "new2", 201, "/pics", "Pictures", 1, emptyMap(), sessionId = "s1")
+        val session = InsightsMath.latestSession(recs)
+        assertEquals(2, session.size)
+        assertTrue(session.all { it.sessionId == "s1" })
+    }
+
+    @Test
     fun levelNarrowsWhatHomeDisplays() {
         // The bug this closes, measured on a real scan: Home showed "128 findings · H 65 M 9
         // L 54" while the Dashboard showed 74 for the SAME scan, the difference being exactly
