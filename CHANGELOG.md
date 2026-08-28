@@ -123,6 +123,24 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: Home, Insights and the home-screen widget contradicted the Dashboard
+  about the same scan.** Measured on a real scan of your sample files: Home read
+  "128 findings · H 65 M 9 L 54" while the Dashboard read "74" — the difference being
+  exactly the 54 low-confidence findings the Balanced default withholds. Persisted
+  records store findings **unfiltered** on purpose, so that widening the Report level
+  later needs no rescan; the bug was displaying them unfiltered. Every surface that
+  renders a recorded count now narrows it to the reported bands: both Home risk cards,
+  the Recent Scans rows, the Insights Active-Findings tile, the history period headers
+  and rows, the scan-detail totals and pills, and the widget. Filtering by band is
+  exact rather than approximate — a record's `totalFindings` is
+  `highCount + mediumCount + lowCount` by construction, and a sensitivity level is
+  itself defined as a set of bands.
+
+  The widget needed its own route: it renders in a **separate process**, where the
+  app's DataStore is not readable (Preferences DataStore is explicitly not
+  multi-process safe), so the level is written to a one-line file beside the history
+  and read from there. Absent or unreadable means *everything*, which over-reports
+  rather than under-reports.
 - **Android: backgrounding the app during a scan made readable files report as
   unreadable.** The `ON_STOP` privacy wipe calls `clearMirror()` — a recursive delete
   — from the main thread with no lock, while the scan loop holds `importLock` and

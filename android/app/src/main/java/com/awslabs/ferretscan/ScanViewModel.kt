@@ -436,6 +436,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             store.scanSettings.collect { s ->
                 _state.update { it.copy(sensitivity = s.sensitivity) }
+                // Also written to disk for the WIDGET, which renders in another process and
+                // cannot read this DataStore. Without it the home screen summed every
+                // recorded band while the app showed the level's subset — 128 vs 74 on the
+                // same scan. Re-rendered too, so the widget does not wait for the next scan
+                // to stop contradicting the app.
+                withContext(Dispatchers.IO) { insights.writeDisplayLevel(s.sensitivity) }
+                refreshWidget()
             }
         }
         // Reschedule the scan reminder on launch (mirrors iOS scheduling on launch),
