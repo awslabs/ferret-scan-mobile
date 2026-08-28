@@ -37,6 +37,16 @@ and this project adheres to
 
 ### Changed
 
+- **Android: a new install now reports at Balanced** (high + medium) rather than
+  every band. A first scan full of weak guesses reads as noise and teaches the user
+  to ignore the app; the medium band still carries real PII that a high-risk-only
+  pass would drop entirely. **This diverges from iOS, which defaults to High risk
+  only** — a deliberate product choice, recorded in `SPEC.md` §2.8 so neither
+  platform "corrects" it as drift. The levels, the wording and the migration are
+  identical across platforms, so it is a default, not a behaviour fork. **No
+  existing install is narrowed**: the default is the last branch of the migration
+  ladder, so anyone who has stored a level, ever touched the old toggle, or
+  completed a scan reaches an earlier branch and keeps what they had.
 - **Android: "Hide low-confidence findings" is now a three-way Report setting** —
   High risk only / Balanced / Everything — matching iOS's `FindingSensitivity`
   band-for-band and string-for-string. A two-state toggle could only express two
