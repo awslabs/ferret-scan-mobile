@@ -67,15 +67,15 @@ class FileHealthTiersTest {
     }
 
     @Test
-    fun hidingLowConfidenceCanEmptyAFilesTierWithoutBreakingThePartition() {
+    fun aNarrowerLevelCanEmptyAFilesTierWithoutBreakingThePartition() {
         // A file whose only finding is low-confidence drops out of "with findings"
-        // when low is hidden — but the partition invariant must still hold.
+        // at BALANCED — but the partition invariant must still hold.
         val s = ScanUiState(
             documents = listOf(doc("low.txt")),
             findingsByPath = mapOf(
                 "/x/low.txt" to ff("/x/low.txt", "low.txt", listOf(finding(Confidence.LOW, 1))),
             ),
-            hideLowConfidence = true,
+            sensitivity = FindingSensitivity.BALANCED,
             contentScanCompleted = true,
         )
         assertEquals(0, s.filesWithHigh)

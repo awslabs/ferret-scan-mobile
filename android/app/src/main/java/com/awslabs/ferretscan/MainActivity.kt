@@ -388,12 +388,12 @@ fun FerretScanApp(
         }
     }
 
-    // What the current scan covers (detectors enabled, low-confidence hidden) —
-    // shared by every surface that shows a verdict, so caveats stay consistent.
+    // What the current scan covers (detectors enabled, bands reported) — shared by every
+    // surface that shows a verdict, so caveats stay consistent.
     val coverage = CoverageInfo(
         enabledDetectors = checks.checks.count { settings.isEnabled(it) },
         totalDetectors = checks.checks.size,
-        lowHidden = settings.hideLowConfidence,
+        sensitivity = settings.sensitivity,
     )
 
     // The drawer wraps the whole NavHost so global navigation is genuinely global:
@@ -508,7 +508,7 @@ fun FerretScanApp(
                 // Snapshot the scan-affecting settings on entry; leaving Settings
                 // (top-bar arrow OR system back) re-finds/re-scans ONLY when one of
                 // them actually changed — merely opening Settings and backing out must
-                // not trigger heavy I/O (audit B4). hideLowConfidence is display-time
+                // not trigger heavy I/O (audit B4). The sensitivity level is display-time
                 // and rememberLastFolder is not scan-affecting, so neither counts.
                 val entrySettings = remember { settings }
                 val leave = {
@@ -643,7 +643,7 @@ fun FerretScanApp(
             composable(Routes.PHOTOS) {
                 PhotoScanScreen(
                     checks = settings.checksFor(checks.checks),
-                    hideLowConfidence = settings.hideLowConfidence,
+                    sensitivity = settings.sensitivity,
                     clipboardClearSeconds = settings.clipboardClearSeconds,
                     // Same guard as folder scans: every detector off ⇒ engine would
                     // "run all", so refuse instead of showing a misleading result.
@@ -1641,12 +1641,13 @@ private fun ScanBar(
 data class CoverageInfo(
     val enabledDetectors: Int,
     val totalDetectors: Int,
-    val lowHidden: Boolean,
+    val sensitivity: FindingSensitivity,
 ) {
     val narrowed: Boolean
-        get() = lowHidden || (totalDetectors > 0 && enabledDetectors < totalDetectors)
+        get() = sensitivity != FindingSensitivity.EVERYTHING ||
+            (totalDetectors > 0 && enabledDetectors < totalDetectors)
 
-    /** e.g. "9 of 12 detectors · low-confidence hidden", or null when full coverage. */
+    /** e.g. "9 of 12 detectors · high-risk findings only", or null when full coverage. */
     val caveat: String?
         get() {
             if (!narrowed) return null
@@ -1654,7 +1655,16 @@ data class CoverageInfo(
                 if (totalDetectors > 0 && enabledDetectors < totalDetectors) {
                     add("$enabledDetectors of $totalDetectors detectors")
                 }
-                if (lowHidden) add("low-confidence hidden")
+                // Name the band(s) actually withheld. A flat "low-confidence hidden"
+                // understates HIGH_ONLY, which withholds the MEDIUM band as well — and a
+                // report that omits medium findings while claiming only lows were hidden
+                // misrepresents its own coverage. That is worse than saying nothing,
+                // because it reads as a complete disclosure.
+                when (sensitivity) {
+                    FindingSensitivity.HIGH_ONLY -> add("high-risk findings only")
+                    FindingSensitivity.BALANCED -> add("low-confidence hidden")
+                    FindingSensitivity.EVERYTHING -> {}
+                }
             }
             return parts.joinToString(" · ")
         }

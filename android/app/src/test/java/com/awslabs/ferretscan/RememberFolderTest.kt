@@ -36,14 +36,14 @@ class RememberFolderTest {
         val base = ScanSettings(
             recursive = false,
             includeHidden = true,
-            hideLowConfidence = true,
+            sensitivity = FindingSensitivity.BALANCED,
             disabledChecks = setOf("EMAIL", "SSN"),
         )
         val on = base.copy(rememberLastFolder = true)
         assertTrue(on.rememberLastFolder)
         assertEquals(base.recursive, on.recursive)
         assertEquals(base.includeHidden, on.includeHidden)
-        assertEquals(base.hideLowConfidence, on.hideLowConfidence)
+        assertEquals(base.sensitivity, on.sensitivity)
         assertEquals(base.disabledChecks, on.disabledChecks)
     }
 
