@@ -370,6 +370,27 @@ data class FileFindings(
     }
 }
 
+/**
+ * Deterministic FNV-1a 64-bit hash of a string, as lowercase hex with no leading zeros.
+ *
+ * Stable ACROSS LAUNCHES, which `hashCode()` is not — that is the whole point, because both
+ * callers persist or compare the result over time: a photo's content identity
+ * ([PhotoScanner.fnv1a]) and a scan's coverage fingerprint ([InsightsMath.coverageKey]).
+ *
+ * `ULong` so the offset basis and prime read as their true unsigned values and the multiply
+ * wraps mod 2^64, byte-for-byte identical to Swift's `UInt64` version and to
+ * `String(h, radix: 16)`. Shared rather than duplicated so the two uses can never drift
+ * apart — a photo id that changed shape would silently re-scan every image.
+ */
+internal fun stableHash(s: String): String {
+    var h = 14695981039346656037uL       // FNV-1a 64-bit offset basis
+    val prime = 1099511628211uL          // FNV-1a 64-bit prime
+    for (b in s.toByteArray(Charsets.UTF_8)) {
+        h = (h xor (b.toUByte().toULong())) * prime   // ULong multiply wraps mod 2^64
+    }
+    return h.toString(16)
+}
+
 /** One scannable document returned by the Go finder. */
 data class FoundDocument(
     val path: String,

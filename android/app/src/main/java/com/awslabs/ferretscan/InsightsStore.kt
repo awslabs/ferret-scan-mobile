@@ -83,10 +83,52 @@ data class ScanRecord(
     val lowCount: Int,
     val findings: List<SignedFinding>,
     val newFindingsCount: Int,
+    /**
+     * Findings present in the PREVIOUS scan of this same location and absent from this
+     * one — cleaned up, deleted, or moved out. The counterpart of [newFindingsCount],
+     * and the number the user actually wants after tidying a folder: "no current
+     * findings" alone does not say whether the exposure was dealt with or simply not
+     * looked for.
+     *
+     * Stored per record rather than derived, so all-time remediation is a sum of EVENTS.
+     * That distinction matters: remediate → the finding returns → remediate again is
+     * **2**, which no set difference over the whole history can express. It also means
+     * the count is computed with the coverage context available at the moment of the
+     * scan (see [coverageKey]), which a later replay would have to reconstruct.
+     *
+     * Defaulted, so records written before this field decode as 0. Their remediation is
+     * genuinely unknown — not zero — so the all-time figure is understated for pre-field
+     * history and becomes correct from here on, the same posture the `occurrence`
+     * migration took.
+     */
+    val remediatedCount: Int = 0,
+    /**
+     * A stable fingerprint of WHAT THIS SCAN WAS ABLE TO FIND, so two scans of the same
+     * location are only compared when they were looking for the same things.
+     *
+     * Without it, turning a detector off makes every finding it used to produce vanish,
+     * and a naive diff would report that as remediation — the app congratulating the user
+     * for data that is still sitting on the device. The comparison is skipped entirely
+     * when either side's key is empty (pre-field records, so unknown) or the two differ.
+     *
+     * Only the DETECTOR set goes in. The sensitivity level deliberately does not: records
+     * store unfiltered findings, so changing what is displayed cannot move what is
+     * stored. A file disappearing from the folder DOES count as remediation — from that
+     * location's point of view the exposure is gone, which is the honest reading.
+     */
+    val coverageKey: String = "",
 ) {
     /** Just the dedup signatures (identity), for set math. */
     val signatures: List<FindingSignature> get() = findings.map { it.signature }
 }
+
+/** Remediation as the two numbers the UI shows. Mirrors nothing on iOS — see [InsightsMath.remediation]. */
+data class RemediationCounts(
+    /** Cleaned up since the previous scan of the most recently scanned location. */
+    val thisScan: Int,
+    /** Every remediation event across the stored history. */
+    val allTime: Int,
+)
 
 /**
  * Aggregated data point for the trend chart. [active] is the total findings across
@@ -157,11 +199,30 @@ object InsightsMath {
         folderName: String,
         totalFiles: Int,
         findingsByPath: Map<String, FileFindings>,
+        coverageKey: String = "",
     ): List<ScanRecord> {
         val signed = extractSigned(findingsByPath)
         val sigSet = signed.mapTo(HashSet()) { it.signature }
-        val knownForFolder = knownSignatures(records, folderPath)
-        val newSigs = sigSet - knownForFolder
+
+        // Compared against the location's PREVIOUS scan, not against everything ever seen
+        // there. Two consequences, both intended:
+        //
+        //  - a finding that was cleaned up and has come BACK counts as new again, which is
+        //    what the user asked for and what the lifetime union could not express: it
+        //    remembered the signature forever, so a returning secret was silently not new
+        //    and the "new since last scan" delta stayed flat;
+        //  - it makes `new` and `remediated` two directions of the same comparison, so they
+        //    can never disagree about which scan they are relative to.
+        val previous = previousForLocation(records, folderPath, dateMillis)
+        val previousSigs = previous?.signatures?.toHashSet() ?: emptySet()
+        val newSigs = sigSet - previousSigs
+        // Gone since the previous scan — but only when the two scans were looking for the
+        // same things. See ScanRecord.coverageKey: otherwise disabling a detector would
+        // read as the user having cleaned up data that is still there.
+        val comparable = previous != null &&
+            previous.coverageKey.isNotEmpty() && coverageKey.isNotEmpty() &&
+            previous.coverageKey == coverageKey
+        val remediated = if (comparable) (previousSigs - sigSet).size else 0
 
         val allFindings = findingsByPath.values.flatMap { it.findings }
         val record = ScanRecord(
@@ -176,11 +237,57 @@ object InsightsMath {
             lowCount = allFindings.count { it.confidence == Confidence.LOW },
             findings = signed,
             newFindingsCount = newSigs.size,
+            remediatedCount = remediated,
+            coverageKey = coverageKey,
         )
 
         val next = records + record
         return if (next.size > MAX_RECORDS) next.takeLast(MAX_RECORDS) else next
     }
+
+    /**
+     * The most recent record for [folderPath] strictly before [dateMillis] — the scan this
+     * one is a follow-up to.
+     *
+     * Ordered by date rather than by list position: records arrive in insertion order,
+     * which is usually date order, but nothing enforces it and a clock change or an
+     * imported file must not silently pick the wrong baseline.
+     */
+    private fun previousForLocation(
+        records: List<ScanRecord>,
+        folderPath: String,
+        dateMillis: Long,
+    ): ScanRecord? = records
+        .filter { it.folderPath == folderPath && it.dateMillis < dateMillis }
+        .maxByOrNull { it.dateMillis }
+
+    /**
+     * What has been cleaned up: since the last scan, and across all stored history.
+     *
+     * `thisScan` reads the most recent record by DATE — the scan the user just ran — so it
+     * answers "did what I just tidied actually go away?". `allTime` sums every record's
+     * event count, which is why remediate → return → remediate again is 2.
+     *
+     * Both are bounded by what is still stored: history is capped at [MAX_RECORDS], so a
+     * remediation event whose record has aged out is no longer counted. That is the same
+     * bound every other all-time figure here lives with.
+     */
+    fun remediation(records: List<ScanRecord>): RemediationCounts = RemediationCounts(
+        thisScan = records.maxByOrNull { it.dateMillis }?.remediatedCount ?: 0,
+        allTime = records.sumOf { it.remediatedCount },
+    )
+
+    /**
+     * The coverage fingerprint for a scan running [enabledChecks].
+     *
+     * Order-independent (sorted) so re-selecting the same detectors in a different order is
+     * the same coverage, and hashed rather than stored verbatim to keep the history file
+     * small — ~19 validator ids per record across a 1000-record cap adds up. Empty in,
+     * empty out: an unknown detector set must stay unknown rather than hash to a value that
+     * would compare equal to another unknown one.
+     */
+    fun coverageKey(enabledChecks: List<String>): String =
+        if (enabledChecks.isEmpty()) "" else stableHash(enabledChecks.sorted().joinToString(","))
 
     // --- computed stats (all pure over a records list) ---
 
@@ -385,9 +492,6 @@ object InsightsMath {
         return "$month ${cal.get(java.util.Calendar.YEAR)}"
     }
 
-    private fun knownSignatures(records: List<ScanRecord>, folderPath: String): Set<FindingSignature> =
-        records.asSequence().filter { it.folderPath == folderPath }.flatMap { it.signatures }.toHashSet()
-
     private fun extractSigned(findingsByPath: Map<String, FileFindings>): List<SignedFinding> {
         // One SignedFinding per finding the engine reported, distinguished by a
         // per-group occurrence index (see FindingSignature.occurrence): several
@@ -457,6 +561,12 @@ object InsightsJson {
                 put("mediumCount", r.mediumCount)
                 put("lowCount", r.lowCount)
                 put("newFindingsCount", r.newFindingsCount)
+                // Both absent in records written before remediation tracking. decode()
+                // defaults remediatedCount to 0 and coverageKey to "" — and "" means
+                // "coverage unknown", which makes those records refuse to take part in a
+                // remediation comparison rather than contribute a guessed number.
+                put("remediatedCount", r.remediatedCount)
+                put("coverageKey", r.coverageKey)
                 put("findings", sigs)
             })
         }
@@ -520,6 +630,10 @@ object InsightsJson {
                     lowCount = o.optInt("lowCount"),
                     findings = sigs,
                     newFindingsCount = o.optInt("newFindingsCount"),
+                    // Pre-remediation records: 0 events and an EMPTY coverage key, so they
+                    // decline to be a remediation baseline instead of inventing one.
+                    remediatedCount = o.optInt("remediatedCount"),
+                    coverageKey = o.optString("coverageKey"),
                 ))
             }  // a malformed record is skipped, not fatal
         }
@@ -595,9 +709,11 @@ class InsightsStore(context: Context) {
         folderName: String,
         totalFiles: Int,
         findingsByPath: Map<String, FileFindings>,
+        coverageKey: String = "",
     ): String {
         records = InsightsMath.appended(
             records, id, dateMillis, folderPath, folderName, totalFiles, findingsByPath,
+            coverageKey,
         )
         return InsightsJson.encode(records)
     }
