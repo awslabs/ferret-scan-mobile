@@ -4,6 +4,10 @@
 package com.awslabs.ferretscan
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -263,16 +267,44 @@ class PhotoScanner(private val context: Context) {
         return outcome
     }
 
-    /** Run ML Kit OCR on the image at [uri]. Bundled Latin model — on-device. */
+    /**
+     * Run ML Kit OCR on the image at [uri]. Bundled Latin model — on-device.
+     *
+     * Each failure mode gets its own answer. This used to return `String?`, which collapsed
+     * THREE different things into one null — a decode failure, a recognizer failure, and a
+     * photo that genuinely has no text in it — so the caller could not tell "we could not
+     * read this" from "we read it and there was nothing". The first is a hole in the scan's
+     * coverage; the second is a result. Reporting either as the other is a false statement
+     * about what was examined.
+     *
+     * Tries a DOWNSCALED decode first (see [decodeBounded]), then the original image if that
+     * found no text at all. See [MAX_OCR_EDGE] for the size reasoning and [recognizeBitmap]
+     * for why the retry is what makes the downscale safe in a scanner.
+     */
     private suspend fun recognize(uri: Uri): OcrOutcome {
-        // Each failure mode gets its own answer. This used to return `String?`, which
-        // collapsed THREE different things into one null — a decode failure, a recognizer
-        // failure, and a photo that genuinely has no text in it — so the caller could not
-        // tell "we could not read this" from "we read it and there was nothing". The first
-        // is a hole in the scan's coverage; the second is a result. Reporting either as the
-        // other is a false statement about what was examined.
-        val image = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
-            ?: return OcrOutcome.Unreadable("decode")
+        val bounded = decodeBounded(uri)
+        if (bounded != null) {
+            val outcome = try {
+                recognizeBitmap(InputImage.fromBitmap(bounded, 0))
+            } finally {
+                bounded.recycle()
+            }
+            // Any text at all means the downscale was fine for this image. Only a completely
+            // empty read is worth paying for a second, full-resolution pass — which bounds
+            // the residual risk of downscaling to "found some text, missed some", never to
+            // "missed everything because the text was too small to see".
+            if (outcome !is OcrOutcome.NoText) return outcome
+        }
+        // Full resolution: either the bounded decode failed, or it read nothing. This is the
+        // path that can OOM on a large image, which is why it is no longer the first thing
+        // tried for every photo.
+        val full = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
+            ?: return if (bounded == null) OcrOutcome.Unreadable("decode") else OcrOutcome.NoText
+        return recognizeBitmap(full)
+    }
+
+    /** The ML Kit call itself, shared by the bounded and full-resolution attempts. */
+    private suspend fun recognizeBitmap(image: InputImage): OcrOutcome {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
             suspendCancellableCoroutine { cont: CancellableContinuation<OcrOutcome> ->
@@ -287,6 +319,72 @@ class PhotoScanner(private val context: Context) {
         } finally {
             recognizer.close()   // native resources — always release
         }
+    }
+
+    /**
+     * Decode [uri] with its long edge capped at [MAX_OCR_EDGE], honouring EXIF rotation.
+     * Null when the image cannot be decoded at all.
+     *
+     * `InputImage.fromFilePath` decodes at FULL resolution — internally
+     * `MediaStore.Images.Media.getBitmap`, which for a rotated photo holds two complete
+     * bitmaps live while it rotates. A 12 MP JPEG is ~48 MB as ARGB_8888, so that single call
+     * was both the dominant cost of a photo scan and the source of the OutOfMemoryError that
+     * used to be reported as "no text found".
+     *
+     * `inSampleSize` decodes fewer pixels in the first place rather than shrinking afterwards,
+     * so the peak allocation is the SMALL bitmap — the saving is memory as much as time.
+     */
+    private fun decodeBounded(uri: Uri): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        val longEdge = maxOf(bounds.outWidth, bounds.outHeight)
+        if (longEdge <= 0) return@runCatching null
+        // Powers of two only: BitmapFactory rounds down to one anyway, so computing it
+        // explicitly keeps the decoded size predictable.
+        var sample = 1
+        while (longEdge / (sample * 2) >= MAX_OCR_EDGE) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return@runCatching null
+        // EXIF rotation must be applied, or a portrait photo taken in landscape orientation
+        // reaches the recognizer sideways and reads as no text — which under the retry above
+        // would silently cost a second full-resolution pass on every such photo.
+        val rotation = exifRotation(uri)
+        if (rotation == 0) decoded else rotate(decoded, rotation)
+    }.getOrNull()
+
+    /**
+     * The image's EXIF rotation in degrees, or 0 when absent or unreadable.
+     *
+     * `android.media.ExifInterface` (framework, InputStream constructor since API 24 — minSdk
+     * here is 26) rather than `androidx.exifinterface`. The AndroidX version exposes
+     * `rotationDegrees` directly and handles more container formats, but it is a new
+     * third-party dependency in an app that ships a THIRD-PARTY attribution file, and the
+     * orientation tag on a camera JPEG is exactly what the framework class already reads.
+     */
+    private fun exifRotation(uri: Uri): Int = runCatching {
+        val orientation = context.contentResolver.openInputStream(uri)?.use {
+            ExifInterface(it).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
+    }.getOrDefault(0)
+
+    private fun rotate(src: Bitmap, degrees: Int): Bitmap {
+        val m = Matrix().apply { postRotate(degrees.toFloat()) }
+        val out = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        if (out !== src) src.recycle()
+        return out
     }
 
     /**
@@ -321,6 +419,21 @@ class PhotoScanner(private val context: Context) {
     companion object {
         /** The Insights folder-path key photo scans are recorded under (iOS parity). */
         const val INSIGHTS_FOLDER_PATH = "photos://scan"
+
+        /**
+         * The longest edge, in pixels, an image is decoded to before OCR.
+         *
+         * ML Kit's own guidance is that text should be at least 16x16 px and that an image
+         * should be at least 1024x768 for small text, so 2560 keeps a wide margin: a
+         * 4000x3000 photo comes down to 2560x1920 — about 2.4x fewer pixels to decode and
+         * recognize — while text that was 16 px stays above 10 px.
+         *
+         * Chosen with margin rather than tuned. The detection cost of downscaling has NOT
+         * been measured against real photos, which is precisely why [recognize] retries at
+         * full resolution on an empty read: that bounds the risk to "found some text, missed
+         * some" instead of "missed everything", without needing a number nobody has measured.
+         */
+        const val MAX_OCR_EDGE = 2560
 
         /** Prefix for per-scan OCR scratch dirs under noBackupFilesDir. */
         const val SCRATCH_PREFIX = "scan-ocr-"
