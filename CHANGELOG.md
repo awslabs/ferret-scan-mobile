@@ -13,6 +13,23 @@ and this project adheres to
 
 ### Added
 
+- **Android: "Scan My Device" now really does scan the device** — Downloads, Camera
+  and Pictures in one pass, one completion, and one Insights record **per location**.
+  The button's label was already derived from the plan, so widening what the scan reads
+  widened the wording on its own.
+
+  Per location, not one merged row, because everything in Insights is keyed on
+  `folderPath` — active exposure sums locations, and new/cleared-up findings are diffed
+  against the previous scan of the *same* place. **A location that contributed nothing
+  is not recorded at all**: the newest record for a location is treated as the current
+  truth, so writing a zero-findings row for a folder the session never examined would
+  drop its exposure to zero and report a clean device over untouched data.
+
+  Found by running it: the "Latest scan" card showed **"Pictures · All Clear"**
+  immediately after a scan that had just found 74 findings in Downloads, because three
+  records written milliseconds apart made "newest record" arbitrary. Records now carry a
+  session id, and the card describes the session — "This device · 2 places" — rather
+  than whichever location happened to be written last.
 - **Android: Home has one primary action — a device-scan card.** The landing was four
   equal-weight tiles and no obvious thing to do, which made the user pick a strategy
   before they had any findings to reason about. There is now a single elevated card at
