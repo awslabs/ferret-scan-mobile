@@ -451,6 +451,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private fun activeChecks(): List<String> = settings.value.checksFor(_checks.value.checks)
 
     /**
+     * The coverage fingerprint to stamp on a scan record — see [ScanRecord.coverageKey].
+     *
+     * NOT [activeChecks]: that returns an empty list to mean "run everything" (the engine's
+     * shorthand), and an empty coverage key means "unknown", so using it would mark the
+     * commonest configuration of all as un-comparable and silently switch remediation
+     * tracking off for almost every user. This is the EFFECTIVE enabled set, spelled out.
+     * It is legitimately empty only before the engine's validator list has resolved, when we
+     * genuinely do not know what ran.
+     */
+    private fun coverageKeyForScan(): String =
+        InsightsMath.coverageKey(_checks.value.checks.filter { settings.value.isEnabled(it) })
+
+    /**
      * Guard for the all-detectors-disabled trap: [ScanSettings.checksFor] would
      * hand the engine an empty list, which it reads as "run ALL" — the opposite of
      * the "0 of N enabled" the UI shows. Blocks the scan and says why. Returns true
@@ -1217,6 +1230,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             folderName = folderName,
             totalFiles = s.documents.size,
             findingsByPath = s.findingsByPath,
+            coverageKey = coverageKeyForScan(),
         )
         _insightsRecords.value = insights.records
         // Persist off the main thread — scan completion shouldn't block the UI on I/O.
@@ -1253,7 +1267,16 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // save-history opt-out. No image, OCR text, or value can be expressed here.
         reportPhotoScanCompleted(findingsByPath, totalScanned)
         if (!settings.value.saveScanHistory) return
-        if (findingsByPath.isEmpty()) return   // nothing sensitive found → nothing to record
+        // A photo scan that found NOTHING is recorded, and that is the point. PhotoScanner
+        // only returns photos that had findings, so an empty map here is the CLEAN result —
+        // not the "everything failed" case the folder path guards against (there, a clean
+        // file still produces its own zero-findings entry, so an empty map really does mean
+        // nothing was examined). Skipping it left the previous, worse photo record as the
+        // only one for this location: the user deleted the flagged screenshots, re-scanned,
+        // saw a clean screen — and Insights, Home and the widget went on showing the old
+        // photo findings forever, because nothing ever superseded them. `scanned > 0` is the
+        // real precondition: it says at least one photo was actually read.
+        if (totalScanned <= 0) return
         // Same reset guard as the folder path — see recordCompletedScan.
         if (insights.resetGeneration != scanStartResetGeneration) return
         val json = insights.recordScan(
@@ -1263,6 +1286,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             folderName = "Photos",
             totalFiles = totalScanned,
             findingsByPath = findingsByPath,
+            coverageKey = coverageKeyForScan(),
         )
         _insightsRecords.value = insights.records
         viewModelScope.launch { withContext(Dispatchers.IO) { insights.writeSnapshot(json) } }

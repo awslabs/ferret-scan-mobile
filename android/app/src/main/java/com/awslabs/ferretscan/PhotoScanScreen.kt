@@ -134,12 +134,16 @@ fun PhotoScanScreen(
                 // Record to Insights (masked shapes + counts only) — a photo scan is a
                 // scan event just like a folder scan. Recorded UNFILTERED, so history is
                 // complete regardless of the level the scan was viewed at.
-                if (outcome.results.isNotEmpty()) {
-                    onScanRecorded(
-                        outcome.results.associate { it.findings.path to it.findings },
-                        outcome.scanned,
-                    )
-                }
+                //
+                // Recorded even with ZERO results: an empty map is the clean outcome, and it
+                // is the record that supersedes a previous, worse one. Without it, cleaning
+                // up the flagged screenshots and re-scanning left Insights, Home and the
+                // widget showing the old photo findings indefinitely. The ViewModel's
+                // `scanned > 0` guard is what distinguishes "clean" from "read nothing".
+                onScanRecorded(
+                    outcome.results.associate { it.findings.path to it.findings },
+                    outcome.scanned,
+                )
             } catch (cancelled: CancellationException) {
                 // Keep every photo already scanned — the user asked to stop, not to throw
                 // work away — but mark it so nothing reads as a finished scan, and do NOT

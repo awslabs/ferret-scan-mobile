@@ -242,19 +242,11 @@ class PhotoScanner(private val context: Context) {
         fun photoIdentity(text: String): String = "photo:${fnv1a(text)}"
 
         /**
-         * Deterministic FNV-1a 64-bit hash of a string (stable across launches,
-         * unlike Kotlin's hashCode). Uses ULong so the offset basis / prime read as
-         * their true unsigned values, matching iOS `PhotoOCRScanner.stableHash`
-         * (UInt64 with wrapping multiply). Rendered as lowercase hex with no leading
-         * zeros — identical to Swift's `String(h, radix: 16)`.
+         * Deterministic FNV-1a 64-bit hash of a string, matching iOS
+         * `PhotoOCRScanner.stableHash`. Kept as a name here because a photo's identity
+         * contract is documented in terms of it; the implementation is shared with
+         * Insights' coverage key — see [stableHash].
          */
-        fun fnv1a(s: String): String {
-            var h = 14695981039346656037uL       // FNV-1a 64-bit offset basis
-            val prime = 1099511628211uL          // FNV-1a 64-bit prime
-            for (b in s.toByteArray(Charsets.UTF_8)) {
-                h = (h xor (b.toUByte().toULong())) * prime   // ULong multiply wraps mod 2^64
-            }
-            return h.toString(16)
-        }
+        fun fnv1a(s: String): String = stableHash(s)
     }
 }
