@@ -1055,9 +1055,11 @@ final class PhotoOCRScanner: ObservableObject {
 
         guard let r = Scanner.scan(paths: [file.path], checks: checks, showMatch: showMatch).first else { return nil }
         // `path` = content identity (for dedup); `name` = display label.
-        return FileFindings(
-            path: identity, name: label, findingCount: r.findingCount,
-            high: r.high, medium: r.medium, low: r.low,
-            incomplete: r.incomplete, error: r.error, findings: r.findings)
+        //
+        // `relabelled`, not a hand-rebuild. This site was the SIXTH in the codebase to list
+        // FileFindings' fields by hand, and like the other five it dropped the ones added
+        // after it was written — `incompleteReason` and `notExamined` — so a photo whose text
+        // extraction was partial reported no coverage caveat at all.
+        return r.relabelled(path: identity, name: label)
     }
 }

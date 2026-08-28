@@ -25,8 +25,6 @@ final class IncompleteNeverClaimsCleanTests: XCTestCase {
 
     private func file(incomplete: Bool, findings: [Finding] = [], error: String = "") -> FileFindings {
         FileFindings(path: "/tmp/partial.docx", name: "partial.docx",
-                     findingCount: findings.count,
-                     high: 0, medium: 0, low: 0,
                      incomplete: incomplete, error: error, findings: findings)
     }
 

@@ -19,7 +19,6 @@ final class ReportGeneratorTests: XCTestCase {
 
     private func csvContents(fileName: String) throws -> String {
         let file = FileFindings(path: "/tmp/\(fileName)", name: fileName,
-                                findingCount: 1, high: 1, medium: 0, low: 0,
                                 incomplete: false, error: "", findings: [finding()])
         let url = ReportGenerator.generateCSV(folderName: "Test",
                                               findingsByPath: ["/tmp/\(fileName)": file])

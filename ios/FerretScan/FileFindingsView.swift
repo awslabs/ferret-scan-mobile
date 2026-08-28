@@ -45,7 +45,6 @@ struct FileFindingsView: View {
     private var file: FileFindings {
         vm.findingsByPath[path]
             ?? FileFindings(path: path, name: path.displaySafeFileName,
-                            findingCount: 0, high: 0, medium: 0, low: 0,
                             incomplete: false, error: "", findings: [])
     }
 
