@@ -13,6 +13,24 @@ and this project adheres to
 
 ### Added
 
+- **Android: photo-library access, with the partial grant treated as its own answer.**
+  `READ_MEDIA_IMAGES` and `READ_MEDIA_VISUAL_USER_SELECTED` are both declared, and
+  `READ_EXTERNAL_STORAGE` is capped at `maxSdkVersion="32"`. Both modern permissions on
+  purpose: on Android 14+ the system decides which to grant from the user's choice, and
+  declaring only the full one **removes "Select photos" from the dialog** — the app
+  narrowing the user's options on their behalf. Verified on a device: the dialog offers
+  all three choices, and choosing limited access yields
+  `READ_MEDIA_VISUAL_USER_SELECTED granted, READ_MEDIA_IMAGES denied` — which a naive read
+  of the result map would call a refusal. The three-way decision is a pure function over
+  the SDK level and the granted flags, because both failure modes here are silent: the
+  wrong permission for the level is denied with no dialog at all, and a partial grant read
+  as full makes `MediaStore` quietly return only the selected photos while the app believes
+  it read the library.
+
+  Settings gains a **Photo access** row that names which of the three states applies and
+  routes to the OS page once a decision is recorded (Android will not show the dialog
+  again, so an in-app request would silently do nothing), and a **Photos to scan** choice —
+  100 / 200 / 500 / All, defaulting to 200 to match iOS, with "All" carrying its cost.
 - **Android: "Scan My Device" now really does scan the device** — Downloads, Camera
   and Pictures in one pass, one completion, and one Insights record **per location**.
   The button's label was already derived from the plan, so widening what the scan reads
