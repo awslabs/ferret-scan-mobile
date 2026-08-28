@@ -95,6 +95,9 @@ class FalseCleanTest {
         filesWithFindings = 0,
         highRisk = 0,
         incompleteFiles = incomplete,
+        // This file owns the COVERAGE half of a clean claim; EVERYTHING isolates it from
+        // the level half, which FindingSensitivityTest and CleanClaimTest own.
+        sensitivity = FindingSensitivity.EVERYTHING,
     )
 
     @Test
@@ -196,17 +199,44 @@ class FalseCleanTest {
         ).firstOrNull { it.isFile }?.readText()
         requireNotNull(src) { "FindingViews.kt not found" }
 
-        // `!file.incomplete` is the load-bearing third condition. The other two were
-        // already there and are what made this look correct.
+        // The gate now goes through the shared predicate rather than spelling the three
+        // conditions out here, so that every surface asking "is this file clean?" asks the
+        // same question. Only the CALL needs a source assertion; the predicate's content is
+        // ordinary data and is asserted below.
         assertTrue(
-            "the clean notice must be gated on findings, error AND incomplete",
-            Regex("""file\.findings\.isEmpty\(\)\s*&&\s*file\.error\.isEmpty\(\)\s*&&\s*!file\.incomplete""")
-                .containsMatchIn(src),
+            "the clean notice must be gated on the shared clean predicate",
+            Regex("""if \(file\.isVerifiedClean\)""").containsMatchIn(src),
+        )
+        assertFalse(
+            "and must not re-spell the conditions inline, which is how surfaces drifted",
+            src.contains("file.findings.isEmpty() && file.error.isEmpty()"),
         )
         // And the caveat should use the engine's reason when there is one.
         assertTrue(
             "the incomplete notice must surface incompleteReason",
             src.contains("file.incompleteReason"),
         )
+    }
+
+    @Test
+    fun theSharedCleanPredicateRequiresAllThreeConditions() {
+        // What the source-reading test above used to assert by regex, now asserted as
+        // behaviour: zero findings is necessary but NOT sufficient, and `incomplete` is the
+        // load-bearing condition — a file the engine could not read comes back with zero
+        // findings and an EMPTY error, so nothing else distinguishes it from a clean one.
+        fun file(count: Int, incomplete: Boolean, error: String) = FileFindings(
+            path = "/tmp/a.docx", name = "a.docx",
+            findingCount = count, high = 0, medium = 0, low = count,
+            incomplete = incomplete, error = error, findings = emptyList(),
+        )
+        assertTrue(file(0, incomplete = false, error = "").isVerifiedClean)
+        assertFalse("a partial read is not clean", file(0, incomplete = true, error = "").isVerifiedClean)
+        assertFalse("an error is not clean", file(0, incomplete = false, error = "boom").isVerifiedClean)
+        assertFalse("findings are not clean", file(1, incomplete = false, error = "").isVerifiedClean)
+
+        // And the inverse predicate the amber tiers key on.
+        assertTrue(file(0, incomplete = true, error = "").notFullyExamined)
+        assertTrue(file(0, incomplete = false, error = "boom").notFullyExamined)
+        assertFalse(file(0, incomplete = false, error = "").notFullyExamined)
     }
 }

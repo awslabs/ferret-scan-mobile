@@ -177,6 +177,8 @@ class StoppedScanHonestyTest {
         highRisk = 0,
         incompleteFiles = incomplete,
         stoppedEarly = stoppedEarly,
+        // EVERYTHING isolates the stopped-scan rule from the sensitivity rules.
+        sensitivity = FindingSensitivity.EVERYTHING,
     )
 
     @Test

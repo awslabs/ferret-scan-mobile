@@ -78,6 +78,31 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: five surfaces printed a green clean verdict over data the app had not
+  looked at.** A clean claim has two independent halves — was the whole file
+  actually read, and which confidence bands were reported — and every surface
+  spelled its own version of the first one inline, so fixing one left the others
+  lying. `FileFindings.isVerifiedClean` / `notFullyExamined` are now the single
+  definition, and a test fails if any surface goes back to inferring "clean" from a
+  bare zero-findings test. Consequences: `cleanFiles` was
+  `documents.size - filesWithHits`, which made "clean" mean "everything that isn't
+  a hit" — so a folder of undecodable documents produced a Dashboard reading "12
+  clean"; it is counted now, and File Health grew a fifth amber tier ("N not fully
+  examined") carved out of the green one. The "Clean only" filter admitted exactly
+  the files whose contents are unknown, and its own doc comment defined clean
+  wrongly, which is why the code matched it. Both file rows printed a green
+  "Clean" chip on zero findings alone; they now have a third state. The scan bar's
+  zero-findings verdict is three-way in precedence order (stopped → files not
+  fully examined → the level's own headline), the file detail's seal comes from
+  `perFileCleanHeadline` instead of a literal, the exported PDF/CSV carry the
+  level and the full scope caveat (the CSV as a row, since a CSV gets filtered and
+  re-shared away from any covering note), and the All Results empty state names
+  the withheld bands because that screen has no coverage footnote of its own. The
+  home-screen widget no longer says "No sensitive data found" at all: its
+  persisted snapshot carries no sensitivity level, so it cannot qualify that
+  claim, and a home-screen assertion is seen far more often than the screen that
+  could — it now says "No findings recorded", which is what the snapshot actually
+  knows. (iOS's widget never made the claim either.)
 - **Android: a scan you stopped was announced as one that finished.** Cancelling
   keeps the partial results on purpose, so `findingsByPath` stayed non-empty and
   `hasScanned` stayed true — and every completion surface reads `hasScanned`. The

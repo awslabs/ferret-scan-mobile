@@ -269,8 +269,36 @@ data class ScanUiState(
      */
     val filesWithFindingsNoHigh: Int get() = (filesWithHits - filesWithHigh).coerceAtLeast(0)
 
-    /** Scanned files with no findings. Clamped at 0 (documents may exceed scanned). */
-    val cleanFiles: Int get() = (documents.size - filesWithHits).coerceAtLeast(0)
+    /**
+     * Files that were fully read AND reported nothing — the only ones that may be
+     * counted green.
+     *
+     * Was `documents.size - filesWithHits`, which made "clean" mean "everything that
+     * isn't a hit". That silently folded in every file the engine could not read, so a
+     * folder of undecodable documents produced a Dashboard reading "12 clean". Counted
+     * from the shared predicate now, so a file has to earn it.
+     */
+    val cleanFiles: Int get() = visibleFindingsByPath.values.count { it.isVerifiedClean }
+
+    /** Files the engine opened but could not fully read — not clean, not a finding. */
+    val filesNotFullyExamined: Int
+        get() = visibleFindingsByPath.values.count { it.notFullyExamined }
+
+    /**
+     * Files with a partial read AND nothing found: the tier that used to be counted as
+     * clean. Separated from [filesNotFullyExamined] because a file that was partly read
+     * but still produced findings is already represented in the findings tiers, and
+     * counting it in both would break the File Health bar's partition.
+     */
+    val filesNotExaminedWithoutFindings: Int
+        get() = visibleFindingsByPath.values.count { it.findingCount == 0 && it.notFullyExamined }
+
+    /**
+     * Enumerated documents with no scan result at all — the scan was stopped, or a
+     * document appeared after it ran. Neither clean nor a finding, so it must be
+     * accounted for somewhere or the tiers silently stop summing to the file count.
+     */
+    val filesWithNoResult: Int get() = documents.count { it.path !in findingsByPath }
 
     /**
      * Every revealed raw value dropped, across ALL files — the folder-scan counterpart

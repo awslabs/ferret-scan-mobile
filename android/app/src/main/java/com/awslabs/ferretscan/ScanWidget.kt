@@ -193,7 +193,13 @@ private fun LargeContent(data: WidgetSnapshot, level: ThreatLevel, accent: Color
         TypeRow(tc, accent)
     }
     if (data.topTypes.isEmpty() && data.hasScanned) {
-        Text("No sensitive data found", style = caption(secondary()))
+        // NOT "No sensitive data found". The widget renders from a persisted snapshot that
+        // carries no sensitivity level, so it cannot know whether the scan behind these
+        // numbers looked at every confidence band — and a home-screen claim is seen far
+        // more often than the screen that could qualify it. The iOS widget never makes this
+        // claim either; it shows only the threat label. "No findings recorded" states what
+        // the snapshot actually knows.
+        Text("No findings recorded", style = caption(secondary()))
     }
 }
 
