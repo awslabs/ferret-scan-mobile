@@ -921,7 +921,6 @@ final class ScanViewModel: ObservableObject {
                 let name = i < cleanNames.count ? cleanNames[i] : "Clean \(sourceName.lowercased())"
                 docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
                 byPath[path] = FileFindings(path: path, name: name,
-                                            findingCount: 0, high: 0, medium: 0, low: 0,
                                             incomplete: false, error: "", findings: [])
             }
         }
@@ -959,8 +958,7 @@ final class ScanViewModel: ObservableObject {
                 let path = "photo:clean:\(i)"
                 let name = i < cleanNames.count ? cleanNames[i] : "Clean photo"
                 docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
-                byPath[path] = FileFindings(path: path, name: name, findingCount: 0,
-                                            high: 0, medium: 0, low: 0, incomplete: false,
+                byPath[path] = FileFindings(path: path, name: name, incomplete: false,
                                             error: "", findings: [])
             }
         }

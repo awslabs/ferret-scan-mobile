@@ -33,10 +33,6 @@ final class InsightsStoreTests: XCTestCase {
 
     private func file(_ path: String, _ findings: [Finding]) -> FileFindings {
         FileFindings(path: path, name: (path as NSString).lastPathComponent,
-                     findingCount: findings.count,
-                     high: findings.filter { $0.confidence == .high }.count,
-                     medium: findings.filter { $0.confidence == .medium }.count,
-                     low: findings.filter { $0.confidence == .low }.count,
                      incomplete: false, error: "", findings: findings)
     }
 
