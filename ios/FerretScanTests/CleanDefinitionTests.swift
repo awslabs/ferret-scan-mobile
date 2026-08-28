@@ -23,9 +23,7 @@ final class CleanDefinitionTests: XCTestCase {
 
     private func file(_ name: String, findings: Int = 0, high: Int = 0,
                       incomplete: Bool = false, error: String = "") -> FileFindings {
-        FileFindings(path: "/f/\(name)", name: name, findingCount: findings,
-                     high: high, medium: 0, low: findings - high,
-                     incomplete: incomplete, error: error,
+        FileFindings(path: "/f/\(name)", name: name, incomplete: incomplete, error: error,
                      findings: (0..<findings).map {
                          Finding(type: "SSN", validator: "ssn",
                                  confidence: high > 0 ? .high : .low,
@@ -315,13 +313,11 @@ final class FindingSensitivityTests: XCTestCase {
         for i in 0..<high { all.append(f(.high, i)) }
         for i in 0..<medium { all.append(f(.medium, 100 + i)) }
         for i in 0..<low { all.append(f(.low, 200 + i)) }
-        return FileFindings(path: "/tmp/a.txt", name: "a.txt", findingCount: all.count,
-                            high: high, medium: medium, low: low,
-                            incomplete: false, error: "", findings: all)
+        return FileFindings(path: "/tmp/a.txt", name: "a.txt", incomplete: false, error: "", findings: all)
     }
 
     func testHighOnlyKeepsOnlyHigh() {
-        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .highOnly)
+        let out = FindingPolicy(sensitivity: .highOnly).apply(to: file(high: 2, medium: 3, low: 4))
         XCTAssertEqual(out.findings.count, 2)
         XCTAssertEqual(out.high, 2)
         XCTAssertEqual(out.medium, 0)
@@ -329,7 +325,7 @@ final class FindingSensitivityTests: XCTestCase {
     }
 
     func testBalancedDropsOnlyLow() {
-        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .balanced)
+        let out = FindingPolicy(sensitivity: .balanced).apply(to: file(high: 2, medium: 3, low: 4))
         XCTAssertEqual(out.findings.count, 5)
         XCTAssertEqual(out.medium, 3)
         XCTAssertEqual(out.low, 0)
@@ -339,7 +335,7 @@ final class FindingSensitivityTests: XCTestCase {
     /// because it could only ever be called to drop lows — so a level that keeps them
     /// would have counted zero.
     func testEverythingKeepsAndCountsLow() {
-        let out = file(high: 2, medium: 3, low: 4).filtering(sensitivity: .everything)
+        let out = FindingPolicy(sensitivity: .everything).apply(to: file(high: 2, medium: 3, low: 4))
         XCTAssertEqual(out.findings.count, 9)
         XCTAssertEqual(out.low, 4, "low findings kept but counted as zero")
     }
@@ -500,5 +496,153 @@ final class ReportPDFClaimTests: XCTestCase {
         XCTAssertFalse(text.contains("No sensitive data found"))
         XCTAssertTrue(text.localizedCaseInsensitiveContains("low"),
                       "text was: \(text.prefix(400))")
+    }
+}
+
+// MARK: - Counts can no longer disagree with the findings array
+
+@MainActor
+final class DerivedCountTests: XCTestCase {
+
+    private func f(_ c: Confidence, _ line: Int) -> Finding {
+        Finding(type: "SSN", validator: "ssn", confidence: c,
+                confidenceScore: c == .high ? 95 : c == .medium ? 60 : 20,
+                line: line, masked: "•••", matchText: "", rationale: "",
+                verdict: "match", ordinal: line)
+    }
+
+    /// The invariant. Five bugs in this codebase were a count that outlived the array it
+    /// described; the counts are now derived in the single initializer, so the two cannot
+    /// diverge — there is no parameter to get wrong.
+    func testCountsAlwaysMatchTheArray() {
+        let file = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                                findings: [f(.high, 1), f(.high, 2), f(.medium, 3), f(.low, 4)])
+        XCTAssertEqual(file.findingCount, 4)
+        XCTAssertEqual(file.high, 2)
+        XCTAssertEqual(file.medium, 1)
+        XCTAssertEqual(file.low, 1)
+        XCTAssertEqual(file.high + file.medium + file.low, file.findingCount,
+                       "bands must sum to the total")
+    }
+
+    /// Every transform that produces a new row must recount. These are the exact operations
+    /// that dropped fields before: the filter hardcoded `low: 0`, and re-mask/relabel/reveal
+    /// each carried a stale count or lost a coverage field.
+    func testEveryTransformRecounts() {
+        let all = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                              findings: [f(.high, 1), f(.medium, 2), f(.low, 3)])
+
+        let highOnly = FindingPolicy(sensitivity: .highOnly).apply(to: all)
+        XCTAssertEqual(highOnly.findingCount, 1)
+        XCTAssertEqual(highOnly.medium, 0)
+        XCTAssertEqual(highOnly.low, 0)
+
+        // `.everything` must COUNT the low band. The old hand-rolled filter hardcoded
+        // `low: 0`, so a level that keeps lows reported none of them.
+        let everything = FindingPolicy(sensitivity: .everything).apply(to: all)
+        XCTAssertEqual(everything.low, 1, "the low band is kept, so it must be counted")
+        XCTAssertEqual(everything.findingCount, 3)
+
+        // withFindings and relabelled both recount, so neither can carry a stale total.
+        XCTAssertEqual(all.withFindings([f(.high, 9)]).findingCount, 1)
+        XCTAssertEqual(all.withFindings([]).findingCount, 0)
+        XCTAssertEqual(all.relabelled(path: "/b", name: "b").findingCount, 3,
+                       "relabelling changes identity, not contents")
+    }
+
+    /// A row with no findings reports zeros — which is what the clean-photo padding rows rely
+    /// on, and what `isVerifiedClean` reads.
+    func testEmptyRowReportsZeroAndCanBeClean() {
+        let empty = FileFindings(path: "photo:clean:0", name: "Clean", incomplete: false,
+                                 error: "", findings: [])
+        XCTAssertEqual(empty.findingCount, 0)
+        XCTAssertEqual(empty.high + empty.medium + empty.low, 0)
+        XCTAssertTrue(empty.isVerifiedClean,
+                      "no findings, no error, not incomplete — the padding rows depend on this")
+    }
+}
+
+// MARK: - One filter, one predicate
+
+@MainActor
+final class FindingPolicyTests: XCTestCase {
+
+    private func f(_ c: Confidence, _ line: Int) -> Finding {
+        Finding(type: "SSN", validator: "ssn", confidence: c,
+                confidenceScore: c == .high ? 95 : c == .medium ? 60 : 20,
+                line: line, masked: "•••", matchText: "", rationale: "",
+                verdict: "match", ordinal: line)
+    }
+
+    private var mixed: [Finding] {
+        [f(.high, 1), f(.medium, 2), f(.low, 3), f(.high, 4)]
+    }
+
+    /// THE invariant. `PhotoOCRScanner.shownFinding` refuses to unmask anything unless
+    /// `revealed.count == photo.findings.findings.count`, so the array adapter (reveal path) and
+    /// the struct adapter (display path) must agree exactly. If they diverge, every photo index
+    /// becomes unresolvable and reveal stops working with NO error, log or crash.
+    ///
+    /// This is why the struct adapter is defined in terms of the array one; the test proves the
+    /// definition holds rather than trusting it.
+    func testBothAdaptersAgreeForEveryLevel() {
+        let file = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                               findings: mixed)
+        for level in FindingSensitivity.allCases {
+            let policy = FindingPolicy(sensitivity: level)
+            let viaArray = policy.apply(to: file.findings)
+            let viaStruct = policy.apply(to: file)
+            XCTAssertEqual(viaArray.count, viaStruct.findings.count,
+                           "\(level): the reveal path and the display path disagree — this is "
+                           + "the shape that silently kills photo reveal")
+            XCTAssertEqual(viaArray.map(\.line), viaStruct.findings.map(\.line),
+                           "\(level): same count but different findings")
+            XCTAssertEqual(viaStruct.findingCount, viaArray.count,
+                           "\(level): the struct's derived count disagrees with its own array")
+        }
+    }
+
+    /// Order must be preserved, because the reveal path addresses findings BY INDEX. A filter
+    /// that reordered would hand the user the wrong value for a row.
+    func testFilteringPreservesOrder() {
+        let policy = FindingPolicy(sensitivity: .everything)
+        XCTAssertEqual(policy.apply(to: mixed).map(\.line), [1, 2, 3, 4])
+        XCTAssertEqual(FindingPolicy(sensitivity: .highOnly).apply(to: mixed).map(\.line), [1, 4],
+                       "the surviving findings must stay in their original relative order")
+    }
+
+    /// The predicate itself, per level — so a level change is caught here rather than as a
+    /// mysterious count difference three screens away.
+    func testPredicateMatchesTheLevel() {
+        XCTAssertEqual(FindingPolicy(sensitivity: .highOnly).apply(to: mixed).count, 2)
+        XCTAssertEqual(FindingPolicy(sensitivity: .balanced).apply(to: mixed).count, 3)
+        XCTAssertEqual(FindingPolicy(sensitivity: .everything).apply(to: mixed).count, 4)
+    }
+
+    /// Filtering is idempotent: applying the same policy twice must not remove more. A
+    /// double-filtered row would otherwise under-report, and both view models re-apply the
+    /// policy on reveal after having applied it during the scan.
+    func testApplyingTwiceChangesNothing() {
+        let file = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                               findings: mixed)
+        let policy = FindingPolicy(sensitivity: .balanced)
+        let once = policy.apply(to: file)
+        let twice = policy.apply(to: once)
+        XCTAssertEqual(once.findingCount, twice.findingCount)
+        XCTAssertEqual(once.findings.map(\.line), twice.findings.map(\.line))
+    }
+
+    /// Coverage disclosure must survive the filter. Three of the five historical field-drop bugs
+    /// were exactly this: a filter rebuilt the struct and lost the reason a scan was partial.
+    func testFilteringKeepsCoverageFields() {
+        let file = FileFindings(path: "/a.docx", name: "a.docx", incomplete: true,
+                               incompleteReason: "cut short",
+                               notExamined: [NotExaminedInfo(cause: "no body text (metadata still scanned)",
+                                                             detail: "d")],
+                               error: "", findings: mixed)
+        let out = FindingPolicy(sensitivity: .highOnly).apply(to: file)
+        XCTAssertTrue(out.incomplete)
+        XCTAssertEqual(out.incompleteReason, "cut short")
+        XCTAssertEqual(out.notExamined.count, 1, "the filter dropped the coverage disclosure")
     }
 }

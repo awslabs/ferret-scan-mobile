@@ -26,15 +26,13 @@ final class DeviceScanMergeTests: XCTestCase {
                         confidenceScore: 95, line: 1, masked: "•••-••-••••",
                         matchText: "", rationale: "", verdict: "match", ordinal: 0)
         return FileFindings(path: "photo:\(hash)", name: "Photo",
-                            findingCount: 1, high: 1, medium: 0, low: 0,
                             incomplete: false, error: "", findings: [f])
     }
 
     private func folderLoaded() -> ScanViewModel {
         let vm = ScanViewModel()
         vm.selectFolder(URL(fileURLWithPath: "/tmp/folder"))
-        let file = FileFindings(path: "/tmp/folder/a.txt", name: "a.txt", findingCount: 1,
-                               high: 1, medium: 0, low: 0, incomplete: false, error: "",
+        let file = FileFindings(path: "/tmp/folder/a.txt", name: "a.txt", incomplete: false, error: "",
                                findings: [Finding(type: "EMAIL", validator: "email",
                                                   confidence: .high, confidenceScore: 90,
                                                   line: 1, masked: "a@b", matchText: "",
@@ -370,8 +368,7 @@ final class DeviceScanMergeTests: XCTestCase {
                         line: 1, masked: "•••", matchText: "123-45-6789", rationale: "",
                         verdict: "match", ordinal: 0)
         vm.findingsByPath["/tmp/a.docx"] = FileFindings(
-            path: "/tmp/a.docx", name: "a.docx", findingCount: 1, high: 1, medium: 0, low: 0,
-            incomplete: true, incompleteReason: "cut short",
+            path: "/tmp/a.docx", name: "a.docx", incomplete: true, incompleteReason: "cut short",
             notExamined: [NotExaminedInfo(cause: "no body text (metadata still scanned)",
                                           detail: "d")],
             error: "", findings: [f])

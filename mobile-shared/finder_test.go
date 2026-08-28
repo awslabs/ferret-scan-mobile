@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func decode(t *testing.T, s string) findResponse {
@@ -346,5 +347,40 @@ func TestFindDocuments_3GPVideoIsNotSilentlyClean(t *testing.T) {
 			t.Errorf("%s appeared in NEITHER documents nor skipped — silently dropped; "+
 				"accounted=%v", name, accounted)
 		}
+	}
+}
+
+// TestFindDocuments_EmitsModTimeForChangeDetection covers the per-file change hint.
+//
+// Nothing in the app reads `modTimeUnix` yet — it exists so a consumer can tell "this file
+// changed since I last looked" without reading bytes. It is tested anyway because an unused
+// field that is silently zero is worse than an absent one: a future consumer would read 0 for
+// every file and conclude nothing ever changes.
+func TestFindDocuments_EmitsModTimeForChangeDetection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.txt")
+	mustWrite(t, path, "hello")
+
+	// A known, non-zero mtime in the past, so a zero or "now" default cannot pass.
+	want := time.Now().Add(-72 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, want, want); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+
+	req, _ := json.Marshal(findRequest{Root: dir, Recursive: false})
+	resp := decode(t, FindDocuments(string(req)))
+	if len(resp.Documents) != 1 {
+		t.Fatalf("Documents = %d, want 1", len(resp.Documents))
+	}
+	got := resp.Documents[0].ModTimeUnix
+	if got == 0 {
+		t.Fatal("modTimeUnix is 0 — the field is emitted but never populated")
+	}
+	if got != want.Unix() {
+		t.Errorf("modTimeUnix = %d, want %d (the file's real mtime)", got, want.Unix())
+	}
+	// The pair is (mtime, size): size must still be right, since a change hint needs both.
+	if resp.Documents[0].Size != int64(len("hello")) {
+		t.Errorf("Size = %d, want %d", resp.Documents[0].Size, len("hello"))
 	}
 }

@@ -18,7 +18,6 @@ final class MaskValuesTests: XCTestCase {
                         matchText: "jordan@example.com", rationale: "looks like an email",
                         verdict: "likely_real", ordinal: 0)
         return FileFindings(path: path, name: (path as NSString).lastPathComponent,
-                            findingCount: 1, high: 0, medium: 1, low: 0,
                             incomplete: false, error: "", findings: [f])
     }
 
@@ -43,8 +42,7 @@ final class MaskValuesTests: XCTestCase {
         // Already masked (matchText empty) — maskValues must not disturb it.
         var alreadyMasked = revealed(path)
         alreadyMasked = FileFindings(
-            path: path, name: alreadyMasked.name, findingCount: 1, high: 0, medium: 1, low: 0,
-            incomplete: false, error: "",
+            path: path, name: alreadyMasked.name, incomplete: false, error: "",
             findings: alreadyMasked.findings.map {
                 Finding(type: $0.type, validator: $0.validator, confidence: $0.confidence,
                         confidenceScore: $0.confidenceScore, line: $0.line, masked: $0.masked,

@@ -385,6 +385,10 @@ final class ScanViewModel: ObservableObject {
     /// How much to report; see `FindingSensitivity`. Replaces a hide-low Bool.
     var sensitivity: FindingSensitivity = .highOnly
 
+    /// The scan-time filter, as one value. Captured into detached tasks instead of a bare
+    /// level, so every site applies the same predicate rather than re-deriving it.
+    var policy: FindingPolicy { FindingPolicy(sensitivity: sensitivity) }
+
     /// Record a newly picked folder and kick off a scan.
     /// - Parameter restored: true when the app re-opened a REMEMBERED folder rather than
     ///   the user picking one. Both enumerate identically, but they must not LOOK the
@@ -529,7 +533,7 @@ final class ScanViewModel: ObservableObject {
 
         let paths = documents.map(\.path).filter { !$0.hasPrefix("photo:") }
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         let total = paths.count
         let scanStart = Date()
         let docExts = documents.map(\.ext)   // for coarse file-type presence telemetry
@@ -559,7 +563,7 @@ final class ScanViewModel: ObservableObject {
                     // incompleteReason and notExamined, so the partial-scan reason never
                     // reached the file detail even though the facade forwarded it.
                     let r = r0.relabelled(path: path, name: path.displaySafeFileName)
-                    collected[path] = r.filtering(sensitivity: sensitivity)
+                    collected[path] = policy.apply(to: r)
                 case .unreadable:
                     // FAIL LOUD: a file we could not read/scan must NOT be silently
                     // dropped (which would count it as clean). Record it as skipped
@@ -652,7 +656,7 @@ final class ScanViewModel: ObservableObject {
         guard let folder else { return }
         Telemetry.send(.revealUsed)   // event only — never what was revealed
         let checks = self.checks
-        let sensitivity = self.sensitivity
+        let policy = self.policy
         Task {
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
@@ -669,7 +673,7 @@ final class ScanViewModel: ObservableObject {
                 // Same fix as the scan path: a reveal must not strip the coverage
                 // caveat off a file that has one.
                 let r = r0.relabelled(path: path, name: r0.name)
-                self.findingsByPath[path] = r.filtering(sensitivity: sensitivity)
+                self.findingsByPath[path] = policy.apply(to: r)
             }
         }
     }
@@ -921,7 +925,6 @@ final class ScanViewModel: ObservableObject {
                 let name = i < cleanNames.count ? cleanNames[i] : "Clean \(sourceName.lowercased())"
                 docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
                 byPath[path] = FileFindings(path: path, name: name,
-                                            findingCount: 0, high: 0, medium: 0, low: 0,
                                             incomplete: false, error: "", findings: [])
             }
         }
@@ -959,8 +962,7 @@ final class ScanViewModel: ObservableObject {
                 let path = "photo:clean:\(i)"
                 let name = i < cleanNames.count ? cleanNames[i] : "Clean photo"
                 docs.append(FoundDocument(path: path, name: name, ext: "", size: 0, sizeHuman: ""))
-                byPath[path] = FileFindings(path: path, name: name, findingCount: 0,
-                                            high: 0, medium: 0, low: 0, incomplete: false,
+                byPath[path] = FileFindings(path: path, name: name, incomplete: false,
                                             error: "", findings: [])
             }
         }

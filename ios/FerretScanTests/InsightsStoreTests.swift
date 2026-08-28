@@ -33,10 +33,6 @@ final class InsightsStoreTests: XCTestCase {
 
     private func file(_ path: String, _ findings: [Finding]) -> FileFindings {
         FileFindings(path: path, name: (path as NSString).lastPathComponent,
-                     findingCount: findings.count,
-                     high: findings.filter { $0.confidence == .high }.count,
-                     medium: findings.filter { $0.confidence == .medium }.count,
-                     low: findings.filter { $0.confidence == .low }.count,
                      incomplete: false, error: "", findings: findings)
     }
 
@@ -290,10 +286,21 @@ final class InsightsStoreTests: XCTestCase {
                            [finding("VISA", .high, line: 2)])])
 
         // Break the SECOND record by removing a required key ("date").
+        //
+        // The file is a VERSIONED ENVELOPE — {"schemaVersion": N, "records": [...]} — not a
+        // bare array. This test used to force-cast it to [[String: Any]], which crashed the
+        // whole test host the moment the envelope was introduced. Reach through `records`
+        // and write the envelope back, so the salvage path under test still sees a file
+        // whose shape is current and whose second record is broken.
         let fileURL = tmpDir.appendingPathComponent("scan_history.json")
-        var json = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as! [[String: Any]]
-        json[1].removeValue(forKey: "date")
-        try JSONSerialization.data(withJSONObject: json).write(to: fileURL)
+        var envelope = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any],
+            "history is not a versioned envelope — did the on-disk format change?")
+        var records = try XCTUnwrap(envelope["records"] as? [[String: Any]],
+                                    "envelope has no records array")
+        records[1].removeValue(forKey: "date")
+        envelope["records"] = records
+        try JSONSerialization.data(withJSONObject: envelope).write(to: fileURL)
 
         let store = InsightsStore(directory: tmpDir)
         XCTAssertEqual(store.records.count, 1, "the good record survives; the broken one is dropped")

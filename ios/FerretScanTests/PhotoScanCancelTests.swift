@@ -11,8 +11,7 @@ import XCTest
 final class PhotoScanCancelTests: XCTestCase {
 
     private func findings(_ path: String) -> FileFindings {
-        FileFindings(path: path, name: "p", findingCount: 1, high: 0, medium: 1, low: 0,
-                     incomplete: false, error: "",
+        FileFindings(path: path, name: "p", incomplete: false, error: "",
                      findings: [Finding(type: "EMAIL", validator: "email", confidence: .medium,
                                         confidenceScore: 90, line: 1, masked: "•••",
                                         matchText: "", rationale: "", verdict: "")])
@@ -20,7 +19,7 @@ final class PhotoScanCancelTests: XCTestCase {
 
     private func photo(_ label: String, text: String) -> PhotoResult {
         PhotoResult(label: label, image: PlatformImage(),
-                    findings: findings("photo:\(label)"), ocrText: text)
+                    findings: findings("photo:\(label)"), ocrText: text, assetIdentifier: nil)
     }
 
     /// Cancelling clears the in-flight flag and progress so the UI leaves the
