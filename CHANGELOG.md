@@ -54,6 +54,24 @@ and this project adheres to
 
 ### Changed
 
+- **Android: photo OCR decodes at a bounded size, so a photo scan is faster and far
+  less likely to run out of memory.** `InputImage.fromFilePath` decodes at full
+  resolution — internally `MediaStore.Images.Media.getBitmap`, which for a rotated
+  photo holds two complete bitmaps live while it rotates. A 12 MP JPEG is ~48 MB as
+  ARGB_8888, so that one call was both the dominant cost of a photo scan and the
+  source of the `OutOfMemoryError` that used to be reported as "no text found". The
+  image is now decoded with `inSampleSize` to cap its long edge at 2560 px — fewer
+  pixels decoded in the first place, so the peak allocation is the small bitmap — with
+  EXIF rotation applied. Hashing was never the cost: the cache already samples a 64 KB
+  prefix plus the true size, and it *saves* work by letting a duplicate photo skip OCR
+  entirely.
+
+  **Downscaling can lose small text, and in a scanner that means missed findings**, so
+  the cap is set with a wide margin over ML Kit's ≥1024×768 small-text guidance rather
+  than tuned, and a pass that finds **no text at all** is retried at full resolution.
+  That bounds the residual risk to "found some text, missed some" instead of "missed
+  everything", without depending on a number nobody has measured. The detection cost
+  has deliberately not been guessed at.
 - **Android: a new install now reports at Balanced** (high + medium) rather than
   every band. A first scan full of weak guesses reads as noise and teaches the user
   to ignore the app; the medium band still carries real PII that a high-risk-only

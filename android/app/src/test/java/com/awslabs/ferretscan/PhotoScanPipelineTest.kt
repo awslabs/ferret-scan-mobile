@@ -325,6 +325,65 @@ class PhotoScanPipelineTest {
     ) { "$name not found" }
 
     @Test
+    fun theOcrEdgeCapLeavesAWideMarginOverMlKitsGuidance() {
+        // The cap is chosen with margin, not tuned — the detection cost of downscaling has not
+        // been measured against real photos. ML Kit's guidance is >=1024x768 for small text, so
+        // a cap below that would be trading findings for speed on the app's own say-so.
+        assertTrue(
+            "the cap must stay well above ML Kit's 1024x768 small-text guidance",
+            PhotoScanner.MAX_OCR_EDGE >= 2048,
+        )
+    }
+
+    @Test
+    fun anEmptyReadRetriesAtFullResolution() {
+        // What makes the downscale safe in a scanner. Without the retry, a photo whose text was
+        // legible only at full size would read as "nothing in it" — a clean result the app
+        // manufactured by looking at a smaller image than it had. With it, the residual risk is
+        // only "found some text, missed some", never "missed everything".
+        //
+        // No JVM seam: BitmapFactory, ExifInterface and ML Kit are all android.jar stubs and
+        // there is no Robolectric on the classpath, so the two-pass flow cannot be driven here.
+        val recognize = codeOnly(
+            source("PhotoScanner.kt")
+                .substringAfter("private suspend fun recognize(uri: Uri): OcrOutcome")
+                .substringBefore("private suspend fun recognizeBitmap"),
+        )
+        assertTrue("the bounded decode must be tried first", recognize.contains("decodeBounded(uri)"))
+        assertTrue(
+            "and only a completely empty read may fall through to full resolution",
+            recognize.contains("if (outcome !is OcrOutcome.NoText) return outcome"),
+        )
+        assertTrue(
+            "the fallback is the full-resolution path",
+            recognize.contains("InputImage.fromFilePath(context, uri)"),
+        )
+        // A bounded decode that itself failed must still be reported as unreadable if the full
+        // pass also fails — never as a photo we read and found empty.
+        assertTrue(
+            recognize.contains("""if (bounded == null) OcrOutcome.Unreadable("decode") else OcrOutcome.NoText"""),
+        )
+    }
+
+    @Test
+    fun theBoundedDecodeIsSampledNotShrunkAndHonoursRotation() {
+        val decode = codeOnly(
+            source("PhotoScanner.kt")
+                .substringAfter("private fun decodeBounded(uri: Uri): Bitmap?")
+                .substringBefore("private fun exifRotation"),
+        )
+        // inSampleSize decodes fewer pixels in the first place. Decoding full-size and then
+        // scaling down would still allocate the 48 MB bitmap that causes the OOM — the saving
+        // is memory as much as time.
+        assertTrue("must decode fewer pixels, not shrink afterwards", decode.contains("inSampleSize"))
+        assertTrue("bounds pass first", decode.contains("inJustDecodeBounds = true"))
+        // EXIF rotation matters more than usual here: a sideways image reads as no text, which
+        // under the retry above would cost a full-resolution pass on every rotated photo.
+        assertTrue("rotation must be applied", decode.contains("exifRotation(uri)"))
+        assertTrue("the bitmap must be released", source("PhotoScanner.kt").contains("bounded.recycle()"))
+    }
+
+    @Test
     fun theOutcomeIsDecidedInsideRecognizeNotByItsCaller() {
         // The near-miss that would have INVERTED this fix. `recognize` used to return
         // `String?`, and null already meant three different things: the decode failed, the
@@ -341,8 +400,10 @@ class PhotoScanPipelineTest {
             "recognize must return the outcome, not a nullable string",
             Regex("""private suspend fun recognize\(uri: Uri\): OcrOutcome""").containsMatchIn(src),
         )
+        // Spans recognize + recognizeBitmap: the ML Kit call was extracted so the bounded and
+        // full-resolution attempts share it, so the three causes are now decided across both.
         val recognize = src.substringAfter("private suspend fun recognize(uri: Uri): OcrOutcome")
-            .substringBefore("\n    }")
+            .substringBefore("private fun decodeBounded")
         assertTrue("a decode failure is unreadable", recognize.contains("""Unreadable("decode")"""))
         assertTrue("a recognizer failure is unreadable", recognize.contains("""Unreadable("recognizer")"""))
         assertTrue("blank text is a RESULT, not a failure", recognize.contains("OcrOutcome.NoText"))
