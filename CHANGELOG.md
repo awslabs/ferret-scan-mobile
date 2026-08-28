@@ -105,6 +105,19 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: backgrounding the app during a scan made readable files report as
+  unreadable.** The `ON_STOP` privacy wipe calls `clearMirror()` — a recursive delete
+  — from the main thread with no lock, while the scan loop holds `importLock` and
+  does materialize → scan → delete inside one `withContext(IO)`. A background
+  transition landing between the copy and the engine call deleted the file out from
+  under the engine, so the app reported "could not read" for a file it had made
+  unreadable itself. The wipe is now skipped while an import or scan is in flight,
+  which does not weaken it: the loop deletes each mirrored file immediately after
+  scanning it, so peak on-disk plaintext during a scan is about one file — the
+  documented reason the loop is per-file — and launch purges the whole scratch
+  directory anyway, so nothing survives to the next session even after a mid-scan
+  kill. Waiting on `importLock` instead would have been worse: it is held for the
+  entire scan, so the wipe would be deferred for minutes on a large folder.
 - **Android: a photo the app could not read was reported as a photo with no text
   in it.** `recognize()` returned a bare `String?`, and `null` already meant three
   different things — the image would not decode, ML Kit's recognizer failed, or the

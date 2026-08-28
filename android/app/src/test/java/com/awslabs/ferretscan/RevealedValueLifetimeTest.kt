@@ -140,6 +140,22 @@ class RevealedValueLifetimeTest {
         assertTrue("must drop revealed values", body.contains("maskAllValues()"))
         assertTrue("must wipe the verdict cache", body.contains("CachingVerifier.wipeCache()"))
         assertTrue("must still clear the SAF mirror", body.contains("importer.clearMirror()"))
+        // …but NOT while a scan is using it. clearMirror() is a recursive delete run from
+        // the main thread with no lock, while the scan loop holds importLock and does
+        // importOne → Scanner.scanOrNull → deleteMirror inside one withContext(IO). A
+        // background transition landing between the copy and the engine call deleted the
+        // file out from under the engine, and a perfectly readable file came back as
+        // "could not read" — the app reporting a coverage failure it caused itself.
+        assertTrue(
+            "the mirror wipe must not race an in-flight scan",
+            body.contains("if (reloadJob?.isActive != true && scanJob?.isActive != true) importer.clearMirror()"),
+        )
+        // The in-memory wipes stay UNCONDITIONAL — they are the ones that matter for a
+        // suspended process image, and nothing is reading them mid-scan.
+        listOf("maskAllValues()", "CachingVerifier.wipeCache()", "clearAllAiVerdicts()").forEach {
+            val line = body.lineSequence().first { l -> l.contains(it) }
+            assertFalse("$it must not be conditional", line.trimStart().startsWith("if ("))
+        }
         assertTrue("must still drop the displayed AI verdicts", body.contains("clearAllAiVerdicts()"))
     }
 
