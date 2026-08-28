@@ -228,6 +228,32 @@ class FindingSensitivityTest {
     }
 
     @Test
+    fun aFreshInstallDefaultsToBalanced() {
+        // Deliberately NOT iOS's highOnly: a first scan full of weak guesses teaches the
+        // user to ignore the app, while the medium band still carries real PII that a
+        // high-only pass drops entirely. The divergence is recorded in SPEC.md §2.8 so
+        // neither platform "corrects" it as drift — this test is the other half of that
+        // record, and a silent change to the default fails here.
+        assertEquals(FindingSensitivity.BALANCED, ScanSettings().sensitivity)
+    }
+
+    @Test
+    fun theDefaultOnlyEverAppliesToAFreshInstall() {
+        // The default is the LAST branch of the ladder. An existing user reaches one of the
+        // earlier ones, so changing the default can never narrow anybody retroactively —
+        // which is what makes it safe to change at all.
+        assertNull(
+            "a fresh install falls through to the default",
+            SensitivityMigration.resolve(hideLowPresent = false, hideLow = null, hasScannedBefore = false),
+        )
+        listOf(
+            SensitivityMigration.resolve(true, false, false),
+            SensitivityMigration.resolve(true, true, false),
+            SensitivityMigration.resolve(false, null, true),
+        ).forEach { assertNotNull("an existing user must get an explicit level", it) }
+    }
+
+    @Test
     fun theUiStateSeedIsPermissiveEvenThoughTheStoredDefaultNeedNotBe() {
         // DataStore is asynchronous, so ScanUiState holds its own default until the first
         // real emission. That window must fail OPEN: showing more than the user asked for
