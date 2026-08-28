@@ -37,7 +37,13 @@ data class ScanSettings(
     // How much a scan reports. Replaces the two-state `hideLowConfidence`, which could not
     // express "high risk only". Persisted BY NAME (see [SensitivityMigration] for what an
     // existing install upgrades to — never silently narrower than what it was showing).
-    val sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
+    //
+    // BALANCED for a fresh install: high + medium, low withheld. A first scan that returns
+    // dozens of weak guesses reads as noise and teaches the user to ignore the app, while
+    // the medium band still carries real PII that a high-only pass would drop entirely.
+    // This DIVERGES from iOS, which defaults to highOnly — a deliberate product choice,
+    // recorded in SPEC.md §2.8 so neither platform "corrects" it by accident.
+    val sensitivity: FindingSensitivity = FindingSensitivity.BALANCED,
     // Off by default (privacy-first): when false, the picked folder is never
     // persisted and no *standing* (persistable) read grant is taken — only the
     // transient session grant — so each launch starts at the "choose a folder"
