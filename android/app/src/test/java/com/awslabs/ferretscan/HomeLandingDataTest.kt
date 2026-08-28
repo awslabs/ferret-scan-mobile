@@ -41,10 +41,17 @@ class HomeLandingDataTest {
         val records = emptyList<ScanRecord>()
         assertTrue("empty history drives the not-scanned-yet state", !HomeLandingData.hasHistory(records))
         assertNull(HomeLandingData.latest(records))
-        assertEquals(0, HomeLandingData.activeFindings(records))
-        assertEquals(0, HomeLandingData.activeBands(records).total)
+        assertEquals(0, HomeLandingData.activeFindings(records, EVERYTHING))
+        assertEquals(0, HomeLandingData.activeBands(records, EVERYTHING).total)
         assertTrue(HomeLandingData.recentLocations(records).isEmpty())
     }
+
+    /**
+     * Home reads persisted records, which are stored UNFILTERED, so every displayed count is
+     * narrowed by the active level. EVERYTHING keeps these tests about the aggregation itself;
+     * the narrowing is owned by [levelNarrowsWhatHomeDisplays] below.
+     */
+    private val EVERYTHING = FindingSensitivity.EVERYTHING
 
     // --- latest ---
 
@@ -101,14 +108,76 @@ class HomeLandingDataTest {
         records = InsightsMath.appended(records, "3", 300, "/tree/b", "b", 1, f2b)
 
         // a's 2 findings + b's latest (0) = 2.
-        assertEquals(2, HomeLandingData.activeFindings(records))
+        assertEquals(2, HomeLandingData.activeFindings(records, EVERYTHING))
         assertEquals("landing Overall == Insights Active Findings",
-            InsightsMath.activeFindings(records), HomeLandingData.activeFindings(records))
+            InsightsMath.activeFindings(records, EVERYTHING),
+            HomeLandingData.activeFindings(records, EVERYTHING))
         // Bands sum to the same active total.
-        val bands = HomeLandingData.activeBands(records)
+        val bands = HomeLandingData.activeBands(records, EVERYTHING)
         assertEquals(2, bands.total)
         assertEquals(1, bands.high)     // a's SSN
         assertEquals(1, bands.medium)   // a's EMAIL
+    }
+
+    @Test
+    fun levelNarrowsWhatHomeDisplays() {
+        // The bug this closes, measured on a real scan: Home showed "128 findings · H 65 M 9
+        // L 54" while the Dashboard showed 74 for the SAME scan, the difference being exactly
+        // the 54 low-confidence findings the Balanced default withholds. Records are stored
+        // unfiltered on purpose — widening the level later must not need a rescan — so the
+        // narrowing has to happen where they are DISPLAYED.
+        val findings = mapOf(
+            "/tree/a/x" to file("/tree/a/x", listOf(
+                fnd("SSN", Confidence.HIGH, 1),
+                fnd("EMAIL", Confidence.MEDIUM, 2),
+                fnd("PHONE", Confidence.LOW, 3),
+            )),
+        )
+        val records = InsightsMath.appended(emptyList(), "1", 100, "/tree/a", "a", 1, findings)
+        val record = records.single()
+
+        // The record itself keeps all three — that is the point of recording raw.
+        assertEquals(3, record.totalFindings)
+
+        assertEquals(3, HomeLandingData.bandsOf(record, FindingSensitivity.EVERYTHING).total)
+        assertEquals(2, HomeLandingData.bandsOf(record, FindingSensitivity.BALANCED).total)
+        assertEquals(1, HomeLandingData.bandsOf(record, FindingSensitivity.HIGH_ONLY).total)
+        // The withheld band reads as zero rather than being merged into another.
+        assertEquals(0, HomeLandingData.bandsOf(record, FindingSensitivity.BALANCED).low)
+        assertEquals(0, HomeLandingData.bandsOf(record, FindingSensitivity.HIGH_ONLY).medium)
+
+        // …and the Overall card, the Insights tile and the widget all agree with it.
+        listOf(
+            FindingSensitivity.EVERYTHING to 3,
+            FindingSensitivity.BALANCED to 2,
+            FindingSensitivity.HIGH_ONLY to 1,
+        ).forEach { (level, expected) ->
+            assertEquals("Overall at $level", expected,
+                HomeLandingData.activeBands(records, level).total)
+            assertEquals("Insights Active Findings at $level", expected,
+                InsightsMath.activeFindings(records, level))
+            assertEquals("widget at $level", expected,
+                InsightsMath.widgetSnapshot(records, sensitivity = level).totalFindings)
+        }
+    }
+
+    @Test
+    fun theWidgetsTypeBreakdownIsNarrowedTheSameWay() {
+        // The totals and the breakdown must not disagree: a widget saying "1 finding" over a
+        // list naming three types is the same contradiction one layer down.
+        val findings = mapOf(
+            "/tree/a/x" to file("/tree/a/x", listOf(
+                fnd("SSN", Confidence.HIGH, 1),
+                fnd("EMAIL", Confidence.MEDIUM, 2),
+                fnd("PHONE", Confidence.LOW, 3),
+            )),
+        )
+        val records = InsightsMath.appended(emptyList(), "1", 100, "/tree/a", "a", 1, findings)
+        val types = InsightsMath.widgetSnapshot(
+            records, sensitivity = FindingSensitivity.HIGH_ONLY,
+        ).topTypes
+        assertEquals(1, types.size)
+        assertEquals("SSN", types.single().type)
     }
 
     @Test
@@ -118,7 +187,7 @@ class HomeLandingDataTest {
         val clean = mapOf("/tree/a/x" to file("/tree/a/x", emptyList()))
         var records = InsightsMath.appended(emptyList(), "1", 100, "/tree/a", "a", 1, withHigh)
         records = InsightsMath.appended(records, "2", 200, "/tree/a", "a", 1, clean)
-        val bands = HomeLandingData.activeBands(records)
+        val bands = HomeLandingData.activeBands(records, EVERYTHING)
         assertEquals("the latest (clean) scan wins, so no active high", 0, bands.high)
         assertEquals(0, bands.total)
     }

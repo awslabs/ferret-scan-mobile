@@ -57,6 +57,9 @@ import java.util.Date
 @Composable
 fun InsightsScreen(
     records: List<ScanRecord>,
+    // The level the app reports at. History is stored unfiltered, so "Active Findings" must
+    // be narrowed here or Insights contradicts Home and the Dashboard about the same scan.
+    sensitivity: FindingSensitivity,
     onSelect: (ScanRecord) -> Unit,
     onReset: () -> Unit,
     onBack: () -> Unit,
@@ -95,10 +98,10 @@ fun InsightsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            item { SummaryTiles(records) }
-            item { TrendSection(records) }
+            item { SummaryTiles(records, sensitivity) }
+            item { TrendSection(records, sensitivity) }
             item { AllTimeBreakdown(records) }
-            item { ScanHistory(records, onSelect = onSelect) }
+            item { ScanHistory(records, sensitivity, onSelect = onSelect) }
         }
     }
 
@@ -125,11 +128,11 @@ fun InsightsScreen(
 // MARK: - Summary tiles
 
 @Composable
-private fun SummaryTiles(records: List<ScanRecord>) {
+private fun SummaryTiles(records: List<ScanRecord>, sensitivity: FindingSensitivity) {
     // "Active" = findings across the latest scan of every location (matches the Home
     // Overall card + badge); "All-Time" = deduplicated across all history. The two
     // headline numbers are disambiguated by their labels/subtitles (SPEC §2.12).
-    val active = InsightsMath.activeFindings(records)
+    val active = InsightsMath.activeFindings(records, sensitivity)
     val allTime = InsightsMath.totalUniqueFindings(records)
     val lastNew = InsightsMath.lastScanNewFindings(records)
     // All-time, not per-scan: Home carries "cleared up in your last scan", and Insights is
@@ -194,9 +197,9 @@ private fun InsightTile(value: String, label: String, icon: ImageVector, color: 
 // MARK: - Trend chart (Canvas)
 
 @Composable
-private fun TrendSection(records: List<ScanRecord>) {
+private fun TrendSection(records: List<ScanRecord>, sensitivity: FindingSensitivity) {
     val trend = remember(records) { InsightsMath.trendData(records) }
-    val active = remember(records) { InsightsMath.activeFindings(records) }
+    val active = remember(records, sensitivity) { InsightsMath.activeFindings(records, sensitivity) }
     val lineColor = MaterialTheme.colorScheme.primary
     val barColor = Confidence.MEDIUM.color
 
@@ -446,7 +449,11 @@ private fun BreakdownRowIcon(dimension: BreakdownDimension, label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ScanHistory(records: List<ScanRecord>, onSelect: (ScanRecord) -> Unit) {
+private fun ScanHistory(
+    records: List<ScanRecord>,
+    sensitivity: FindingSensitivity,
+    onSelect: (ScanRecord) -> Unit,
+) {
     var grouping by rememberSaveable { mutableStateOf(HistoryGrouping.FLAT) }
     // Local UTC offset + a stable "now" for pure period bucketing. Recomputed only
     // when records/grouping change (fine for display; not a live clock).
@@ -471,7 +478,7 @@ private fun ScanHistory(records: List<ScanRecord>, onSelect: (ScanRecord) -> Uni
             }
         }
         if (grouping == HistoryGrouping.FLAT) {
-            Card { HistoryRows(groups.firstOrNull()?.records.orEmpty(), onSelect) }
+            Card { HistoryRows(groups.firstOrNull()?.records.orEmpty(), sensitivity, onSelect) }
             if (records.size > InsightsMath.FLAT_HISTORY_CAP) {
                 Text("Showing the ${InsightsMath.FLAT_HISTORY_CAP} most recent. " +
                     "Group by week or month to see more.",
@@ -482,7 +489,7 @@ private fun ScanHistory(records: List<ScanRecord>, onSelect: (ScanRecord) -> Uni
         } else {
             // Collapsible period sections; the most-recent period starts expanded.
             groups.forEachIndexed { idx, group ->
-                HistoryPeriod(group, startExpanded = idx == 0, onSelect = onSelect)
+                HistoryPeriod(group, startExpanded = idx == 0, sensitivity = sensitivity, onSelect = onSelect)
             }
         }
     }
@@ -490,11 +497,20 @@ private fun ScanHistory(records: List<ScanRecord>, onSelect: (ScanRecord) -> Uni
 
 /** A collapsible period section (week/month) of scan history. */
 @Composable
-private fun HistoryPeriod(group: HistoryGroup, startExpanded: Boolean, onSelect: (ScanRecord) -> Unit) {
+private fun HistoryPeriod(
+    group: HistoryGroup,
+    startExpanded: Boolean,
+    sensitivity: FindingSensitivity,
+    onSelect: (ScanRecord) -> Unit,
+) {
     var expanded by rememberSaveable(group.title) { mutableStateOf(startExpanded) }
     // Findings across the period, so the header carries both counts like iOS
     // ("N scans · M findings" — HistoryBucket).
-    val periodFindings = remember(group) { group.records.sumOf { it.totalFindings } }
+    // Narrowed like every other displayed count, so a period header cannot exceed the sum of
+    // the rows beneath it.
+    val periodFindings = remember(group, sensitivity) {
+        group.records.sumOf { HomeLandingData.bandsOf(it, sensitivity).total }
+    }
     Card {
         // animateContentSize gives the expand/collapse the same easeInOut feel as
         // iOS's withAnimation on the period toggle (audit #6).
@@ -521,7 +537,7 @@ private fun HistoryPeriod(group: HistoryGroup, startExpanded: Boolean, onSelect:
             }
             if (expanded) {
                 HorizontalDivider()
-                HistoryRows(group.records, onSelect)
+                HistoryRows(group.records, sensitivity, onSelect)
             }
         }
     }
@@ -529,7 +545,11 @@ private fun HistoryPeriod(group: HistoryGroup, startExpanded: Boolean, onSelect:
 
 /** The rows of a history section: one tappable row per scan record. */
 @Composable
-private fun HistoryRows(records: List<ScanRecord>, onSelect: (ScanRecord) -> Unit) {
+private fun HistoryRows(
+    records: List<ScanRecord>,
+    sensitivity: FindingSensitivity,
+    onSelect: (ScanRecord) -> Unit,
+) {
     Column {
         records.forEachIndexed { i, record ->
             Row(
@@ -545,8 +565,10 @@ private fun HistoryRows(records: List<ScanRecord>, onSelect: (ScanRecord) -> Uni
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(pluralize(record.totalFindings, "finding"),
-                        style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        pluralize(HomeLandingData.bandsOf(record, sensitivity).total, "finding"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     if (record.newFindingsCount > 0) {
                         Text("+${record.newFindingsCount} new",
                             style = MaterialTheme.typography.labelSmall,
@@ -569,7 +591,13 @@ private fun HistoryRows(records: List<ScanRecord>, onSelect: (ScanRecord) -> Uni
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanRecordDetailScreen(record: ScanRecord, onBack: () -> Unit) {
+fun ScanRecordDetailScreen(
+    record: ScanRecord,
+    // The level this detail is DISPLAYED at, not the level the scan ran at: a history row
+    // reading "74" must not open a detail reading "128".
+    sensitivity: FindingSensitivity,
+    onBack: () -> Unit,
+) {
     val byFile = remember(record) {
         record.findings.map { it.signature }.groupBy { it.filePath }.toSortedMap()
     }
@@ -596,16 +624,22 @@ fun ScanRecordDetailScreen(record: ScanRecord, onBack: () -> Unit) {
                     DetailRow("Date", DateFormat.getDateTimeInstance(
                         DateFormat.MEDIUM, DateFormat.SHORT).format(Date(record.dateMillis)))
                     DetailRow("Files Scanned", "${record.totalFiles}")
-                    DetailRow("Total Findings", "${record.totalFindings}")
+                    // Narrowed too: a history row reading "74" must not open a detail
+                    // reading "128". The record keeps every band; this is the display.
+                    DetailRow(
+                        "Total Findings",
+                        "${HomeLandingData.bandsOf(record, sensitivity).total}",
+                    )
                     DetailRow("New Findings", "${record.newFindingsCount}")
                 }
             }
             item {
                 DetailCard("Confidence Breakdown") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ConfidencePill("High", record.highCount, Confidence.HIGH.color, Modifier.weight(1f))
-                        ConfidencePill("Med", record.mediumCount, Confidence.MEDIUM.color, Modifier.weight(1f))
-                        ConfidencePill("Low", record.lowCount, Confidence.LOW.color, Modifier.weight(1f))
+                        val bands = HomeLandingData.bandsOf(record, sensitivity)
+                        ConfidencePill("High", bands.high, Confidence.HIGH.color, Modifier.weight(1f))
+                        ConfidencePill("Med", bands.medium, Confidence.MEDIUM.color, Modifier.weight(1f))
+                        ConfidencePill("Low", bands.low, Confidence.LOW.color, Modifier.weight(1f))
                     }
                 }
             }

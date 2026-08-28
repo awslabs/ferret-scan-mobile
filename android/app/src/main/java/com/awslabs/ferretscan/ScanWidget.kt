@@ -63,7 +63,13 @@ class ScanWidget : GlanceAppWidget() {
         // Load the persisted history off the same file the app uses, then reduce to
         // the widget snapshot. InsightsStore(context) reads the file in its ctor;
         // this runs in provideGlance's suspend/worker context, not the main thread.
-        val snapshot = InsightsMath.widgetSnapshot(InsightsStore(context).records)
+        // The level comes off disk, not from settings: this runs in the widget's own process,
+        // where the app's DataStore is not readable. Absent => EVERYTHING, which over-reports
+        // rather than under-reports.
+        val store = InsightsStore(context)
+        val snapshot = InsightsMath.widgetSnapshot(
+            store.records, sensitivity = store.readDisplayLevel(),
+        )
         provideContent {
             GlanceTheme {
                 WidgetContent(snapshot)
