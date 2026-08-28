@@ -135,10 +135,21 @@ class InsightsDurabilityTest {
                 .containsMatchIn(vm))
         assertTrue("the photo path must capture it too",
             vm.contains("fun notePhotoScanStarted()"))
-        // Both persist paths must refuse when it moved.
-        assertEquals(
-            "both record paths must compare the generation", 2,
-            Regex("""insights\.resetGeneration != scanStartResetGeneration""").findAll(vm).count(),
+        // The device-scan session must capture it at the start too — it is a third record path.
+        assertTrue("the device session must capture the generation",
+            Regex("""fun scanDevice\(\)[\s\S]{0,1600}?scanStartResetGeneration = insights\.resetGeneration""")
+                .containsMatchIn(vm))
+        // EVERY persist path must refuse when it moved. Asserted as "no unguarded call site"
+        // rather than a literal count: the count was 2, and hardcoding it meant adding a
+        // legitimate third record path failed a test written to protect against a missing
+        // guard, not against a new caller. What matters is that no insights.recordScan is
+        // reachable without the comparison, and that is what this checks.
+        val recordRoutines = Regex("""insights\.recordScan\(""").findAll(vm).count()
+        val guards = Regex("""insights\.resetGeneration != scanStartResetGeneration""")
+            .findAll(vm).count()
+        assertTrue(
+            "found $recordRoutines recordScan call sites but only $guards generation guards",
+            guards >= recordRoutines,
         )
     }
 }

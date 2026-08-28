@@ -97,6 +97,16 @@ private fun joinList(items: List<String>): String = when (items.size) {
     else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
 }
 
+/**
+ * The display name a multi-source device scan uses for the session as a whole.
+ *
+ * Deliberately not one of the folder names: the session spans several, and labelling it
+ * "Downloads" would make the Dashboard's scope line ("\"Downloads\" · 412 files") describe a
+ * fraction of what was read. Insights still records each location under its own real path, so
+ * this name never becomes a location key.
+ */
+const val DEVICE_SCAN_LABEL = "This device"
+
 object DeviceScanPlanner {
 
     /**
@@ -135,21 +145,10 @@ object DeviceScanPlanner {
                     DeviceScanSource(preset.label, path)
                 }
             }
-            // ONLY THE FIRST, for now, and that is why `sources` is a list rather than one
-            // value. A scan session currently reads a single source — each entry point resets
-            // the results map before it finds, so a second folder would erase the first — and
-            // the multi-source session is its own piece of work. Listing three here while
-            // scanning one would make `buttonLabel` read "Scan My Device" over a scan that
-            // covered a third of it, which is exactly the overstatement this type exists to
-            // prevent. When the session accumulates, this takes `present` whole, the label
-            // becomes the device-wide one on its own, and the gap lines disappear — with no
-            // change to the card.
-            sources += present.take(1)
-            val deferred = present.drop(1).map { it.label }
-            notCovered += deferred
-            if (deferred.isNotEmpty()) {
-                hint = "Scan ${joinList(deferred)} from the tiles below."
-            }
+            // ALL of them. The session accumulates across sources now, so the plan no longer
+            // truncates and `buttonLabel` becomes the device-wide claim on its own — which is
+            // exactly the upgrade path the previous single-source version was written for.
+            sources += present
         } else {
             if (rememberedTreeName != null) {
                 sources += DeviceScanSource(rememberedTreeName, directPath = null)

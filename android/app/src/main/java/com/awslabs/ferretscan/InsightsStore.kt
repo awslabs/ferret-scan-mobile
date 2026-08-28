@@ -117,6 +117,21 @@ data class ScanRecord(
      * location's point of view the exposure is gone, which is the honest reading.
      */
     val coverageKey: String = "",
+    /**
+     * Which SCAN this record was part of, when one user action produced several.
+     *
+     * A device scan reads Downloads, Camera and Pictures and writes one record per location —
+     * it has to, because everything in Insights is keyed on `folderPath` and dedup diffs
+     * against the previous scan of the SAME place. But "your latest scan" is then not any one
+     * of those records. Without this the Home card picked the newest record by date, which for
+     * three records written milliseconds apart is arbitrary: a device scan that found 74
+     * findings in Downloads displayed "Pictures — All Clear", because Pictures happened to be
+     * recorded last. Observed on a real scan, which is how it was found.
+     *
+     * Defaulted to empty for records written before the field; [InsightsMath.latestSession]
+     * treats an empty id as a session of one, which is exactly what those records were.
+     */
+    val sessionId: String = "",
 ) {
     /** Just the dedup signatures (identity), for set math. */
     val signatures: List<FindingSignature> get() = findings.map { it.signature }
@@ -200,6 +215,7 @@ object InsightsMath {
         totalFiles: Int,
         findingsByPath: Map<String, FileFindings>,
         coverageKey: String = "",
+        sessionId: String = "",
     ): List<ScanRecord> {
         val signed = extractSigned(findingsByPath)
         val sigSet = signed.mapTo(HashSet()) { it.signature }
@@ -239,6 +255,7 @@ object InsightsMath {
             newFindingsCount = newSigs.size,
             remediatedCount = remediated,
             coverageKey = coverageKey,
+            sessionId = sessionId,
         )
 
         val next = records + record
@@ -301,6 +318,25 @@ object InsightsMath {
     fun foldersScanned(records: List<ScanRecord>): Int = records.mapTo(HashSet()) { it.folderPath }.size
 
     fun lastScanNewFindings(records: List<ScanRecord>): Int = records.lastOrNull()?.newFindingsCount ?: 0
+
+    /**
+     * Every record belonging to the most recent SCAN, newest first.
+     *
+     * One user action can write several records — a device scan writes one per location — so
+     * "the latest scan" is a set, not a record. Grouped by [ScanRecord.sessionId] rather than by
+     * a time window, because records written milliseconds apart cannot be told from two scans
+     * run a second apart, and guessing wrong is what made a 74-finding device scan display
+     * "Pictures — All Clear".
+     *
+     * A record with an empty session id is its own session: that is what every record written
+     * before the field actually was.
+     */
+    fun latestSession(records: List<ScanRecord>): List<ScanRecord> {
+        val newest = records.maxByOrNull { it.dateMillis } ?: return emptyList()
+        if (newest.sessionId.isEmpty()) return listOf(newest)
+        return records.filter { it.sessionId == newest.sessionId }
+            .sortedByDescending { it.dateMillis }
+    }
 
     /**
      * The latest [ScanRecord] for each location (folderPath), by date. The basis for
@@ -589,6 +625,7 @@ object InsightsJson {
                 // remediation comparison rather than contribute a guessed number.
                 put("remediatedCount", r.remediatedCount)
                 put("coverageKey", r.coverageKey)
+                put("sessionId", r.sessionId)
                 put("findings", sigs)
             })
         }
@@ -656,6 +693,9 @@ object InsightsJson {
                     // decline to be a remediation baseline instead of inventing one.
                     remediatedCount = o.optInt("remediatedCount"),
                     coverageKey = o.optString("coverageKey"),
+                    // Absent in pre-session records → empty, which latestSession reads as a
+                    // session of one. That is precisely what those records were.
+                    sessionId = o.optString("sessionId"),
                 ))
             }  // a malformed record is skipped, not fatal
         }
@@ -761,10 +801,11 @@ class InsightsStore(context: Context) {
         totalFiles: Int,
         findingsByPath: Map<String, FileFindings>,
         coverageKey: String = "",
+        sessionId: String = "",
     ): String {
         records = InsightsMath.appended(
             records, id, dateMillis, folderPath, folderName, totalFiles, findingsByPath,
-            coverageKey,
+            coverageKey, sessionId,
         )
         return InsightsJson.encode(records)
     }
