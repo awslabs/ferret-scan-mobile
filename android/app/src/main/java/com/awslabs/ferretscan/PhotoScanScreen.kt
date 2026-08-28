@@ -4,6 +4,7 @@
 package com.awslabs.ferretscan
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
@@ -30,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -67,6 +71,10 @@ fun PhotoScanScreen(
     val scope = rememberCoroutineScope()
     val scanner = remember { PhotoScanner(context) }
     var state by remember { mutableStateOf(PhotoScanState()) }
+    // Held so the Cancel affordance (and the system Back gesture) can stop a multi-minute
+    // OCR pass. Without it the only way out was navigating away, which cancels the whole
+    // composition scope and destroyed every finding already produced.
+    var scanJob by remember { mutableStateOf<Job?>(null) }
     // Foreground flag, readable from the reveal coroutine: a reveal that lands AFTER
     // the app backgrounds must DROP its raw values instead of writing them back into
     // state (which would defeat the ON_STOP re-mask and render raw text on return).
@@ -112,23 +120,32 @@ fun PhotoScanScreen(
                 "one detector in Settings to scan.")
             return@rememberLauncherForActivityResult
         }
-        scope.launch {
+        scanJob = scope.launch {
             onScanStarted()
-            state = PhotoScanState(isScanning = true)
-            val outcome = scanner.scan(uris, checks, sensitivity) { p ->
-                state = state.copy(progress = p)
-            }
-            state = PhotoScanState(
-                results = outcome.results.map { PhotoRow(it) },
-                scanned = outcome.scanned,
-                noText = outcome.noText,
-                hasScanned = true,
-            )
-            // Record to Insights (masked shapes + counts only) — a photo scan is a
-            // scan event just like a folder scan. Empty findings still count as a
-            // completed scan (scanned>0), but only findings are persisted.
-            if (outcome.results.isNotEmpty()) {
-                onScanRecorded(outcome.results.associate { it.findings.path to it.findings }, outcome.scanned)
+            // The level is captured HERE, for the whole scan. Everything downstream reads
+            // state.sensitivity, never the live setting.
+            state = PhotoScanState(isScanning = true, sensitivity = sensitivity)
+            try {
+                val outcome = scanner.scan(uris, checks) { p ->
+                    // Publish as each photo lands, so a cancel keeps what was found.
+                    state = state.withProgress(p)
+                }
+                state = state.copy(isScanning = false, hasScanned = true)
+                // Record to Insights (masked shapes + counts only) — a photo scan is a
+                // scan event just like a folder scan. Recorded UNFILTERED, so history is
+                // complete regardless of the level the scan was viewed at.
+                if (outcome.results.isNotEmpty()) {
+                    onScanRecorded(
+                        outcome.results.associate { it.findings.path to it.findings },
+                        outcome.scanned,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                // Keep every photo already scanned — the user asked to stop, not to throw
+                // work away — but mark it so nothing reads as a finished scan, and do NOT
+                // record it: a stopped scan is not a scan event (same rule as folder scans).
+                state = state.copy(isScanning = false, hasScanned = true, wasCancelled = true)
+                throw cancelled
             }
         }
     }
@@ -137,12 +154,18 @@ fun PhotoScanScreen(
         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     )
 
+    val cancelScan: () -> Unit = { scanJob?.cancel() }
+    // While scanning, Back STOPS the scan instead of leaving. Navigating away cancels the
+    // composition scope, which would silently destroy every photo already scanned — so the
+    // gesture that looks like "stop" must actually mean it. A second Back then leaves.
+    BackHandler(enabled = state.isScanning) { cancelScan() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Scan Photos") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (state.isScanning) cancelScan() else onBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -151,7 +174,7 @@ fun PhotoScanScreen(
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
-                state.isScanning -> ScanningState(state.progress)
+                state.isScanning -> ScanningState(state.progress, state.totalFindings, cancelScan)
                 state.hasScanned -> {
                     // Update one row by id via a FUNCTIONAL mutator that reads the
                     // CURRENT row from live state — so an async verify never writes a
@@ -164,13 +187,12 @@ fun PhotoScanScreen(
                     }
                     ResultsState(
                         state = state,
-                        sensitivity = sensitivity,
                         clipboardClearSeconds = clipboardClearSeconds,
                         aiAvailable = aiAvailable,
                         onPickMore = ::pick,
                         onToggleReveal = { row ->
                             scope.launch {
-                                toggleReveal(row.result.id, scanner, checks, sensitivity,
+                                toggleReveal(row.result.id, scanner, checks,
                                     isForeground = { foreground.value }, mutate = mutateRow)
                             }
                         },
@@ -199,7 +221,7 @@ fun PhotoScanScreen(
 // MARK: - Screen state
 
 /** Immutable snapshot of the photo-scan screen. */
-private data class PhotoScanState(
+internal data class PhotoScanState(
     val isScanning: Boolean = false,
     val progress: Float = 0f,
     val results: List<PhotoRow> = emptyList(),
@@ -207,8 +229,25 @@ private data class PhotoScanState(
     val noText: Int = 0,
     val hasScanned: Boolean = false,
     val blockedMessage: String? = null,
+    // The level THIS scan ran at, captured when it started — not read live from settings.
+    // Everything on this screen derives from it: which findings are shown, which are
+    // counted, and what a zero-findings result is allowed to claim. Reading the live
+    // setting instead meant a mid-session change re-filtered results that had already been
+    // produced, and (worse) misaligned a reveal against the masked rows it was matched to.
+    val sensitivity: FindingSensitivity = FindingSensitivity.EVERYTHING,
+    // True when the user stopped the scan. Partial results are kept on purpose, so this is
+    // what stops them reading as a finished scan — the photo counterpart of
+    // ScanUiState.wasCancelled.
+    val wasCancelled: Boolean = false,
 ) {
-    val totalFindings: Int get() = results.sumOf { it.result.findings.findingCount }
+    /**
+     * Rows with at least one finding AT THIS LEVEL. The scanner stores every band, so
+     * narrowing the level hides rows rather than discarding them, and widening it back
+     * needs no re-OCR.
+     */
+    val visibleResults: List<PhotoRow> get() = results.filter { it.visibleCount(sensitivity) > 0 }
+
+    val totalFindings: Int get() = results.sumOf { it.visibleCount(sensitivity) }
 
     /** Drop every revealed value across all photos (re-mask). */
     fun maskAll(): PhotoScanState = copy(results = results.map {
@@ -216,10 +255,18 @@ private data class PhotoScanState(
         // values, so they share the in-memory-only lifetime (SPEC §2.13).
         it.copy(revealed = null, aiVerdicts = emptyMap(), aiUnchecked = emptySet())
     })
+
+    /** Fold one photo's progress in, keeping the results already accumulated. */
+    fun withProgress(p: PhotoScanner.Progress): PhotoScanState = copy(
+        progress = p.fraction,
+        scanned = p.scanned,
+        noText = p.noText,
+        results = if (p.result == null) results else results + PhotoRow(p.result),
+    )
 }
 
 /** A photo result plus its (optional) currently-revealed raw findings. */
-private data class PhotoRow(
+internal data class PhotoRow(
     val result: PhotoScanner.PhotoResult,
     // Non-null only while the user is revealing this photo (raw values in memory).
     val revealed: List<Finding>? = null,
@@ -242,6 +289,21 @@ private data class PhotoRow(
             val v = aiVerdicts[f.id] ?: return@map f
             if (v.suggestedConfidence == f.confidence) f else f.copy(confidence = v.suggestedConfidence)
         }
+
+    /**
+     * The findings to show at [sensitivity]: the revealed set when revealing, else the
+     * masked one, with AI up-ranks applied FIRST and the band filter second.
+     *
+     * That order is load-bearing, exactly as in the folder path: a medium finding the model
+     * raised to HIGH must survive a high-only level rather than being filtered out before
+     * the overlay can reach it. Both lists hold every band (the scanner no longer filters),
+     * so filtering either one positionally agrees with the other.
+     */
+    fun visibleFindings(sensitivity: FindingSensitivity): List<Finding> =
+        (effectiveFindings ?: result.findings.findings).filter { sensitivity.includes(it.confidence) }
+
+    fun visibleCount(sensitivity: FindingSensitivity): Int =
+        result.findings.findings.count { sensitivity.includes(it.confidence) }
 }
 
 /**
@@ -296,7 +358,6 @@ private suspend fun toggleReveal(
     rowId: String,
     scanner: PhotoScanner,
     checks: List<String>,
-    sensitivity: FindingSensitivity,
     isForeground: () -> Boolean,
     mutate: (String, (PhotoRow) -> PhotoRow) -> Unit,
 ) {
@@ -312,7 +373,7 @@ private suspend fun toggleReveal(
     }
     if (wasRevealed) return   // hide is done
     val photo = result ?: return
-    val raw = scanner.reveal(photo, checks, sensitivity)
+    val raw = scanner.reveal(photo, checks)
     // Apply onto the LIVE row. If backgrounded mid-reveal, drop the raw values (iOS
     // PhotoOCRScanner `guard sceneActive`) — never resurrect them into a masked row.
     mutate(rowId) { live ->
@@ -325,7 +386,7 @@ private suspend fun toggleReveal(
 // MARK: - States
 
 @Composable
-private fun ScanningState(progress: Float) {
+private fun ScanningState(progress: Float, foundSoFar: Int, onCancel: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(40.dp),
         verticalArrangement = Arrangement.Center,
@@ -335,11 +396,22 @@ private fun ScanningState(progress: Float) {
         Spacer(Modifier.height(16.dp))
         Text("Reading text from your photos…", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // What stopping would keep. A progress bar with no stop is what makes people
+        // force-quit, and knowing the partial results survive is what makes stopping safe
+        // to choose.
+        if (foundSoFar > 0) {
+            Spacer(Modifier.height(4.dp))
+            Text("${pluralize(foundSoFar, "finding")} so far",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(8.dp))
         LinearProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onCancel) { Text("Cancel") }
     }
 }
 
@@ -377,9 +449,6 @@ private fun EmptyState(blockedMessage: String?, onPick: () -> Unit) {
 @Composable
 private fun ResultsState(
     state: PhotoScanState,
-    // The level the results were filtered at, so a zero-findings card cannot claim more
-    // than the scan looked at.
-    sensitivity: FindingSensitivity,
     clipboardClearSeconds: Int,
     aiAvailable: Boolean,
     onPickMore: () -> Unit,
@@ -392,6 +461,22 @@ private fun ResultsState(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // A stopped scan reached only some of the photos, so the counts below describe
+        // what it got to — not the library. Said before them, in the error color.
+        if (state.wasCancelled) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Schedule, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "You stopped this scan — showing the photos it got to",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
         item {
             // Summary: how many photos had text, how many findings, how many had none.
             val summary = buildString {
@@ -402,33 +487,44 @@ private fun ResultsState(
             Text(summary, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (state.results.isEmpty()) {
+        if (state.visibleResults.isEmpty()) {
             item {
                 Card {
                     Column(Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         // "No readable text" stays FIRST: it is a different and more
                         // specific fact than "nothing sensitive in the text we read".
-                        if (state.scanned == 0) {
-                            Text("No readable text found in those photos.",
-                                style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            // Level-aware, same rule as the folder scan bar: only
-                            // EVERYTHING may say nothing sensitive was found.
-                            Text("${sensitivity.cleanHeadline}.",
-                                style = MaterialTheme.typography.bodyMedium)
-                            sensitivity.cleanCaveat?.let {
-                                Spacer(Modifier.height(4.dp))
-                                Text(it, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        when {
+                            state.scanned == 0 && state.wasCancelled ->
+                                Text("Stopped before any photo was read.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            state.scanned == 0 ->
+                                Text("No readable text found in those photos.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            // A stopped scan may not claim a clean library at ANY level:
+                            // the photos it never opened are unknown, not clean.
+                            state.wasCancelled ->
+                                Text("No findings in the photos it got to.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            else -> {
+                                // Level-aware, same rule as the folder scan bar, and read
+                                // from the level the SCAN ran at.
+                                Text("${state.sensitivity.cleanHeadline}.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                                state.sensitivity.cleanCaveat?.let {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(it, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        items(state.results, key = { it.result.id }) { row ->
-            PhotoResultCard(row, clipboardClearSeconds, aiAvailable, onToggleReveal, onVerifyAi, onUndoAi)
+        items(state.visibleResults, key = { it.result.id }) { row ->
+            PhotoResultCard(row, state.sensitivity, clipboardClearSeconds, aiAvailable,
+                onToggleReveal, onVerifyAi, onUndoAi)
         }
         item {
             OutlinedButton(onClick = onPickMore, modifier = Modifier.fillMaxWidth()) {
@@ -443,6 +539,7 @@ private fun ResultsState(
 @Composable
 private fun PhotoResultCard(
     row: PhotoRow,
+    sensitivity: FindingSensitivity,
     clipboardClearSeconds: Int,
     aiAvailable: Boolean,
     onToggleReveal: (PhotoRow) -> Unit,
@@ -450,9 +547,10 @@ private fun PhotoResultCard(
     onUndoAi: (PhotoRow, String) -> Unit,
 ) {
     val photo = row.result
-    // The findings to display: revealed (raw, with any AI up-rank applied via
-    // effectiveFindings) when revealing, else the masked set.
-    val display = row.effectiveFindings ?: photo.findings.findings
+    // The findings to display: revealed (raw, with any AI up-rank applied) when revealing,
+    // else the masked set — in both cases narrowed to the bands this scan reports. The
+    // scanner stores every band, so this is where the level is applied.
+    val display = row.visibleFindings(sensitivity)
     val revealing = row.revealed != null
     Card {
         Column {
@@ -476,7 +574,9 @@ private fun PhotoResultCard(
                 Column(Modifier.weight(1f)) {
                     Text(photo.label, style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(pluralize(photo.findings.findingCount, "finding"),
+                    // The DISPLAYED count, so the card's header cannot disagree with the
+                    // rows beneath it when the level hides some of them.
+                    Text(pluralize(row.visibleCount(sensitivity), "finding"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

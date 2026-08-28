@@ -78,6 +78,26 @@ and this project adheres to
 
 ### Fixed
 
+- **Android: the photo scan could not be stopped, and stopping it destroyed
+  everything it had found.** OCR over a library is minutes, and results were handed
+  back only on return — so the only way out, navigating away (which cancels the
+  composition scope), threw away every finding already produced. The user was
+  punished for stopping. There is now a Cancel button under the progress bar, Back
+  while scanning stops the scan instead of leaving, the scan checks for cancellation
+  before each photo's work rather than after it, and results are published photo by
+  photo so stopping keeps all of them. A stopped photo scan says so and is not
+  recorded to Insights — the same rule folder scans follow.
+- **Android: a photo reveal could show one finding's plaintext on another
+  finding's row.** The revealed list is matched positionally against the masked one,
+  and both were filtered against the *live* Report level. Widen the level between
+  scan and reveal and the revealed list is longer than the displayed one, so raw
+  values landed on the wrong rows; narrow it and reveals silently did nothing. The
+  scanner now keeps every confidence band, the level is captured once when the scan
+  starts, and filtering happens at display — so both lists always describe the same
+  set. Recording is unfiltered too, so a narrowed level is no longer baked
+  permanently into the Insights record; widening it later needs no re-OCR of the
+  library. (`PhotoResult` also stops retaining the picked photo's `Uri`, which was
+  stored but never read.)
 - **Android: five surfaces printed a green clean verdict over data the app had not
   looked at.** A clean claim has two independent halves — was the whole file
   actually read, and which confidence bands were reported — and every surface
