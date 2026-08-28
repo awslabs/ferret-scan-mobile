@@ -62,7 +62,17 @@ class PhotoScanner(private val context: Context) {
      */
     internal sealed interface OcrOutcome {
         data class Text(val text: String) : OcrOutcome
-        data object NoText : OcrOutcome
+        /**
+         * Read successfully; there was no text in it.
+         *
+         * A plain `object`, not a `data object`. For a singleton, identity equality is already
+         * the correct and only equality, so the generated `equals`/`hashCode` add nothing —
+         * and the cast temporary inside that generated `equals` is what CodeQL reported as an
+         * unread local variable (java/local-variable-is-never-read, alert #7) attributed to
+         * this file. Less generated code is the better answer than dismissing an alert about
+         * it. `when (outcome) { OcrOutcome.NoText -> … }` is unaffected.
+         */
+        object NoText : OcrOutcome
         /** [cause] is for the log/counters only — never shown; it names our failure, not the user's. */
         data class Unreadable(val cause: String) : OcrOutcome
     }
@@ -433,7 +443,15 @@ class PhotoScanner(private val context: Context) {
          * full resolution on an empty read: that bounds the risk to "found some text, missed
          * some" instead of "missed everything", without needing a number nobody has measured.
          */
-        const val MAX_OCR_EDGE = 2560
+        // A plain `val`, deliberately not `const`. A `const val` is inlined at every call
+        // site, so the test that guards this floor (`MAX_OCR_EDGE >= 2048`) folded into a
+        // compile-time constant and CodeQL reported it as a useless comparison
+        // (java/constant-comparison, alert #8) — correctly, for the code as written. The
+        // guard is not useless: it fails if someone lowers the cap below ML Kit's guidance.
+        // Reading it as a field keeps the comparison a real runtime test, and const-ness
+        // bought nothing here — it is read only from Kotlin, never from an annotation or a
+        // `when` branch that would require a constant.
+        val MAX_OCR_EDGE = 2560
 
         /** Prefix for per-scan OCR scratch dirs under noBackupFilesDir. */
         const val SCRATCH_PREFIX = "scan-ocr-"
