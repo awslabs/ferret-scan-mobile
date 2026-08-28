@@ -1534,6 +1534,34 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Run the device scan described by [DeviceScanPlanner.plan] — the Home card's one button.
+     *
+     * Deliberately thin: it resolves the plan's single source and hands it to the existing
+     * entry points, so the card's button drives exactly the scan path that is already tested
+     * rather than a second one written for it. A direct path goes through [selectDirectPath]
+     * (walked in place, never mirrored); a remembered SAF tree goes through [reload].
+     *
+     * Takes no argument and re-plans HERE rather than accepting the card's plan, so the scan
+     * cannot act on a plan computed before a grant changed — All-files access is toggled in the
+     * system Settings app, so the value the card composed with may already be stale.
+     */
+    fun scanDevice() {
+        val plan = DeviceScanPlanner.plan(
+            deepScanGranted = DeepScanAccess.isGranted() && settings.value.deepScanEnabled,
+            directPathFor = { it.directPath() },
+            rememberedTreeName = folderLabel.ifBlank { null },
+        )
+        val source = plan.sources.firstOrNull() ?: return
+        val path = source.directPath
+        if (path != null) {
+            selectDirectPath(path, source.label, thenScanContents = true)
+        } else {
+            // No direct path means the source is the remembered SAF tree, which reload() owns.
+            reload(thenScanContents = true)
+        }
+    }
+
+    /**
      * Cancel any in-flight find/scan, keeping whatever partial results have already
      * been published. The user stays in control of long operations (design guide §2);
      * jobs were already cancellable internally — this exposes it.
