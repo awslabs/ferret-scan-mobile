@@ -166,6 +166,91 @@ data class Finding(
         }
 }
 
+/**
+ * Why the engine did not fully examine a file, per file. Engine v2.4.0's
+ * `scan.NotExamined` (upstream #391/#482), forwarded by `mobile-shared/scan.go`.
+ *
+ * Strictly better than [FileFindings.incompleteReason], which is one prose line for the
+ * whole run: it degrades to "2 of 3 files" the moment more than one file is affected,
+ * naming none of them, and — measured, not assumed — it embeds the absolute path of the
+ * app's own scratch copy plus engine-internal vocabulary. The real string for the
+ * deflated-`.docx` fixture is:
+ *
+ *     cannot parse: /data/…/no_backup/scan-import/<uuid>/payroll.docx: Text Extractor: no
+ *     text extracted from .docx: no document body part was found in the archive, so
+ *     document content was NOT scanned
+ *
+ * which the detail screen rendered verbatim.
+ */
+data class NotExaminedInfo(
+    /**
+     * One of the engine's documented cause strings. Deliberately NOT re-modelled as a
+     * Kotlin enum: the CLI renders these identical strings, so a phrase shown in the app
+     * and a line read in a terminal agree with no mapping table to drift. Empty means the
+     * engine stated no cause, which is "unknown" — not any particular cause.
+     */
+    val cause: String,
+) {
+    /**
+     * The user-facing sentence for this cause.
+     *
+     * Mapped, never passed through. [NotExaminedInfo] deliberately does not even carry the
+     * engine's `detail` or `path`: `detail` is engine-internal vocabulary ("Text Extractor:
+     * no text extracted from .docx…" — measured) and `path` is the scratch-copy path, so
+     * both are fields we could only ever get wrong by rendering. Not decoding them at all
+     * is a stronger guarantee than remembering not to show them.
+     *
+     * One case needs the OPPOSITE of the generic caveat — see below.
+     */
+    val sentence: String
+        get() = when (cause) {
+            "cannot read" ->
+                "This file could not be opened, so nothing in it was checked."
+            "cannot parse" ->
+                "This file's contents could not be read, so nothing inside it was checked."
+            // The one that must NOT say "nothing was checked". The engine states that
+            // metadata WAS scanned and may already have produced the findings listed on the
+            // same screen, so the generic caveat would contradict them — and with only the
+            // old `incomplete` bool there was no way to tell this case apart.
+            "no body text (metadata still scanned)" ->
+                "No body text was found. Its file details were checked — anything found is " +
+                    "listed above — but the document contents were not."
+            "coverage cut short" ->
+                "The scan stopped early on this file, so there may be more that was not checked."
+            "symlink not followed" ->
+                "This is a shortcut to another file, which was not followed. Scan the " +
+                    "original to check it."
+            "file too large to scan" ->
+                "This file is larger than the scan limit, so it was not opened."
+            // Present in the engine's documented taxonomy at v2.4.1 but NOT mapped by iOS
+            // (ScanModels.swift's `sentence` switch), where it falls through to the generic
+            // fallback. Mapped here; the iOS side needs the same entry.
+            "not a regular file" ->
+                "This isn't an ordinary file — it may be a device, pipe or shortcut — so it " +
+                    "was not opened."
+            // Empty or unrecognized. The engine documents empty as "unknown", and a cause
+            // added upstream later must not render as a blank line.
+            else -> "This file was not fully examined."
+        }
+
+    companion object {
+        /**
+         * Every cause the engine documents at v2.4.1. Not used at runtime — [sentence]
+         * matches on the strings directly — but pinned by a test, so a cause added upstream
+         * shows up as a failure here rather than as a silent generic sentence in the app.
+         */
+        val DOCUMENTED_CAUSES = listOf(
+            "cannot read",
+            "cannot parse",
+            "no body text (metadata still scanned)",
+            "coverage cut short",
+            "symlink not followed",
+            "file too large to scan",
+            "not a regular file",
+        )
+    }
+}
+
 /** The findings for a single scanned file. */
 data class FileFindings(
     val path: String,
@@ -184,10 +269,44 @@ data class FileFindings(
      * path, so it is neutralized at [Bridge]'s decode like any other engine string.
      */
     val incompleteReason: String = "",
+    /**
+     * Structured, per-file coverage disclosure (engine v2.4.0+). Defaulted so the many
+     * existing construction sites keep compiling; empty when the file was fully examined,
+     * or when the engine stated no cause.
+     */
+    val notExamined: List<NotExaminedInfo> = emptyList(),
     val error: String,
     val findings: List<Finding>,
 ) {
     val id: String get() = path
+
+    /**
+     * The coverage caveat's headline, aware of the cause.
+     *
+     * One cause inverts the default: "no body text (metadata still scanned)" means the
+     * file's details WERE examined and may have produced the findings shown alongside this
+     * banner, so a blanket "did not fully complete" reads as contradicting them.
+     */
+    val coverageHeadline: String
+        get() = if (notExamined.any { it.cause == "no body text (metadata still scanned)" }) {
+            "Only this file's details were checked — not its contents."
+        } else {
+            "Scan did not fully complete — results may be partial."
+        }
+
+    /**
+     * The explanation, in the user's terms, or null when there is nothing honest to say —
+     * better no line than an empty or unintelligible one.
+     *
+     * Prefers the engine's structured cause mapped to a sentence. Falls back to the
+     * whole-run prose line, which is all an older engine gave and which the current one
+     * still omits for some partial scans (the single-file path sets `incomplete` from
+     * validator conditions that produce no cause). The fallback is what used to be
+     * rendered unconditionally, absolute scratch path and all.
+     */
+    val coverageExplanation: String?
+        get() = notExamined.firstOrNull()?.sentence
+            ?: incompleteReason.ifBlank { null }
 
     /**
      * The engine did not read all of this file, so its zero findings prove nothing.
@@ -198,8 +317,15 @@ data class FileFindings(
      * the file list, the detail screen, the Dashboard tiers, the Clean-only filter and
      * the exported report each used to spell it out inline, which is how surfaces
      * drifted apart from one another.
+     *
+     * [notExamined] is consulted as well as `incomplete`, and that is not redundancy: the
+     * engine sets the two independently, so a file could in principle arrive with a stated
+     * cause and `incomplete = false` — and then zero findings would read as a clean bill of
+     * health for a file the engine says it did not examine. Cheap, and only ever
+     * conservative. (iOS's equivalent checks `incomplete` alone.)
      */
-    val notFullyExamined: Boolean get() = incomplete || error.isNotEmpty()
+    val notFullyExamined: Boolean
+        get() = incomplete || error.isNotEmpty() || notExamined.isNotEmpty()
 
     /**
      * Zero findings AND the whole file was actually read. The only state that may wear
