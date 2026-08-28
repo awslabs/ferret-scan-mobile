@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/awslabs/ferret-scan/v2/pkg/scan"
 )
 
 func decodeScan(t *testing.T, s string) scanResponse {
@@ -213,6 +215,78 @@ func TestMaskValue_DoesNotLeakSecretSymbols(t *testing.T) {
 	for in, want := range cases {
 		if got := maskValue(in); got != want {
 			t.Errorf("maskValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestFindingLess_IsATotalOrderForSameLineDuplicates covers upstream #321 from the consumer side.
+//
+// Two DIFFERENT values on one line that mask to the same shape collide on every field the app
+// can see: line, type, validator and masked are all identical. The clients derive identity partly
+// from position, so if those two compare "equal" the sort leaves them in whatever order the
+// engine emitted — and pkg/scan promises no order. They can swap between a masked scan and the
+// reveal re-scan, and the app then attaches each raw value to the other one's row.
+//
+// Tested against the comparator DIRECTLY, not through a scan. Through a scan this cannot fail:
+// the engine emits source order for this case and sort.SliceStable preserves it, so the result
+// is the same with or without a tiebreak. (Confirmed by mutation — the scan-level version of
+// this test passed with the tiebreak removed.) Here the argument order is the test's to choose.
+func TestFindingLess_IsATotalOrderForSameLineDuplicates(t *testing.T) {
+	// Same line, type and validator; different raw values that mask identically.
+	a := scan.Finding{LineNumber: 1, Type: "SSN", Validator: "ssn", Text: "452-11-9302"}
+	b := scan.Finding{LineNumber: 1, Type: "SSN", Validator: "ssn", Text: "671-44-8815"}
+
+	if maskValue(a.Text) != maskValue(b.Text) {
+		t.Fatalf("fixture no longer collides: %q vs %q — pick two values that mask alike",
+			maskValue(a.Text), maskValue(b.Text))
+	}
+
+	// A total order: exactly one direction holds. Without the raw-text tiebreak BOTH are false,
+	// the two findings are "equal", and their order becomes the engine's to decide.
+	ab, ba := findingLess(a, b), findingLess(b, a)
+	if ab == ba {
+		t.Errorf("findingLess is not a total order for two same-line values that mask alike "+
+			"(a<b=%v, b<a=%v). They will be treated as equal, so their order — and therefore "+
+			"the identity the app derives from position — depends on the engine's unpromised "+
+			"emission order.", ab, ba)
+	}
+	// Irreflexive, so a finding never sorts before itself.
+	if findingLess(a, a) {
+		t.Error("findingLess(a, a) must be false")
+	}
+	// The earlier keys still dominate, so the tiebreak cannot reorder distinct lines or types.
+	earlier := scan.Finding{LineNumber: 1, Type: "SSN", Validator: "ssn", Text: "999-99-9999"}
+	later := scan.Finding{LineNumber: 2, Type: "SSN", Validator: "ssn", Text: "111-11-1111"}
+	if !findingLess(earlier, later) {
+		t.Error("line number must outrank the raw-text tiebreak")
+	}
+	byType := scan.Finding{LineNumber: 1, Type: "AAA", Validator: "ssn", Text: "zzz"}
+	if !findingLess(byType, a) {
+		t.Error("type must outrank the raw-text tiebreak")
+	}
+}
+
+// The masked boundary must be unaffected by ordering on raw text: the value orders the findings
+// but is never forwarded.
+func TestScanDocuments_MaskedScanStillWithholdsRawValues(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "roster.txt")
+	mustWrite(t, p, "Employees: 452-11-9302 and 671-44-8815 both on this single line.\n")
+
+	req, _ := json.Marshal(scanRequest{Paths: []string{p}, Checks: []string{"ssn"}})
+	var sr scanResponse
+	if err := json.Unmarshal([]byte(ScanDocuments(string(req))), &sr); err != nil {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	if len(sr.Results) != 1 || len(sr.Results[0].Findings) != 2 {
+		t.Fatalf("expected 2 findings on one line, got %d result(s)", len(sr.Results))
+	}
+	for i, f := range sr.Results[0].Findings {
+		if f.MatchText != "" {
+			t.Errorf("finding %d leaked its raw value %q on a masked scan", i, f.MatchText)
+		}
+		if f.ContextBefore != "" || f.ContextAfter != "" {
+			t.Errorf("finding %d leaked context on a masked scan", i)
 		}
 	}
 }

@@ -98,6 +98,41 @@ type scanResponse struct {
 	Error         string       `json:"error"` // fatal error; empty on success
 }
 
+// findingLess is the TOTAL order that gives finding identity its stability.
+//
+// Extracted from the sort closure so it can be tested directly. Exercised only through a real
+// scan, the tiebreak below is untestable: pkg/scan decides the input order, and for the
+// colliding case it happens to emit source order, which sort.SliceStable then preserves — so a
+// scan-level test passes with or without the tiebreak and proves nothing.
+//
+// The last key is the raw text, and that is deliberate. The four visible keys (line, type,
+// validator, masked) COLLIDE for two different values on one line that mask to the same shape —
+// two distinct SSNs, say. Without a further key those two are "equal", sort.SliceStable keeps
+// whatever order the engine emitted, and pkg/scan promises no order: so they can swap between
+// scans, and a reveal would attach each raw value to the other one's row. Upstream #321
+// describes this and calls it indistinguishable "by any consumer".
+//
+// It is not indistinguishable here. pkg/scan.FileOptions has no ShowMatch — Finding.Text is
+// populated on EVERY scan — so showMatch is this facade's choice about what to FORWARD, not a
+// limit on what it receives. Ordering on Text is therefore identical between a masked scan and
+// a reveal re-scan, while the raw value still never crosses the boundary unless asked for.
+func findingLess(a, b scan.Finding) bool {
+	if a.LineNumber != b.LineNumber {
+		return a.LineNumber < b.LineNumber
+	}
+	if a.Type != b.Type {
+		return a.Type < b.Type
+	}
+	if a.Validator != b.Validator {
+		return a.Validator < b.Validator
+	}
+	if ma, mb := maskValue(a.Text), maskValue(b.Text); ma != mb {
+		return ma < mb
+	}
+	// Final tiebreak. Never emitted — used only to order.
+	return a.Text < b.Text
+}
+
 // ScanDocuments runs ferret-scan's detection engine over each path in the
 // request and returns, as a JSON string, what was detected in each file. This
 // is the "what's inside" companion to FindDocuments.
@@ -183,24 +218,27 @@ func ScanDocuments(reqJSON string) (out string) {
 		// (ordinal), and reveal re-scans the file with ShowMatch=true — so an
 		// unstable order made a finding's id change when a reveal landed, silently
 		// reverting the just-revealed row to masked (the "tap the eye twice" bug)
-		// and mis-keying the on-device AI verdict overlay. A stable sort by
-		// (line, type, validator, masked) — all ShowMatch-invariant — gives every
-		// scan of the same file the same order, so identities stay put.
+		// and mis-keying the on-device AI verdict overlay. A total order over every
+		// scan of the same file keeps identities put.
 		//
-		// MUST SURVIVE any future engine migration: pkg/scan makes no ordering
-		// promise, so this sort is the only thing holding finding identity stable.
+		// THE LAST KEY IS THE RAW TEXT, and that is the point. The four visible keys
+		// (line, type, validator, masked) COLLIDE for two different values on one line
+		// that mask to the same shape — two distinct SSNs, say. `sort.SliceStable`
+		// preserves input order for equal elements, and pkg/scan promises no order, so
+		// those two findings could swap between scans: on reveal the app would attach
+		// each raw value to the other one's row. Upstream #321 describes exactly this
+		// and calls it indistinguishable "by any consumer".
+		//
+		// It is NOT indistinguishable here. pkg/scan.FileOptions has no ShowMatch —
+		// `Finding.Text` is populated on EVERY scan — so `showMatch` is this facade's
+		// own choice about what to FORWARD, not a limit on what it receives. Sorting on
+		// Text is therefore stable between a masked scan and a reveal re-scan, while the
+		// raw value still never crosses the boundary unless the caller asked for it.
+		//
+		// MUST SURVIVE any future engine migration: pkg/scan makes no ordering promise,
+		// so this sort is the only thing holding finding identity stable.
 		sort.SliceStable(result.Findings, func(i, j int) bool {
-			a, b := result.Findings[i], result.Findings[j]
-			if a.LineNumber != b.LineNumber {
-				return a.LineNumber < b.LineNumber
-			}
-			if a.Type != b.Type {
-				return a.Type < b.Type
-			}
-			if a.Validator != b.Validator {
-				return a.Validator < b.Validator
-			}
-			return maskValue(a.Text) < maskValue(b.Text)
+			return findingLess(result.Findings[i], result.Findings[j])
 		})
 
 		for _, m := range result.Findings {
