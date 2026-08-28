@@ -23,9 +23,7 @@ final class CleanDefinitionTests: XCTestCase {
 
     private func file(_ name: String, findings: Int = 0, high: Int = 0,
                       incomplete: Bool = false, error: String = "") -> FileFindings {
-        FileFindings(path: "/f/\(name)", name: name, findingCount: findings,
-                     high: high, medium: 0, low: findings - high,
-                     incomplete: incomplete, error: error,
+        FileFindings(path: "/f/\(name)", name: name, incomplete: incomplete, error: error,
                      findings: (0..<findings).map {
                          Finding(type: "SSN", validator: "ssn",
                                  confidence: high > 0 ? .high : .low,
@@ -315,9 +313,7 @@ final class FindingSensitivityTests: XCTestCase {
         for i in 0..<high { all.append(f(.high, i)) }
         for i in 0..<medium { all.append(f(.medium, 100 + i)) }
         for i in 0..<low { all.append(f(.low, 200 + i)) }
-        return FileFindings(path: "/tmp/a.txt", name: "a.txt", findingCount: all.count,
-                            high: high, medium: medium, low: low,
-                            incomplete: false, error: "", findings: all)
+        return FileFindings(path: "/tmp/a.txt", name: "a.txt", incomplete: false, error: "", findings: all)
     }
 
     func testHighOnlyKeepsOnlyHigh() {
@@ -500,5 +496,68 @@ final class ReportPDFClaimTests: XCTestCase {
         XCTAssertFalse(text.contains("No sensitive data found"))
         XCTAssertTrue(text.localizedCaseInsensitiveContains("low"),
                       "text was: \(text.prefix(400))")
+    }
+}
+
+// MARK: - Counts can no longer disagree with the findings array
+
+@MainActor
+final class DerivedCountTests: XCTestCase {
+
+    private func f(_ c: Confidence, _ line: Int) -> Finding {
+        Finding(type: "SSN", validator: "ssn", confidence: c,
+                confidenceScore: c == .high ? 95 : c == .medium ? 60 : 20,
+                line: line, masked: "•••", matchText: "", rationale: "",
+                verdict: "match", ordinal: line)
+    }
+
+    /// The invariant. Five bugs in this codebase were a count that outlived the array it
+    /// described; the counts are now derived in the single initializer, so the two cannot
+    /// diverge — there is no parameter to get wrong.
+    func testCountsAlwaysMatchTheArray() {
+        let file = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                                findings: [f(.high, 1), f(.high, 2), f(.medium, 3), f(.low, 4)])
+        XCTAssertEqual(file.findingCount, 4)
+        XCTAssertEqual(file.high, 2)
+        XCTAssertEqual(file.medium, 1)
+        XCTAssertEqual(file.low, 1)
+        XCTAssertEqual(file.high + file.medium + file.low, file.findingCount,
+                       "bands must sum to the total")
+    }
+
+    /// Every transform that produces a new row must recount. These are the exact operations
+    /// that dropped fields before: the filter hardcoded `low: 0`, and re-mask/relabel/reveal
+    /// each carried a stale count or lost a coverage field.
+    func testEveryTransformRecounts() {
+        let all = FileFindings(path: "/a.txt", name: "a.txt", incomplete: false, error: "",
+                              findings: [f(.high, 1), f(.medium, 2), f(.low, 3)])
+
+        let highOnly = all.filtering(sensitivity: .highOnly)
+        XCTAssertEqual(highOnly.findingCount, 1)
+        XCTAssertEqual(highOnly.medium, 0)
+        XCTAssertEqual(highOnly.low, 0)
+
+        // `.everything` must COUNT the low band. The old hand-rolled filter hardcoded
+        // `low: 0`, so a level that keeps lows reported none of them.
+        let everything = all.filtering(sensitivity: .everything)
+        XCTAssertEqual(everything.low, 1, "the low band is kept, so it must be counted")
+        XCTAssertEqual(everything.findingCount, 3)
+
+        // withFindings and relabelled both recount, so neither can carry a stale total.
+        XCTAssertEqual(all.withFindings([f(.high, 9)]).findingCount, 1)
+        XCTAssertEqual(all.withFindings([]).findingCount, 0)
+        XCTAssertEqual(all.relabelled(path: "/b", name: "b").findingCount, 3,
+                       "relabelling changes identity, not contents")
+    }
+
+    /// A row with no findings reports zeros — which is what the clean-photo padding rows rely
+    /// on, and what `isVerifiedClean` reads.
+    func testEmptyRowReportsZeroAndCanBeClean() {
+        let empty = FileFindings(path: "photo:clean:0", name: "Clean", incomplete: false,
+                                 error: "", findings: [])
+        XCTAssertEqual(empty.findingCount, 0)
+        XCTAssertEqual(empty.high + empty.medium + empty.low, 0)
+        XCTAssertTrue(empty.isVerifiedClean,
+                      "no findings, no error, not incomplete — the padding rows depend on this")
     }
 }

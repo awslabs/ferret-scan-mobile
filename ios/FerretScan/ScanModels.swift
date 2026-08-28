@@ -293,10 +293,24 @@ struct NotExaminedInfo {
 struct FileFindings: Identifiable {
     let path: String
     let name: String
-    var findingCount: Int
-    var high: Int
-    var medium: Int
-    var low: Int
+
+    // The four counts are DERIVED from `findings`, in one pass, by the initializer below —
+    // never passed in.
+    //
+    // They used to be initializer parameters, which made every rebuild of this struct a
+    // chance to recompute them wrongly, or to keep a stale count beside a changed array.
+    // Five separate bugs in this file's history came from hand-written memberwise rebuilds;
+    // the same shape is what let `filtering()` hardcode `low: 0` for a level that KEEPS the
+    // low band. Deriving them makes "counts disagree with the array" unrepresentable.
+    //
+    // STORED, computed once — not `var x: Int { ... }`. They are read inside sort comparators
+    // (ResultsFilter, DocumentGrouping, DashboardView), so a computed property would recount
+    // on every comparison, and iOS 16 has no `count(where:)` so the terse spelling allocates
+    // an array per read. Deriving once buys the identical invariant for one pass.
+    private(set) var findingCount: Int
+    private(set) var high: Int
+    private(set) var medium: Int
+    private(set) var low: Int
     var incomplete: Bool
     /// WHY the scan was partial, from the engine. Defaulted so the many
     /// existing initializer call sites (tests, fixtures, filtering) keep
@@ -308,6 +322,32 @@ struct FileFindings: Identifiable {
     var notExamined: [NotExaminedInfo] = []
     var error: String
     var findings: [Finding]
+
+    /// The only way to build a FileFindings. Counts are computed here, so no caller can
+    /// supply them — the compiler is the enforcement the five prior silent drops lacked.
+    init(path: String, name: String, incomplete: Bool, incompleteReason: String = "",
+         notExamined: [NotExaminedInfo] = [], error: String, findings: [Finding]) {
+        self.path = path
+        self.name = name
+        self.incomplete = incomplete
+        self.incompleteReason = incompleteReason
+        self.notExamined = notExamined
+        self.error = error
+        self.findings = findings
+        // One pass, not four filters: this runs per file on every scan.
+        var h = 0, m = 0, l = 0
+        for f in findings {
+            switch f.confidence {
+            case .high: h += 1
+            case .medium: m += 1
+            case .low: l += 1
+            }
+        }
+        self.findingCount = findings.count
+        self.high = h
+        self.medium = m
+        self.low = l
+    }
 
     var id: String { path }
 
@@ -358,14 +398,12 @@ struct FileFindings: Identifiable {
     /// `FileFindings` then only requires updating this one initializer.
     func withFindings(_ newFindings: [Finding]) -> FileFindings {
         FileFindings(path: path, name: name,
-                     findingCount: findingCount, high: high, medium: medium, low: low,
                      incomplete: incomplete, incompleteReason: incompleteReason,
                      notExamined: notExamined, error: error, findings: newFindings)
     }
 
     func relabelled(path newPath: String, name newName: String) -> FileFindings {
         FileFindings(path: newPath, name: newName,
-                     findingCount: findingCount, high: high, medium: medium, low: low,
                      incomplete: incomplete, incompleteReason: incompleteReason,
                      notExamined: notExamined, error: error, findings: findings)
     }
@@ -404,29 +442,14 @@ struct FileFindings: Identifiable {
         return .low
     }
 
-    /// A copy with LOW-confidence findings removed and counts recomputed.
     /// Drop findings the sensitivity level does not report.
     ///
-    /// Was `filteringLowConfidence()`, which could only ever drop the low band.
+    /// One line now. It used to rebuild the struct by hand and recount three bands, which is
+    /// how it came to hardcode `low: 0` for a level that KEEPS the low band, and how it
+    /// dropped `notExamined` when that field was added. With the counts derived, neither is
+    /// expressible: `withFindings` carries every other field and the counts follow the array.
     func filtering(sensitivity: FindingSensitivity) -> FileFindings {
-        let kept = findings.filter { sensitivity.includes($0.confidence) }
-        return FileFindings(
-            path: path, name: name,
-            findingCount: kept.count,
-            high: kept.filter { $0.confidence == .high }.count,
-            medium: kept.filter { $0.confidence == .medium }.count,
-            // Counted, not hardcoded to 0 — with `.everything` the low band is KEPT, and
-            // the old version always reported zero of them because it could only ever be
-            // called in the drop-the-lows case.
-            low: kept.filter { $0.confidence == .low }.count,
-            incomplete: incomplete, incompleteReason: incompleteReason,
-            // notExamined carried through as well. It was omitted when the field was
-            // added, so a user with "hide low-confidence findings" on lost the coverage
-            // cause — the THIRD memberwise rebuild of this struct to drop a field it did
-            // not know about. A test caught this one; the other two shipped.
-            notExamined: notExamined,
-            error: error, findings: kept
-        )
+        withFindings(findings.filter { sensitivity.includes($0.confidence) })
     }
 }
 
@@ -544,10 +567,12 @@ enum Scanner {
             return FileFindings(
                 path: r["path"] as? String ?? "",   // filesystem key, kept raw
                 name: (r["name"] as? String ?? "").displaySafe,
-                findingCount: r["findingCount"] as? Int ?? 0,
-                high: r["high"] as? Int ?? 0,
-                medium: r["medium"] as? Int ?? 0,
-                low: r["low"] as? Int ?? 0,
+                // The facade's own findingCount/high/medium/low are deliberately IGNORED:
+                // the counts are derived from `findings` below. They cannot disagree —
+                // mobile-shared/scan.go sets FindingCount = len(Findings) and increments
+                // exactly one band per appended finding — so recounting reproduces them
+                // rather than second-guessing them, and the app can no longer carry a count
+                // that outlives the array it describes.
                 incomplete: r["incomplete"] as? Bool ?? false,
                 // displaySafe: the reason can quote a file name, which is
                 // untrusted text (bidi/invisible-char spoofing).
