@@ -59,10 +59,33 @@ object HomeLandingData {
 
     /**
      * Active findings across the latest scan of every location — the "Overall" card.
-     * Identical to the Insights "Active Findings" tile and the (future) app badge
-     * (SPEC §2.12): the three surfaces must always show the same number.
+     * Identical to the Insights "Active Findings" tile (SPEC §2.12): the surfaces must
+     * always show the same number.
      */
-    fun activeFindings(records: List<ScanRecord>): Int = InsightsMath.activeFindings(records)
+    fun activeFindings(records: List<ScanRecord>, sensitivity: FindingSensitivity): Int =
+        InsightsMath.activeFindings(records, sensitivity)
+
+    /**
+     * One record's H/M/L, narrowed to the bands [sensitivity] actually reports.
+     *
+     * Home reads persisted records, which store findings UNFILTERED on purpose — so widening
+     * the Report level later needs no rescan. But displaying them unfiltered made Home
+     * contradict the Dashboard about the very same scan: at the Balanced default a real scan
+     * showed "128 findings · H 65 M 9 L 54" on Home and "74 findings" on the Dashboard, the
+     * difference being exactly the 54 low-confidence findings the level withholds. Two
+     * adjacent screens disagreeing about one number is the kind of thing that makes a user
+     * stop trusting all of them.
+     *
+     * Filtering by BAND is exact here, not an approximation: a record's totalFindings is
+     * `highCount + mediumCount + lowCount` by construction (InsightsMath.appended counts the
+     * same list three ways), and the sensitivity level is itself defined as a set of bands.
+     * So dropping a band's count is precisely what the display filter does to the live scan.
+     */
+    fun bandsOf(record: ScanRecord, sensitivity: FindingSensitivity): Bands = Bands(
+        high = if (sensitivity.includes(Confidence.HIGH)) record.highCount else 0,
+        medium = if (sensitivity.includes(Confidence.MEDIUM)) record.mediumCount else 0,
+        low = if (sensitivity.includes(Confidence.LOW)) record.lowCount else 0,
+    )
 
     /**
      * How many findings the most recent scan cleared up — the reward half of the answer.
@@ -75,13 +98,16 @@ object HomeLandingData {
     fun remediatedThisScan(records: List<ScanRecord>): Int =
         InsightsMath.remediation(records).thisScan
 
-    /** High/Medium/Low across the latest scan of every location — powers the Overall donut. */
-    fun activeBands(records: List<ScanRecord>): Bands {
-        val latest = InsightsMath.latestPerLocation(records).values
+    /**
+     * High/Medium/Low across the latest scan of every location — powers the Overall donut.
+     * Narrowed to the reported bands for the same reason as [bandsOf].
+     */
+    fun activeBands(records: List<ScanRecord>, sensitivity: FindingSensitivity): Bands {
+        val latest = InsightsMath.latestPerLocation(records).values.map { bandsOf(it, sensitivity) }
         return Bands(
-            high = latest.sumOf { it.highCount },
-            medium = latest.sumOf { it.mediumCount },
-            low = latest.sumOf { it.lowCount },
+            high = latest.sumOf { it.high },
+            medium = latest.sumOf { it.medium },
+            low = latest.sumOf { it.low },
         )
     }
 
@@ -150,6 +176,9 @@ object HomeLandingData {
 @Composable
 fun HomeLandingScreen(
     records: List<ScanRecord>,
+    // The level the app is REPORTING at. Home reads persisted records, which are stored
+    // unfiltered, so without this the landing contradicts the Dashboard about the same scan.
+    sensitivity: FindingSensitivity,
     onOpenDrawer: () -> Unit,
     onScanFolder: () -> Unit,
     onScanPreset: (QuickScanPreset) -> Unit,   // Downloads / Camera quick tiles
@@ -162,7 +191,12 @@ fun HomeLandingScreen(
 ) {
     val hasHistory = HomeLandingData.hasHistory(records)
     val latest = remember(records) { HomeLandingData.latest(records) }
-    val activeBands = remember(records) { HomeLandingData.activeBands(records) }
+    val activeBands = remember(records, sensitivity) {
+        HomeLandingData.activeBands(records, sensitivity)
+    }
+    val latestBands = remember(latest, sensitivity) {
+        latest?.let { HomeLandingData.bandsOf(it, sensitivity) }
+    }
     val recent = remember(records) { HomeLandingData.recentLocations(records) }
     val remediatedThisScan = remember(records) { HomeLandingData.remediatedThisScan(records) }
 
@@ -196,12 +230,14 @@ fun HomeLandingScreen(
                 EmptyRiskCard()
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (latest != null) {
+                    if (latest != null && latestBands != null) {
                         RiskCard(
                             title = "Latest scan",
                             subtitle = latest.folderName,
-                            high = latest.highCount, medium = latest.mediumCount, low = latest.lowCount,
-                            level = ThreatLevel.from(true, latest.highCount, latest.mediumCount, latest.lowCount),
+                            high = latestBands.high, medium = latestBands.medium, low = latestBands.low,
+                            level = ThreatLevel.from(
+                                true, latestBands.high, latestBands.medium, latestBands.low,
+                            ),
                             hint = "See scan",
                             a11yHint = "Opens this scan's details",
                             modifier = Modifier.weight(1f),
@@ -264,7 +300,7 @@ fun HomeLandingScreen(
 
             // 3. Recent scans (omitted entirely when empty — matches iOS).
             if (recent.isNotEmpty()) {
-                RecentScans(recent, onOpenScanDetail = onOpenScanDetail, onSeeAll = onOpenInsights)
+                RecentScans(recent, sensitivity, onOpenScanDetail, onSeeAll = onOpenInsights)
             }
         }
     }
@@ -547,6 +583,9 @@ private fun TonalIcon(icon: ImageVector, tint: Color) {
 @Composable
 private fun RecentScans(
     recent: List<ScanRecord>,
+    // Narrowed like every other displayed count, or a row reading "74" opens a detail
+    // reading "128" — see HomeLandingData.bandsOf.
+    sensitivity: FindingSensitivity,
     onOpenScanDetail: (ScanRecord) -> Unit,
     onSeeAll: () -> Unit,
 ) {
@@ -561,7 +600,7 @@ private fun RecentScans(
         Card {
             Column {
                 recent.forEachIndexed { i, record ->
-                    RecentRow(record, onClick = { onOpenScanDetail(record) })
+                    RecentRow(record, sensitivity, onClick = { onOpenScanDetail(record) })
                     if (i < recent.size - 1) HorizontalDivider(Modifier.padding(start = 64.dp))
                 }
             }
@@ -570,7 +609,7 @@ private fun RecentScans(
 }
 
 @Composable
-private fun RecentRow(record: ScanRecord, onClick: () -> Unit) {
+private fun RecentRow(record: ScanRecord, sensitivity: FindingSensitivity, onClick: () -> Unit) {
     // photo:-prefixed records come from a photo/OCR scan (iOS keys them this way);
     // everything else is a folder. Android photo/OCR isn't shipped yet, so today
     // this is effectively always a folder — but the check keeps the row correct once
@@ -595,12 +634,13 @@ private fun RecentRow(record: ScanRecord, onClick: () -> Unit) {
         }
         // Total findings; red when any high-risk, so the riskiest locations stand out.
         Text(
-            "${record.totalFindings}",
+            "${HomeLandingData.bandsOf(record, sensitivity).total}",
             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-            color = if (record.highCount > 0) Confidence.HIGH.color
+            color = if (HomeLandingData.bandsOf(record, sensitivity).high > 0) Confidence.HIGH.color
             else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics {
-                contentDescription = pluralize(record.totalFindings, "finding")
+                contentDescription =
+                    pluralize(HomeLandingData.bandsOf(record, sensitivity).total, "finding")
             },
         )
         Spacer(Modifier.width(8.dp))
