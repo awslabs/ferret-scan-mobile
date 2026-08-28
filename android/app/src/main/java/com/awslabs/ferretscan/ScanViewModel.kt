@@ -78,6 +78,16 @@ data class ScanSettings(
     // — 2024+ flagships with Gemini Nano via AICore); everywhere else the toggle is
     // shown disabled with the reason. Advisory + raise-only; never lowers a band.
     val aiSecondOpinionEnabled: Boolean = true,
+    /**
+     * How many of the most recent photos a device scan reads, newest first. 0 means every photo.
+     *
+     * A named few steps rather than a free number, because the tradeoff is time and battery and
+     * "how many photos?" is not a question a user can answer usefully. 200 matches iOS. "All" is
+     * offered but not the default: OCR plus an engine call is a fraction of a second per image, so
+     * a 4,000-photo library is tens of minutes — and this app's scans run in the FOREGROUND, so a
+     * pass that cannot finish in one sitting would be stopped by the user leaving.
+     */
+    val photoScanLimit: Int = 200,
     val disabledChecks: Set<String> = emptySet(),
 ) {
     fun isEnabled(check: String): Boolean = check !in disabledChecks

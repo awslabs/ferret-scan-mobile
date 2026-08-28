@@ -61,6 +61,13 @@ fun SettingsScreen(
     // it's downloadable (a one-time, OS-performed, user-initiated provisioning).
     aiCapability: AICapability,
     onSetUpAi: () -> Unit,
+    // Live photo-library access, plus the two ways to change it. Passed in as STATE rather than
+    // read here, for the same reason deepScanGranted is: the grant is changed in the system
+    // Settings app, so nothing in this composition's snapshot changes when the user comes back
+    // and a direct call would never be re-evaluated.
+    photoAccess: PhotoAccess,
+    onRequestPhotoAccess: () -> Unit,
+    onManagePhotoAccess: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onChange: (ScanSettings) -> Unit,
     onShare: () -> Unit,
@@ -117,6 +124,18 @@ fun SettingsScreen(
                 // keeps iOS's "Report" label (SettingsView.swift:87-98).
                 SensitivitySelector(settings.sensitivity) {
                     onChange(settings.copy(sensitivity = it))
+                }
+            }
+            item {
+                PhotoAccessRow(
+                    access = photoAccess,
+                    onManage = onManagePhotoAccess,
+                    onRequest = onRequestPhotoAccess,
+                )
+            }
+            item {
+                PhotoLimitSelector(settings.photoScanLimit) {
+                    onChange(settings.copy(photoScanLimit = it))
                 }
             }
             item {
@@ -647,6 +666,98 @@ private fun SensitivitySelector(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp),
             )
+        }
+    }
+}
+
+/**
+ * Photo-library access: what the app currently has, and the one action that changes it.
+ *
+ * Three states, not a switch, because Android's answer is genuinely three-valued on 14+ and
+ * collapsing "selected photos" into either neighbour misreports coverage — see [PhotoAccess].
+ *
+ * [PhotoAccess.NONE] offers the in-app request (the system dialog can still be shown); anything
+ * else offers a deep link to the OS page, because once a decision is recorded Android will not
+ * show that dialog again and an in-app button would silently do nothing.
+ */
+@Composable
+private fun PhotoAccessRow(
+    access: PhotoAccess,
+    onManage: () -> Unit,
+    onRequest: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.PhotoLibrary, contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Photo access")
+            Text(
+                when (access) {
+                    PhotoAccess.FULL -> "All photos — a device scan can check your library."
+                    // Named as a subset, not as a lesser version of full: a scan under this
+                    // grant sees ONLY these photos and must say so rather than describing
+                    // "your photos".
+                    PhotoAccess.SELECTED ->
+                        "Only the photos you selected. Scans cover those, not your whole library."
+                    PhotoAccess.NONE ->
+                        "Not allowed. You can still pick photos by hand for each scan."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = if (access == PhotoAccess.NONE) onRequest else onManage) {
+            Text(if (access == PhotoAccess.NONE) "Allow" else "Change")
+        }
+    }
+}
+
+/** How many of the most recent photos a device scan reads. */
+@Composable
+private fun PhotoLimitSelector(limit: Int, onChange: (Int) -> Unit) {
+    // 0 means every photo, kept last and labelled with its cost. A full-library OCR pass is tens
+    // of minutes on a real phone, and scans here run in the foreground — so "All" is a choice the
+    // user should make deliberately, not a default they drift into.
+    val options = listOf(100 to "100 most recent", 200 to "200 most recent",
+        500 to "500 most recent", 0 to "All photos")
+    Column(Modifier.selectableGroup()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.PhotoCamera, contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Text("Photos to scan", style = MaterialTheme.typography.titleSmall)
+        }
+        options.forEach { (value, label) ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = value == limit,
+                        role = Role.RadioButton,
+                        onClick = { onChange(value) },
+                    )
+                    .padding(start = 52.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(label)
+                    if (value == 0) {
+                        Text(
+                            "Can take a long time — keep the app open.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                RadioButton(selected = value == limit, onClick = null)
+            }
         }
     }
 }

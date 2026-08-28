@@ -43,6 +43,60 @@ class ManifestPermissionsTest {
         Regex("""<uses-permission\s+android:name="android\.permission\.$permission"\s*/>""")
             .containsMatchIn(manifest)
 
+    /**
+     * [declares] for a permission carrying attributes, e.g. `android:maxSdkVersion`.
+     *
+     * Needed because [declares]'s pattern requires the tag to close immediately after the name,
+     * so a CORRECT `maxSdkVersion` declaration fails it — the test would go red against a
+     * manifest that is right. Kept as a second helper rather than loosening the first: the strict
+     * form is what proves an unqualified permission is unqualified, which is the point of the
+     * assertions that use it.
+     */
+    private fun declaresWithMaxSdk(permission: String, maxSdk: Int): Boolean =
+        Regex(
+            """<uses-permission\s+android:name="android\.permission\.$permission"\s+""" +
+                """android:maxSdkVersion="$maxSdk"\s*/>""",
+        ).containsMatchIn(manifest)
+
+    @Test
+    fun theTwoModernPhotoPermissionsAreBothDeclared() {
+        // Both, not just READ_MEDIA_IMAGES. On Android 14+ the system decides which to grant from
+        // the user's choice in the dialog, and declaring only the full one REMOVES the "Select
+        // photos" option from that dialog — the app narrowing the user's choice to
+        // all-or-nothing on their behalf.
+        assertTrue("READ_MEDIA_IMAGES must be declared", declares("READ_MEDIA_IMAGES"))
+        assertTrue(
+            "READ_MEDIA_VISUAL_USER_SELECTED must be declared or partial access is not offered",
+            declares("READ_MEDIA_VISUAL_USER_SELECTED"),
+        )
+    }
+
+    @Test
+    fun theLegacyStorageReadIsCappedAtTheApiWhereItStillWorks() {
+        // Requesting READ_EXTERNAL_STORAGE on 33+ is denied with NO dialog, so an uncapped
+        // declaration would both fail silently and put a scary storage permission in the store
+        // listing for every modern device.
+        assertTrue(
+            "READ_EXTERNAL_STORAGE must carry maxSdkVersion=32",
+            declaresWithMaxSdk("READ_EXTERNAL_STORAGE", 32),
+        )
+        assertFalse(
+            "and must never be declared unqualified",
+            declares("READ_EXTERNAL_STORAGE"),
+        )
+    }
+
+    @Test
+    fun noPhotoWritePermissionIsEverDeclared() {
+        // The app only ever reads. A write permission would also change the store listing's
+        // risk profile for a capability nothing uses.
+        assertFalse(declares("WRITE_EXTERNAL_STORAGE"))
+        assertFalse(declaresWithMaxSdk("WRITE_EXTERNAL_STORAGE", 32))
+        // ACCESS_MEDIA_LOCATION would hand the app original EXIF GPS from the media store.
+        // Nothing needs it, and it is exactly the sort of thing that accretes unnoticed.
+        assertFalse(declares("ACCESS_MEDIA_LOCATION"))
+    }
+
     @Test
     fun postNotificationsIsDeclaredSoTheReminderCanActuallyFire() {
         // Requesting an UNDECLARED runtime permission never shows a dialog — the system

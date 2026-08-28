@@ -573,6 +573,30 @@ fun FerretScanApp(
                     // can post. REPLACE means a re-request is harmless.
                     if (granted) vm.rescheduleReminder()
                 }
+                // Photo-library access, given the same live-grant treatment: it is changed in
+                // the system Settings app (or in the OS permission dialog), so nothing in this
+                // composition's snapshot moves when the user comes back and a plain call in the
+                // body would never be re-evaluated — leaving the row stuck on the pre-grant
+                // value, which is the bug deepScanGranted's comment already describes.
+                var photoAccess by remember { mutableStateOf(PhotoLibraryAccess.current(ctx)) }
+                DisposableEffect(settingsLifecycle) {
+                    val obs = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            photoAccess = PhotoLibraryAccess.current(ctx)
+                        }
+                    }
+                    settingsLifecycle.lifecycle.addObserver(obs)
+                    onDispose { settingsLifecycle.lifecycle.removeObserver(obs) }
+                }
+                val photoPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    // Re-read rather than trusting the result map: on Android 14 the user's
+                    // "Select photos" choice grants READ_MEDIA_VISUAL_USER_SELECTED and the map
+                    // reports READ_MEDIA_IMAGES as denied, which read naively looks like a
+                    // refusal. current() applies the same three-way rule everywhere.
+                    photoAccess = PhotoLibraryAccess.current(ctx)
+                }
                 // The on-device-AI device capability, resolved OFF the main thread (the
                 // ML Kit status check is a suspend call) and refreshed when returning
                 // from the model-setup flow. Starts "checking"; on the >99% of devices
@@ -602,6 +626,16 @@ fun FerretScanApp(
                             openAppNotificationSettings(ctx)
                         }
                     },
+                    photoAccess = photoAccess,
+                    onRequestPhotoAccess = {
+                        photoPermissionLauncher.launch(
+                            PhotoLibraryAccess.permissionsFor(Build.VERSION.SDK_INT).toTypedArray(),
+                        )
+                    },
+                    // Once a decision is recorded Android will not show the dialog again, so
+                    // "Change" has to go to the OS page — an in-app request there would be a
+                    // button that silently does nothing.
+                    onManagePhotoAccess = { openAppPermissionSettings(ctx) },
                     aiCapability = aiCapability,
                     onSetUpAi = {
                         // Explicit, user-initiated one-time model provisioning (the OS
@@ -1004,6 +1038,29 @@ private fun openAllFilesAccessSettings(ctx: android.content.Context) {
     )
     for (intent in intents) {
         // From a non-Activity context the flag is required; harmless from an Activity.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { ctx.startActivity(intent); true }.getOrDefault(false)) return
+    }
+}
+
+/**
+ * Open this app's system permission screen, where photo access can be changed.
+ *
+ * Android will not show the runtime dialog again once a decision has been recorded, so this is
+ * the only route for a user who wants to widen or narrow an existing choice — an in-app request
+ * would be a button that silently does nothing. Same shape as
+ * [openAllFilesAccessSettings]: try the most specific screen first, fall back to app details, and
+ * never throw if a device or OEM lacks either.
+ */
+private fun openAppPermissionSettings(ctx: android.content.Context) {
+    val pkgUri = Uri.fromParts("package", ctx.packageName, null)
+    val intents = listOf(
+        // App details is the reliable destination on every level: it carries the Permissions
+        // entry, and there is no public action that deep-links to one specific permission.
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri),
+        Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS),
+    )
+    for (intent in intents) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (runCatching { ctx.startActivity(intent); true }.getOrDefault(false)) return
     }

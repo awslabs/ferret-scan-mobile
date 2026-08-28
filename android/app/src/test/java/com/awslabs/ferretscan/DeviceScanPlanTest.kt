@@ -58,11 +58,11 @@ class DeviceScanPlanTest {
 
     @Test
     fun coveringEverythingKnownLeavesNoGapButPhotos() {
-        // The scan now spans all three folders, so the only thing left uncovered is the photo
-        // library — and once that lands the card has nothing to disclose at all.
+        // The scan now spans all three folders, so the only thing left uncovered is the OCR
+        // pass — and once that lands the card has nothing to disclose at all.
         val p = plan(deepScan = true)
         assertEquals("Covers Downloads, Camera and Pictures", p.coverageLine)
-        assertEquals(listOf("your photo library"), p.notCovered)
+        assertEquals(listOf("text inside your photos"), p.notCovered)
         assertTrue(plan(deepScan = true, photos = true).isComplete)
     }
 
@@ -100,8 +100,11 @@ class DeviceScanPlanTest {
     @Test
     fun everySourceItSkipsIsNamed() {
         val p = plan(deepScan = true)
-        assertTrue(p.notCovered.contains("your photo library"))
-        assertEquals("Not included: your photo library", p.gapLine)
+        // The session now reads all three folders, so the only remaining gap is the OCR pass.
+        // Named as "text inside your photos" rather than the whole library: with All-files
+        // access the scan already reads those image FILES and extracts their metadata.
+        assertTrue(p.notCovered.contains("text inside your photos"))
+        assertEquals("Not included: text inside your photos", p.gapLine)
         assertFalse("a plan with gaps is not complete", p.isComplete)
     }
 
@@ -168,11 +171,11 @@ class DeviceScanPlanTest {
     @Test
     fun photosAreOnlyReportedAsAGapWhileTheyAreOne() {
         val without = plan(deepScan = true, photos = false)
-        assertTrue(without.notCovered.contains("your photo library"))
+        assertTrue(without.notCovered.contains("text inside your photos"))
         // When the photo-permission work lands, passing true removes the claim with no other
         // change — the card has no separate copy of it to update.
         val with = plan(deepScan = true, photos = true)
-        assertFalse(with.notCovered.contains("your photo library"))
+        assertFalse(with.notCovered.contains("text inside your photos"))
     }
 
     @Test
