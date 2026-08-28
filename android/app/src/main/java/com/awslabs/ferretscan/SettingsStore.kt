@@ -125,6 +125,7 @@ class SettingsStore(private val context: Context) {
     private val reminderEnabledKey = booleanPreferencesKey("scan_reminder_enabled")
     private val reminderIntervalKey = intPreferencesKey("scan_reminder_interval_days")
     private val clipboardClearKey = intPreferencesKey("clipboard_clear_seconds")
+    private val photoScanLimitKey = intPreferencesKey("photo_scan_limit")
     private val disabledChecksKey = stringSetPreferencesKey("scan_disabled_checks")
     private val lastTreeUriKey = stringPreferencesKey("last_tree_uri")
 
@@ -172,6 +173,7 @@ class SettingsStore(private val context: Context) {
             prefs[reminderIntervalKey] = settings.reminderIntervalDays
             prefs[aiSecondOpinionKey] = settings.aiSecondOpinionEnabled
             prefs[clipboardClearKey] = settings.clipboardClearSeconds
+            prefs[photoScanLimitKey] = settings.photoScanLimit
             prefs[disabledChecksKey] = settings.disabledChecks
         }
     }
@@ -199,6 +201,7 @@ class SettingsStore(private val context: Context) {
             reminderIntervalDays = this[reminderIntervalKey] ?: d.reminderIntervalDays,
             aiSecondOpinionEnabled = this[aiSecondOpinionKey] ?: d.aiSecondOpinionEnabled,
             clipboardClearSeconds = this[clipboardClearKey] ?: d.clipboardClearSeconds,
+            photoScanLimit = this[photoScanLimitKey] ?: d.photoScanLimit,
             disabledChecks = this[disabledChecksKey] ?: d.disabledChecks,
         )
     }

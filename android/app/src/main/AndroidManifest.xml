@@ -35,6 +35,28 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
+      Photo-library read access, declared per API level because Android changed this twice inside
+      the app's supported range and the permissions do NOT substitute for one another: requesting
+      READ_EXTERNAL_STORAGE on 33+ is denied with no dialog at all.
+
+      READ_MEDIA_VISUAL_USER_SELECTED is declared alongside READ_MEDIA_IMAGES deliberately. On
+      Android 14+ the system decides which to grant from the user's choice, and asking for only
+      READ_MEDIA_IMAGES removes the "Select photos" option from that dialog — narrowing the
+      user's choice to all-or-nothing on the app's behalf, which is the opposite of the intent.
+
+      maxSdkVersion on the legacy one so it is not requested where it cannot work, and so it does
+      not appear in the store listing's permission set for modern devices.
+
+      All three are READ-only. Nothing in the app writes to the media store, and no scan leaves
+      the device (SPEC §7).
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!--
       NETWORK — read this before changing anything here.
 
       INTERNET is declared for exactly ONE purpose: anonymous usage telemetry
