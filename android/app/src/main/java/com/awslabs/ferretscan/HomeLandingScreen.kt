@@ -28,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -181,8 +183,13 @@ fun HomeLandingScreen(
     sensitivity: FindingSensitivity,
     onOpenDrawer: () -> Unit,
     onScanFolder: () -> Unit,
-    onScanPreset: (QuickScanPreset) -> Unit,   // Downloads / Camera quick tiles
+    onScanPreset: (QuickScanPreset) -> Unit,   // Downloads / Camera / Pictures quick tiles
     deepScanActive: Boolean,                   // All-files access held → presets scan whole folder
+    // What the one-button device scan will cover, and the actions that drive it.
+    deviceScanPlan: DeviceScanPlan,
+    isScanning: Boolean,
+    onScanDevice: () -> Unit,
+    onCancelScan: () -> Unit,
     onScanPhotos: (() -> Unit)?,   // null until Android photo/OCR ships (backlog #14)
     onOpenSettings: () -> Unit,
     onOpenScanDetail: (ScanRecord) -> Unit,
@@ -225,7 +232,18 @@ fun HomeLandingScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // 1. Risk cards (or the never-scanned empty state).
+            // 1. THE primary action. First on the screen because it is the one thing most
+            // users should do, and because four equal-weight tiles made them choose a strategy
+            // before they had any findings to reason about.
+            DeviceScanCard(
+                plan = deviceScanPlan,
+                isScanning = isScanning,
+                onScan = onScanDevice,
+                onCancel = onCancelScan,
+                onSetUp = onScanFolder,
+            )
+
+            // 2. Risk cards (or the never-scanned empty state).
             if (!hasHistory) {
                 EmptyRiskCard()
             } else {
@@ -280,7 +298,17 @@ fun HomeLandingScreen(
                 }
             }
 
-            // 2. Launch pad.
+            // 3. Recent scans (omitted entirely when empty — matches iOS).
+            if (recent.isNotEmpty()) {
+                RecentScans(recent, sensitivity, onOpenScanDetail, onSeeAll = onOpenInsights)
+            }
+
+            // 4. The launch pad, DEMOTED rather than deleted. iOS removes its equivalent
+            // because its Scan tab already owns both actions; Android has no Scan tab, so the
+            // Photos tile is the only route to the photo screen in the whole app and neither
+            // the drawer nor the app-icon shortcuts offer the folder presets. Deleting it would
+            // orphan a screen and three features — and individual folder choice is meant to
+            // stay available, just not to compete with the primary action.
             LaunchPad(
                 onScanFolder = onScanFolder,
                 onScanPreset = onScanPreset,
@@ -296,11 +324,6 @@ fun HomeLandingScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Load sample data")
                 }
-            }
-
-            // 3. Recent scans (omitted entirely when empty — matches iOS).
-            if (recent.isNotEmpty()) {
-                RecentScans(recent, sensitivity, onOpenScanDetail, onSeeAll = onOpenInsights)
             }
         }
     }
@@ -477,6 +500,112 @@ private fun EmptyRiskCard() {
     }
 }
 
+// MARK: - Device scan card
+
+/**
+ * The single primary action: one elevated card, one filled button, and the scope it covers
+ * stated directly beneath it.
+ *
+ * The shape is iOS's device-scan card, and the reason it is one prominent card rather than a
+ * grid of equal tiles is the same on both platforms: a security app's Home should have one
+ * obvious thing to do. Four same-sized tiles make the user choose a strategy before they have
+ * any findings to reason about.
+ *
+ * What is NOT copied from iOS is any claim the button cannot back. [DeviceScanPlan] derives the
+ * label, the coverage line and the gap line from the sources the scan will actually read, so
+ * the card upgrades its own wording as coverage grows and cannot describe a scan it is not
+ * going to run.
+ */
+@Composable
+private fun DeviceScanCard(
+    plan: DeviceScanPlan,
+    isScanning: Boolean,
+    onScan: () -> Unit,
+    onCancel: () -> Unit,
+    onSetUp: () -> Unit,
+) {
+    Card(
+        Modifier.fillMaxWidth(),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp),
+        colors = CardDefaults.elevatedCardColors(),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.PhonelinkLock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Check this device",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            if (isScanning) {
+                // Progress belongs on the card that started it, and it keeps its own stop —
+                // a long scan with no way out is what makes people force-quit.
+                Text(
+                    "Scanning…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            } else {
+                Button(
+                    onClick = if (plan.hasAnySource) onScan else onSetUp,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(plan.buttonLabel, fontWeight = FontWeight.Bold)
+                }
+                // The scope, immediately under the button that acts on it, so the two are read
+                // together rather than the claim being somewhere the user has to go looking.
+                plan.coverageLine?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // What it will miss. Not hidden behind a chevron: a user who believes "my
+                // device" means everything has to be corrected before they act on the result,
+                // not after.
+                plan.gapLine?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                plan.gapHint?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!plan.hasAnySource) {
+                    Text(
+                        "Ferret Scan has nothing it can read yet. Pick a folder, or turn on " +
+                            "All-files access to cover Downloads, Camera and Pictures.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Launch pad
 
 @Composable
@@ -487,7 +616,7 @@ private fun LaunchPad(
     onScanPhotos: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Scan Something", style = MaterialTheme.typography.titleMedium,
+        Text("Scan something specific", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 4.dp))
         // Quick-Scan presets: one tap opens the picker already in Downloads / Camera
         // (or, with Deep scan on, scans the whole folder directly). When Deep scan is
@@ -512,6 +641,17 @@ private fun LaunchPad(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Pictures has a tile because the device-scan card's gap hint sends the user
+            // "to the tiles below" for it. A hint pointing at a control that does not exist is
+            // worse than no hint, so the two have to be added together.
+            LaunchTile(
+                title = QuickScanPreset.PICTURES.label,
+                subtitle = if (deepScanActive) "Full folder" else QuickScanPreset.PICTURES.subtitle,
+                icon = Icons.Default.Image,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.weight(1f),
+                onClick = { onScanPreset(QuickScanPreset.PICTURES) },
+            )
             LaunchTile(
                 title = "Folder",
                 subtitle = "Choose any folder",
@@ -520,9 +660,11 @@ private fun LaunchPad(
                 modifier = Modifier.weight(1f),
                 onClick = onScanFolder,
             )
-            // Photos is present but gated until Android photo/OCR lands (backlog #14);
-            // shown disabled with a "Coming soon" affordance rather than hidden, so the
-            // planned capability is discoverable.
+        }
+        // Photos last and on its own row: it is the only entry here that is not a folder — it
+        // OCRs images rather than walking a directory — and it is the sole route to that screen
+        // in the whole app, so it must not be the tile that gets squeezed.
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LaunchTile(
                 title = "Photos",
                 subtitle = if (onScanPhotos != null) "Screenshots, IDs" else "Coming soon",
@@ -532,6 +674,7 @@ private fun LaunchPad(
                 enabled = onScanPhotos != null,
                 onClick = onScanPhotos ?: {},
             )
+            Spacer(Modifier.weight(1f))
         }
     }
 }
