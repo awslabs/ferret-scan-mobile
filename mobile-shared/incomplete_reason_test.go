@@ -202,20 +202,29 @@ func TestNotExaminedIsForwardedPerFile(t *testing.T) {
 			"generic caveat, including the metadata case where that contradicts the findings")
 	}
 	// Assert SHAPE, not exact strings: the vocabulary is the engine's and may gain entries.
-	// What must hold is that a cause arrives, that it is one the Swift mapping handles, and
-	// that the path is per-file rather than a whole-run summary.
+	// What must hold is that a cause arrives, that it is one the CLIENTS map to a sentence,
+	// and that the path is per-file rather than a whole-run summary.
 	ne := r.NotExamined[0]
 	if ne.Cause == "" {
 		t.Error("cause is empty; the client cannot choose its wording")
 	}
+	// The engine's documented taxonomy at v2.4.1 (pkg/scan.NotExaminedFile.Cause). A cause
+	// outside this set means upstream added one and every client needs a new sentence, or it
+	// renders as the generic fallback.
+	//
+	// Kotlin mirrors this list as NotExaminedInfo.DOCUMENTED_CAUSES and has a test asserting
+	// each one maps to its own sentence. Swift's NotExaminedInfo.sentence switch is missing
+	// "not a regular file", which therefore renders as the generic fallback on iOS.
 	known := map[string]bool{
 		"cannot read": true, "cannot parse": true,
 		"no body text (metadata still scanned)": true, "coverage cut short": true,
 		"symlink not followed": true, "file too large to scan": true,
+		"not a regular file": true,
 	}
 	if !known[ne.Cause] {
-		t.Errorf("cause %q is not handled by NotExaminedInfo.sentence in ScanModels.swift — "+
-			"add it there or it renders as the generic fallback", ne.Cause)
+		t.Errorf("cause %q is outside the engine's documented set — add a sentence for it in "+
+			"ScanModels.kt (NotExaminedInfo) and ScanModels.swift, or it renders as the "+
+			"generic fallback on both platforms", ne.Cause)
 	}
 	if ne.Path == "" {
 		t.Error("path is empty; per-file attribution is the point of this field")
