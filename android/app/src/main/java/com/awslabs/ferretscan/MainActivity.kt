@@ -461,6 +461,18 @@ fun FerretScanApp(
                     onScanFolder = { treePicker.launch(null) },
                     onScanPreset = { runPreset(it) },
                     deepScanActive = deepScanActive,
+                    // Recomputed when the grant changes (deepScanActive is live state re-read
+                    // on ON_RESUME, since the grant is toggled in the system Settings app).
+                    deviceScanPlan = remember(deepScanActive, state.hasFolder, state.folderName) {
+                        DeviceScanPlanner.plan(
+                            deepScanGranted = deepScanActive,
+                            directPathFor = { it.directPath() },
+                            rememberedTreeName = state.folderName.takeIf { state.hasFolder },
+                        )
+                    },
+                    isScanning = state.isScanning || state.isDetecting,
+                    onScanDevice = { vm.scanDevice() },
+                    onCancelScan = { vm.cancelScan() },
                     // Photo/OCR scan (backlog #14): pick images, OCR on-device, scan.
                     onScanPhotos = { push(Routes.PHOTOS) },
                     onOpenSettings = { navigateTopLevel(Routes.SETTINGS) },

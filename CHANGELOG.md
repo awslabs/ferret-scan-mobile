@@ -13,6 +13,25 @@ and this project adheres to
 
 ### Added
 
+- **Android: Home has one primary action — a device-scan card.** The landing was four
+  equal-weight tiles and no obvious thing to do, which made the user pick a strategy
+  before they had any findings to reason about. There is now a single elevated card at
+  the top with one filled button, the coverage it covers immediately beneath it, and the
+  risk cards, recent scans and the (retitled, demoted) tile grid below. The shape
+  mirrors iOS's device-scan card; the launch pad is **demoted rather than deleted**,
+  because Android has no Scan tab and the Photos tile is the only route to the photo
+  screen in the whole app.
+
+  Everything the card says is **derived from what the scan will actually read**
+  (`DeviceScanPlan`), so the button cannot overstate itself: it names the single place
+  when that is all it covers and only becomes "Scan My Device" once the scan genuinely
+  spans more than one, the coverage line lists the sources, and a gap line plus one
+  actionable hint name what is missing and how to fix it. Android needs that more than
+  iOS does — the OS refuses a folder grant on the Downloads root at all, so without
+  All-files access there is simply no door to it, and a button quietly covering one
+  folder would be the same class of lie as a clean verdict over unread files. A new
+  **Pictures** quick-scan preset and tile land with it, since that is where screenshots
+  and app-saved images live and the card's hint points at it.
 - **Android: remediation tracking — the app now says what you cleaned up.** "No
   current findings" alone never distinguished *dealt with* from *not looked for*.
   Home shows what the last scan cleared up ("4 findings cleared up in your last

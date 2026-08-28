@@ -67,6 +67,21 @@ enum class QuickScanPreset(
         environmentDir = { Environment.DIRECTORY_DCIM },
         // DCIM is freely grantable via SAF.
         safRootGrantable = true,
+    ),
+
+    /**
+     * Where screenshots and app-saved images land on most devices — `Pictures/Screenshots`,
+     * `Pictures/WhatsApp Images` and friends. Distinct from [CAMERA]: DCIM is the camera's own
+     * output, and on many OEMs a screenshot never appears there, so a device scan that covered
+     * only DCIM would miss the single richest source of IDs and cards on a phone.
+     */
+    PICTURES(
+        label = "Pictures",
+        subtitle = "Screenshots & saved images",
+        safDocId = "primary:Pictures",
+        environmentDir = { Environment.DIRECTORY_PICTURES },
+        // Like DCIM, freely grantable — the Downloads-root restriction is specific to Download.
+        safRootGrantable = true,
     );
 
     /**
