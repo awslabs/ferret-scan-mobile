@@ -164,10 +164,20 @@ jobs:
           # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
           # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
           # (step below) sufficed. The one failure was a 30s timeout in
-          # `reachPhotoResults` on a cold runner, since fixed by longer waits and a retry.
-          # Kept soft only until it has strung together several green runs; promote it to
-          # soft_fail: false then. Do NOT leave a permanently-red soft job — if it starts
-          # failing for real, fix it or delete the entry and record why in docs/backlog.md.
+          # `reachPhotoResults`. KNOWN, STILL FAILING, one test: PhotoFlowParityTests
+          # testAIControlFollowsTheRevealState, in both CI runs so far, 17 passed / 1
+          # failed each time. Raising the wait to 45s plus a re-activating retry did NOT
+          # fix it (the test now takes ~80s and both waits expire), so it is NOT simply a
+          # slow machine. It is the ALPHABETICALLY FIRST test in the suite, i.e. the run's
+          # cold first app launch, and it is green locally 19/19 — so something about the
+          # first launch on a fresh runner container stops seeded photo results appearing.
+          # Untested hypothesis: the one-time notification-permission prompt
+          # (FerretScanMacApp.init calls NotificationManager.requestPermission) steals
+          # focus on first launch only. Do NOT add more retries to hide this; find the
+          # cause. This is exactly why the lane is soft.
+          # Promote to soft_fail: false once it is genuinely green; if the cause turns out
+          # to be unfixable on a hosted runner, delete this entry and record why in
+          # docs/backlog.md rather than leaving a permanently-red soft job.
 
     steps:
       - name: Checkout

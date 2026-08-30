@@ -339,12 +339,28 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   poll-for-the-real-post-condition trap is fixed — `app.images` was one instance,
   and `testSourcePhotoAppearsOnceRevealed` was found passing VACUOUSLY in ~3s
   because waiting for an element to be ABSENT also succeeds against a blank screen.
-  Current state: macOS `FerretScanMacUITests` **19/19 across six full runs** (one
-  seventh run caught the `revealAll` bug above, now fixed); iOS `FerretScanUITests`
-  **21 pass / 1 skip**. Still open before it can gate:
-  - the macOS TCC / Accessibility grant on a CI runner (P5 tracks it). Locally it
-    needs `sudo DevToolsSecurity -enable` plus an Automation Mode grant, and the
-    suite needs an unlocked idle screen — `make -f Makefile.macos test-ui`.
+  Current state: both suites now RUN IN CI (`tests-apple.yml`). iOS
+  `FerretScanUITests` is a real gate and passes there. macOS `FerretScanMacUITests`
+  is soft (`continue-on-error`) and is **17 passed / 1 failed** on the runner, versus
+  19/19 locally across six full runs.
+  The hosted-runner question is ANSWERED and the pessimistic assumption was wrong: a
+  GitHub macOS runner CAN run macOS XCUITest, with no Automation Mode prompt and no
+  authorization error — `sudo DevToolsSecurity -enable` in the lane suffices.
+  The one remaining CI failure is worth chasing properly:
+  `PhotoFlowParityTests/testAIControlFollowsTheRevealState` fails at
+  `reachPhotoResults` in both CI runs so far. It is NOT a timeout — raising the wait
+  to 45s plus a re-activating retry left it failing at ~80s. It is the alphabetically
+  FIRST test in the suite, i.e. the run's cold first app launch, and it is green
+  locally. Untested hypothesis: the one-time notification-permission prompt
+  (`FerretScanMacApp.init` → `NotificationManager.requestPermission`) steals focus on
+  a fresh container's first launch. Do not add more retries to hide it.
+  Still open before macOS can gate:
+  - that first-launch failure above.
+  - LOCALLY (not in CI) the suite still needs `sudo DevToolsSecurity -enable` plus an
+    Automation Mode grant and an unlocked idle screen — `make -f Makefile.macos
+    test-ui`. It also fails outright with LAError -4 "System authentication is
+    running" whenever another LocalAuthentication session owns the UI, which is
+    environmental and not a product or test fault.
   - the iOS walkthrough harness depends on a scannable source; it now SKIPS with a
     reason instead of failing, but a CI gate wants a seeded fixture rather than a
     skip, which is the committed-golden-fixture item elsewhere in this file.
