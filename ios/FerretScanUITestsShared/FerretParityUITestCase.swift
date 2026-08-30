@@ -64,6 +64,13 @@ class FerretParityUITestCase: XCTestCase {
     /// Reach the photo RESULTS list, absorbing the one justified divergence: iOS
     /// auto-presents the photo Dashboard when a scan completes, macOS deliberately
     /// does not (it lands on the results, like the file scan does).
+    /// The waits are long and it RE-ACTIVATES before giving up, because a flat 30s was
+    /// not enough on a CI runner: the first launch there also pays a cold seeded scan,
+    /// and `testAIControlFollowsTheRevealState` failed on GitHub's macOS runner at
+    /// exactly this line while 17 sibling tests — several calling this same helper —
+    /// passed in the same run. A timeout that depends on machine speed is a flaky gate,
+    /// and the failure message ("photo results should be reachable") reads like a broken
+    /// photo flow, so it is worth being generous here rather than debugging it again.
     @discardableResult
     func reachPhotoResults(_ app: XCUIApplication) -> Bool {
         #if os(iOS)
@@ -72,6 +79,10 @@ class FerretParityUITestCase: XCTestCase {
             app.buttons["Done"].firstMatch.tap()
         }
         #endif
+        if app.buttons["Reveal"].waitForExistence(timeout: 45) { return true }
+        // One retry, re-activating first: the same lost-focus no-op `revealAll` guards
+        // against also hides the control this waits for.
+        app.activate()
         return app.buttons["Reveal"].waitForExistence(timeout: 30)
     }
 }

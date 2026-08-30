@@ -31,9 +31,11 @@
 #
 # `FerretScanUITests` (iOS) is a REAL GATE: Simulator-driven, so no TCC prompt and no
 # Automation Mode, and self-contained (fixtures come from in-app DEBUG launch hooks).
-# `FerretScanMacUITests` is SOFT (`continue-on-error`) until it proves itself on a
-# hosted runner: it drives the real app on a real window server and locally needed an
-# interactive Automation Mode grant that cannot be scripted. See its matrix entry.
+# `FerretScanMacUITests` is SOFT (`continue-on-error`) until it has strung together
+# several green runs. It drives the real app on a real window server, which locally
+# needed an interactive Automation Mode grant — but a hosted runner turns out NOT to
+# need one: the first CI run was 17 passed / 1 failed with no authorization prompt at
+# all, `sudo DevToolsSecurity -enable` sufficing. See its matrix entry.
 #
 # One piece of the old warning still stands and is NOT worked around in CI: the app
 # DISCARDS a reveal that resolves while it is inactive, so losing focus alone fails a
@@ -158,15 +160,14 @@ jobs:
             scheme: FerretScanMac
             only_testing: FerretScanMacUITests
             destination: platform=macOS
-          # SOFT (continue-on-error) DELIBERATELY, until it has proven itself here.
-          # macOS XCUITest drives the real app on a real window server, which locally
-          # needed `sudo DevToolsSecurity -enable` (scripted below) AND an interactive
-          # Automation Mode grant — device-owner authentication that cannot be scripted.
-          # Whether a hosted runner grants it is exactly the unknown this entry exists to
-          # answer, and finding out must not block everyone's merges. Promote it to
-          # soft_fail: false once it has been green for a while; if it turns out the
-          # runner cannot grant Automation Mode, delete this entry and say so in
-          # docs/backlog.md rather than leaving a permanently-red soft job.
+          # SOFT (continue-on-error) for now, but the big unknown is ANSWERED: a hosted
+          # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
+          # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
+          # (step below) sufficed. The one failure was a 30s timeout in
+          # `reachPhotoResults` on a cold runner, since fixed by longer waits and a retry.
+          # Kept soft only until it has strung together several green runs; promote it to
+          # soft_fail: false then. Do NOT leave a permanently-red soft job — if it starts
+          # failing for real, fix it or delete the entry and record why in docs/backlog.md.
 
     steps:
       - name: Checkout
