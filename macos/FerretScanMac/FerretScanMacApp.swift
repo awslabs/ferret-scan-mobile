@@ -114,7 +114,18 @@ struct FerretScanMacApp: App {
         // on macOS (NSDockTile), only the reminder notification does.
         let defaults = UserDefaults.standard
         let enabled = defaults.object(forKey: ScanSettings.Keys.reminderEnabled) as? Bool ?? true
-        if enabled {
+        // Suppress the permission prompt when running under XCUITest — its modal
+        // steals focus on a fresh container's cold first launch, which failed
+        // `testAIControlFollowsTheRevealState` in CI (the alphabetically first test)
+        // while 17 siblings passed. XCUITest sets `XCTestConfigurationFilePath` in
+        // the app-under-test's environment; this DEBUG-only gate is invisible to
+        // release builds and to a human running the app normally.
+        #if DEBUG
+        let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        let underXCUITest = false
+        #endif
+        if enabled && !underXCUITest {
             NotificationManager.requestPermission()
             let days = (defaults.object(forKey: ScanSettings.Keys.reminderDays) as? Int) ?? 14
             let lastScan = defaults.object(forKey: ScanSettings.Keys.lastScanDate) as? Date

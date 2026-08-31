@@ -69,8 +69,16 @@ struct FerretScanApp: App {
         // Also sweep any exported report left behind by a crash mid-share (the
         // normal path deletes reports when the share sheet closes).
         ScanViewModel.purgeLeftoverReports()
-        // Request notification permission (badge + reminder).
-        NotificationManager.requestPermission()
+        // Request notification permission (badge + reminder). Same XCUITest suppression
+        // as FerretScanMacApp — see the comment there for the CI failure this prevents.
+        #if DEBUG
+        let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        let underXCUITest = false
+        #endif
+        if !underXCUITest {
+            NotificationManager.requestPermission()
+        }
         // Schedule scan reminder on launch if enabled.
         let defaults = UserDefaults.standard
         let enabled = defaults.object(forKey: "reminderEnabled") as? Bool ?? true
