@@ -7,6 +7,7 @@
 #   make -f Makefile.macos framework  # just gomobile bind -> build-macos/Mobile.xcframework
 #   make -f Makefile.macos app       # generate project + build the app
 #   make -f Makefile.macos test      # run the macOS unit tests (engine runs natively)
+#   make -f Makefile.macos test-ui   # run the macOS UI suite (needs an unlocked screen)
 #   make -f Makefile.macos run       # build + open the app
 #   make -f Makefile.macos clean
 #
@@ -20,7 +21,7 @@ BUNDLE_ID := com.awslabs.ferretscan.mac
 FRAMEWORK := build-macos/Mobile.xcframework
 APP := ios/DerivedData/Build/Products/Debug/FerretScanMac.app
 
-.PHONY: all verify framework project app test run clean
+.PHONY: all verify framework project app test test-ui run clean
 
 all: run
 
@@ -46,10 +47,25 @@ app: framework project
 		-derivedDataPath ios/DerivedData build
 
 # Run the macOS unit tests (executes the Go engine natively on this Mac).
+#
+# `-only-testing` is deliberate: without it this target also ran FerretScanMacUITests,
+# which contradicted the line above, added minutes, and needs an unlocked idle screen
+# (XCUITest drives the real UI). CI does the same split — tests-apple.yml selects
+# targets explicitly rather than running a whole scheme. Use `test-ui` for the UI suite.
 test: framework project
 	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScanMac \
 		-configuration Debug -destination 'platform=macOS' \
-		-derivedDataPath ios/DerivedData test
+		-derivedDataPath ios/DerivedData \
+		-only-testing:FerretScanMacTests test
+
+# Run the macOS UI suite. Needs an UNLOCKED, IDLE screen: XCUITest launches and clicks
+# the real app, so anything that steals focus can fail a test. Not a CI gate yet
+# (docs/macos-design.md P5).
+test-ui: framework project
+	xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScanMac \
+		-configuration Debug -destination 'platform=macOS' \
+		-derivedDataPath ios/DerivedData \
+		-only-testing:FerretScanMacUITests test
 
 # 4. Launch the built app.
 run: app

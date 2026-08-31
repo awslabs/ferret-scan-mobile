@@ -16,22 +16,32 @@
 #
 # WHAT RUNS, AND WHAT DELIBERATELY DOES NOT
 #
-# Unit tests only: `FerretScanTests` (iOS) and `FerretScanMacTests` (macOS, which
-# also compiles the shared iOS suite — that is the GOOS=ios build-tag canary), plus
-# `go test ./mobile-shared/`.
+# `FerretScanTests` (iOS) and `FerretScanMacTests` (macOS, which also compiles the
+# shared iOS suite — that is the GOOS=ios build-tag canary), plus
+# `go test ./mobile-shared/`, plus (since 2026-08-30) the UI suites.
 #
-# The UI suites (`FerretScanUITests`, `FerretScanMacUITests`, and the shared parity
-# suite) are EXCLUDED, on purpose:
-#   - macOS UI tests need the TCC/Accessibility grant this repo's design doc files
-#     under P5 ("CI TCC for macOS UI tests"), which a hosted runner does not have.
-#   - They need an idle GUI. Locally they fail when a human is using the app at the
-#     same time — clicks stop landing and AX snapshots go stale — so on a shared
-#     runner they would be a flaky gate, and a flaky gate teaches people to ignore
-#     red. Add them behind the TCC work, not before it.
-# The reveal-dependent tests are the sharpest case: the app DISCARDS a reveal that
-# resolves while it is inactive (so a backgrounded app never caches raw values), so
-# losing focus alone fails them. That is correct product behaviour, not a bug to
-# work around in CI.
+# The UI suites used to be excluded here as inherently flaky — "a rotating two or
+# three fail", needing an idle GUI. That diagnosis was WRONG and it hid a hard
+# failure: on macOS the app launched by `XCUIApplication()` got NO WINDOW AT ALL, so
+# every window assertion burned its timeout while menu-bar assertions passed. SwiftUI
+# itself declines to present the initial window under a testmanagerd launch (its own
+# app delegate carries a `shouldPresentInitialWindowOnLaunch` ivar). Launching from
+# the built bundle URL fixes it — see ios/FerretScanUITestsShared/AppUnderTest.swift,
+# which also records what was ruled out.
+#
+# `FerretScanUITests` (iOS) is a REAL GATE: Simulator-driven, so no TCC prompt and no
+# Automation Mode, and self-contained (fixtures come from in-app DEBUG launch hooks).
+# `FerretScanMacUITests` is SOFT (`continue-on-error`) until it has strung together
+# several green runs. It drives the real app on a real window server, which locally
+# needed an interactive Automation Mode grant — but a hosted runner turns out NOT to
+# need one: the first CI run was 17 passed / 1 failed with no authorization prompt at
+# all, `sudo DevToolsSecurity -enable` sufficing. See its matrix entry.
+#
+# One piece of the old warning still stands and is NOT worked around in CI: the app
+# DISCARDS a reveal that resolves while it is inactive, so losing focus alone fails a
+# reveal-dependent assertion. That is correct product behaviour. The suites handle it
+# with `revealAll(in:expecting:)`, which re-activates and retries — use it instead of
+# a bare `click()`/`tap()` on the reveal control.
 #
 # COST
 #
@@ -98,25 +108,73 @@ jobs:
           go test ./mobile-shared/ -count=1
 
   apple-tests:
-    name: Unit tests (${{ matrix.platform }})
+    name: ${{ matrix.suite }} tests (${{ matrix.platform }})
     runs-on: macos-latest
     timeout-minutes: 60
+    # Only the macOS UI suite is soft — see its matrix entry for why.
+    continue-on-error: ${{ matrix.soft_fail }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: iOS
+            suite: Unit
+            soft_fail: false
             bind: ios
             framework_dir: build-ios
             scheme: FerretScan
             only_testing: FerretScanTests
             destination: ""   # resolved at runtime; see "Pick a simulator"
           - platform: macOS
+            suite: Unit
+            soft_fail: false
             bind: macos
             framework_dir: build-macos
             scheme: FerretScanMac
             only_testing: FerretScanMacTests
             destination: platform=macOS
+
+          # UI suites. They were excluded for months as "inherently flaky", which was
+          # wrong: on macOS the app launched by `XCUIApplication()` got no window at all,
+          # so every window assertion timed out. Fixed by launching from the built bundle
+          # URL (ios/FerretScanUITestsShared/AppUnderTest.swift). Locally the macOS suite
+          # is 19/19 across six full runs and the iOS suite is 23 pass / 1 skip.
+          - platform: iOS
+            suite: UI
+            soft_fail: false
+            bind: ios
+            framework_dir: build-ios
+            scheme: FerretScan
+            only_testing: FerretScanUITests
+            destination: ""
+          # A REAL GATE on iOS: it drives a Simulator, so no TCC prompt and no Automation
+          # Mode is involved, and every fixture comes from an in-app DEBUG launch hook
+          # (-seedDemo / -seedPhotos / -seedLarge) rather than externally seeded data, so
+          # the suite is self-contained. ~10 min for 24 tests.
+
+          - platform: macOS
+            suite: UI
+            soft_fail: true
+            bind: macos
+            framework_dir: build-macos
+            scheme: FerretScanMac
+            only_testing: FerretScanMacUITests
+            destination: platform=macOS
+          # SOFT (continue-on-error) for now, but the big unknown is ANSWERED: a hosted
+          # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
+          # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
+          # (step below) sufficed. The one failure was a 30s timeout in
+          # `reachPhotoResults`. Root cause identified 2026-08-30: on a fresh runner
+          # container, `NotificationManager.requestPermission()` in `FerretScanMacApp.init`
+          # opened a permission prompt on first launch and stole focus from the seeded
+          # scan — which is why only the alphabetically FIRST test failed and 17 later
+          # siblings passed. The permission request is now suppressed when the app is
+          # running under XCUITest (`XCTestConfigurationFilePath` in the environment),
+          # DEBUG-only, so a human user is unaffected. Same guard added on iOS.
+          # Promote to soft_fail: false once it has strung together several green runs.
+          # If a NEW failure appears here, chase the cause the same way — do NOT paper
+          # over it with retries, since that turns a soft lane into a permanently-red
+          # one everyone learns to ignore.
 
     steps:
       - name: Checkout
@@ -211,11 +269,22 @@ jobs:
         if: matrix.platform == 'macOS'
         run: echo "TEST_DESTINATION=platform=macOS" >> "$GITHUB_ENV"
 
+      # XCUITest attaches a debugger to the app under test. Without developer mode every
+      # attach raises its own device-owner authorization prompt, which nothing can answer
+      # on a runner. The runner user is an admin, so this is scriptable; the Automation
+      # Mode grant is NOT, which is why this lane is soft.
+      - name: Enable developer mode (macOS UI suite)
+        if: matrix.platform == 'macOS' && matrix.suite == 'UI'
+        run: |
+          set -euo pipefail
+          sudo DevToolsSecurity -enable
+          DevToolsSecurity -status
+
       # Telemetry stays DORMANT here: no App ID is injected, so the SDK is never
       # initialized and no connection is attempted. Deliberate — a test run must not
       # emit events, and injecting a secret into a PR-triggered job would expose it
       # to forks anyway.
-      - name: Run unit tests (${{ matrix.only_testing }})
+      - name: Run tests (${{ matrix.only_testing }})
         run: |
           set -euo pipefail
           cd ios
@@ -245,8 +314,9 @@ jobs:
           PASSED=$(grep -cE "Test Case .* passed" xcodebuild-test.log || true)
           FAILED=$(grep -cE "Test Case .* failed" xcodebuild-test.log || true)
           SKIPPED=$(grep -cE "was skipped|skipped \(" xcodebuild-test.log || true)
-          printf '### %s unit tests\n\n- passed: %s\n- failed: %s\n- skipped: %s\n' \
-            "${{ matrix.platform }}" "$PASSED" "$FAILED" "$SKIPPED" >> "$GITHUB_STEP_SUMMARY"
+          printf '### %s %s tests\n\n- passed: %s\n- failed: %s\n- skipped: %s\n' \
+            "${{ matrix.platform }}" "${{ matrix.suite }}" "$PASSED" "$FAILED" "$SKIPPED" \
+            >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the result bundle on failure
         if: failure()
