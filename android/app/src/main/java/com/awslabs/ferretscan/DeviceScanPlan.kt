@@ -161,7 +161,11 @@ object DeviceScanPlanner {
         }
 
         if (!photosAvailable) {
-            notCovered += "your photo library"
+            // "text inside your photos", not "your photo library". When All-files access is held
+            // the scan already READS the image files in DCIM and Pictures — it extracts their
+            // metadata. What it does not yet do is OCR them, so the gap is the text in the
+            // picture, and naming the whole library would understate the coverage it does have.
+            notCovered += "text inside your photos"
             // Only when there is nothing more pressing to say: the storage gap is the one the
             // user can fix in one step, so it keeps the single hint line.
             if (hint == null) hint = "Scan photos from the tiles below."
