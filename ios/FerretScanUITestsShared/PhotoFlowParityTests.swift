@@ -11,14 +11,31 @@ import XCTest
 /// divergence that shipped: a control that existed on one platform only, a privacy
 /// gate honoured in one place and not the other.
 ///
-/// STATUS — read before treating a red run as a product failure. Every test here
-/// passes individually and each was mutation-verified (revert the fix, watch it
-/// fail). Run as a WHOLE SUITE on a developer machine they are FLAKY: repeated
-/// launch/terminate cycles of the same bundle id, AX snapshots going stale, and
-/// clicks not landing when focus moves. A different two or three fail each run.
-/// They are therefore a LOCAL DIAGNOSTIC TOOL, not a gate — `tests-apple.yml`
-/// runs the unit suites only, and the UI suites wait on the CI TCC work
-/// (docs/macos-design.md P5) plus a robustness pass (docs/backlog.md).
+/// STATUS — 2026-08-28: this suite now runs as a whole suite. Four consecutive full
+/// macOS runs came in 19/19; a fifth had ONE failure
+/// (`testResultsListOffersAIOnceRevealed`), which was a real robustness bug in the test
+/// and is fixed — it open-coded a single `reveal.click()` instead of using the retrying
+/// `revealAll(in:expecting:)`, so it no-opped whenever focus moved. The parity test
+/// asserting the SAME rule passed in that run, which is how the product was cleared.
+/// The parity tests are also 4/4 on iOS.
+///
+/// These were each mutation-verified when written (revert the fix, watch it fail) — but
+/// treat that claim with care: `testSourcePhotoAppearsOnceRevealed` was found PASSING
+/// VACUOUSLY in ~3s, because waiting for an element to be ABSENT also succeeds against a
+/// blank screen. It now asserts a positive precondition first and takes ~20s. If you add
+/// a test whose assertion is an absence, give it a positive anchor too.
+///
+/// The header here used to say the suite was inherently FLAKY — "a different two or
+/// three fail each run" — and told you to discount a red run. That was almost certainly
+/// this bug, not flakiness: on macOS, `XCUIApplication()` launched the app with NO WINDOW
+/// at all, so every window assertion burned its full timeout while menu-bar assertions
+/// passed. Launching from the built bundle URL fixed it; see AppUnderTest.swift for the
+/// measurements and the ruled-out list. Green runs are not proof of zero flakiness,
+/// so re-run an isolated failure before calling it a product fault — but a whole-suite
+/// red run is now worth investigating rather than excusing.
+///
+/// Still NOT a CI gate: `tests-apple.yml` runs the unit suites only, and wiring the UI
+/// suites in remains open (docs/macos-design.md P5 CI TCC work).
 final class PhotoFlowParityTests: FerretParityUITestCase {
 
     // MARK: - The reveal gate

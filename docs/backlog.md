@@ -320,19 +320,52 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   is opt-in, and lock-screen visibility is the user's own iOS setting) — recorded here
   as the hardening it is: `.privacySensitive()` so the values redact on the Lock
   Screen while the widget still renders.
-- **UI-test suite robustness + CI TCC** — the Swift UI suites
-  (`FerretScanUITests`, `FerretScanMacUITests`, `ios/FerretScanUITestsShared`)
-  pass test-by-test and are each mutation-verified, but as a whole suite on a
-  developer machine a rotating two or three fail: repeated launch/terminate of
-  the same bundle id, stale AX snapshots, clicks lost when focus moves, and
-  reveal-dependent assertions defeated by the (correct) rule that a reveal
-  resolving while the app is inactive is DISCARDED. `tests-apple.yml` therefore
-  runs unit tests only. To promote them to a gate: (a) a shared
-  activate-then-interact-then-verify helper instead of bare `click()`/`tap()`,
-  (b) poll for the real post-condition rather than a proxy — one test waited on
-  `app.images`, which SF Symbols satisfy instantly, (c) the macOS TCC /
-  Accessibility grant P5 already tracks. Until then, treat a red UI run as
-  "re-run it on an idle machine" and rely on the unit suites.
+- **Promote the UI suites to a CI gate** — mostly unblocked as of 2026-08-30.
+  This item used to describe the suites as inherently flaky ("a rotating two or
+  three fail") and told readers to re-run a red run on an idle machine. That
+  diagnosis was wrong, and it hid a hard failure for weeks: on macOS the app
+  launched by `XCUIApplication()` gets **no window at all**, so every window
+  assertion burned its timeout while menu-bar assertions passed. Measured — AX
+  reports `windows == 0`; `CGWindowListCopyWindowInfo` shows only menu-bar strips;
+  SwiftUI's own `_TtC7SwiftUI11AppDelegate` carries an ivar
+  `shouldPresentInitialWindowOnLaunch`, i.e. SwiftUI declines to present it under a
+  testmanagerd launch. Fixed in `ios/FerretScanUITestsShared/AppUnderTest.swift`
+  (`makeAppUnderTest()`: launch by built bundle URL on macOS). Read that file
+  before touching this — it carries the full ruled-out list.
+  The two prerequisites this item asked for are now done: (a) the shared
+  activate-then-interact-then-verify helper is `revealAll(in:expecting:)`, moved to
+  `extension XCTestCase` so the macOS-only suite can reach it (it had open-coded a
+  bare `reveal.click()` and duly failed a full-suite run); (b) the
+  poll-for-the-real-post-condition trap is fixed — `app.images` was one instance,
+  and `testSourcePhotoAppearsOnceRevealed` was found passing VACUOUSLY in ~3s
+  because waiting for an element to be ABSENT also succeeds against a blank screen.
+  Current state: both suites now RUN IN CI (`tests-apple.yml`). iOS
+  `FerretScanUITests` is a real gate and passes there. macOS `FerretScanMacUITests`
+  is soft (`continue-on-error`) and is **17 passed / 1 failed** on the runner, versus
+  19/19 locally across six full runs.
+  The hosted-runner question is ANSWERED and the pessimistic assumption was wrong: a
+  GitHub macOS runner CAN run macOS XCUITest, with no Automation Mode prompt and no
+  authorization error — `sudo DevToolsSecurity -enable` in the lane suffices.
+  The one remaining CI failure is worth chasing properly:
+  `PhotoFlowParityTests/testAIControlFollowsTheRevealState` fails at
+  `reachPhotoResults` in both CI runs so far. It is NOT a timeout — raising the wait
+  to 45s plus a re-activating retry left it failing at ~80s. It is the alphabetically
+  FIRST test in the suite, i.e. the run's cold first app launch, and it is green
+  locally. Untested hypothesis: the one-time notification-permission prompt
+  (`FerretScanMacApp.init` → `NotificationManager.requestPermission`) steals focus on
+  a fresh container's first launch. Do not add more retries to hide it.
+  Still open before macOS can gate:
+  - that first-launch failure above.
+  - LOCALLY (not in CI) the suite still needs `sudo DevToolsSecurity -enable` plus an
+    Automation Mode grant and an unlocked idle screen — `make -f Makefile.macos
+    test-ui`. It also fails outright with LAError -4 "System authentication is
+    running" whenever another LocalAuthentication session owns the UI, which is
+    environmental and not a product or test fault.
+  - the iOS walkthrough harness depends on a scannable source; it now SKIPS with a
+    reason instead of failing, but a CI gate wants a seeded fixture rather than a
+    skip, which is the committed-golden-fixture item elsewhere in this file.
+  - decide whether the walkthrough/review harnesses belong in a gate at all: they
+    are exploratory by design and assert only that each step went somewhere.
 - **Demo build for screen sharing (macOS)** — the window carries
   `NSWindow.sharingType = .none`, so it is invisible to screen recording and to
   Zoom/Slack sharing. That is the point: it keeps a window full of revealed

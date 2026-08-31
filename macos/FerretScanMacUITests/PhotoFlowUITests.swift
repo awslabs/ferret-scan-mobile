@@ -12,14 +12,31 @@ import FoundationModels
 /// both silently disappeared while every unit test still passed. Each test
 /// attaches a screenshot of the window so a regression is visible, not just red.
 ///
-/// STATUS — read before treating a red run as a product failure. Every test here
-/// passes individually and each was mutation-verified (revert the fix, watch it
-/// fail). Run as a WHOLE SUITE on a developer machine they are FLAKY: repeated
-/// launch/terminate cycles of the same bundle id, AX snapshots going stale, and
-/// clicks not landing when focus moves. A different two or three fail each run.
-/// They are therefore a LOCAL DIAGNOSTIC TOOL, not a gate — `tests-apple.yml`
-/// runs the unit suites only, and the UI suites wait on the CI TCC work
-/// (docs/macos-design.md P5) plus a robustness pass (docs/backlog.md).
+/// STATUS — 2026-08-28: this suite now runs as a whole suite. Four consecutive full
+/// macOS runs came in 19/19; a fifth had ONE failure
+/// (`testResultsListOffersAIOnceRevealed`), which was a real robustness bug in the test
+/// and is fixed — it open-coded a single `reveal.click()` instead of using the retrying
+/// `revealAll(in:expecting:)`, so it no-opped whenever focus moved. The parity test
+/// asserting the SAME rule passed in that run, which is how the product was cleared.
+/// The parity tests are also 4/4 on iOS.
+///
+/// These were each mutation-verified when written (revert the fix, watch it fail) — but
+/// treat that claim with care: `testSourcePhotoAppearsOnceRevealed` was found PASSING
+/// VACUOUSLY in ~3s, because waiting for an element to be ABSENT also succeeds against a
+/// blank screen. It now asserts a positive precondition first and takes ~20s. If you add
+/// a test whose assertion is an absence, give it a positive anchor too.
+///
+/// The header here used to say the suite was inherently FLAKY — "a different two or
+/// three fail each run" — and told you to discount a red run. That was almost certainly
+/// this bug, not flakiness: on macOS, `XCUIApplication()` launched the app with NO WINDOW
+/// at all, so every window assertion burned its full timeout while menu-bar assertions
+/// passed. Launching from the built bundle URL fixed it; see AppUnderTest.swift for the
+/// measurements and the ruled-out list. Green runs are not proof of zero flakiness,
+/// so re-run an isolated failure before calling it a product fault — but a whole-suite
+/// red run is now worth investigating rather than excusing.
+///
+/// Still NOT a CI gate: `tests-apple.yml` runs the unit suites only, and wiring the UI
+/// suites in remains open (docs/macos-design.md P5 CI TCC work).
 final class PhotoFlowUITests: XCTestCase {
 
     override func setUp() {
@@ -29,9 +46,17 @@ final class PhotoFlowUITests: XCTestCase {
 
     /// Launch with the seeded photo results (the system photo picker is
     /// out-of-process and can't be driven), landing on the Photos section.
+    ///
+    /// `-reportEverything` is required for the same reason as in
+    /// `FerretParityUITestCase.launchSeededPhotos`: the sensitivity default is derived
+    /// from the container's history, so without it these tests see findings on a
+    /// lived-in container and none on a fresh one.
+    ///
+    /// `makeAppUnderTest()` rather than `XCUIApplication()` — on macOS the latter
+    /// launches an app with no window at all. See AppUnderTest.swift.
     private func launch(_ extraArgs: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-seedPhotos"] + extraArgs
+        let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-seedPhotos", "-reportEverything"] + extraArgs
         app.launch()
         app.activate()   // see FerretParityUITestCase: reveals require an active app
         return app
@@ -122,6 +147,17 @@ final class PhotoFlowUITests: XCTestCase {
     /// The complement: once revealed, the photo is shown (the placeholder is gone).
     func testSourcePhotoAppearsOnceRevealed() {
         let app = launch(["-openFirstPhoto", "-revealPhotos"])
+
+        // POSITIVE PRECONDITION, FIRST. Everything below only waits for `PhotoHidden` to
+        // be ABSENT — and absence is equally what you get when the detail never opened,
+        // or when there is nothing on screen at all. So on its own this test passes in
+        // milliseconds against an empty app. It did exactly that: a ~3s "pass" all the
+        // while the macOS app was launching with no window (see AppUnderTest.swift),
+        // which is how it stayed green through a run where every other test failed.
+        XCTAssertTrue(app.descendants(matching: .any)["PhotoDetail"].waitForExistence(timeout: 20),
+                      "the photo detail never opened, so the placeholder check below "
+                      + "would pass vacuously")
+
         let hidden = app.descendants(matching: .any)["PhotoHidden"]
 
         // Poll for the placeholder to CLEAR. The previous version waited on
@@ -144,11 +180,12 @@ final class PhotoFlowUITests: XCTestCase {
     /// scan-wide control.
     func testResultsListOffersAIOnceRevealed() {
         let app = launch(["-aiStub"])
-        let reveal = app.buttons["Reveal"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 20))
-        reveal.click()
-        let ai = app.descendants(matching: .any)["AIDoubleCheck"]
-        XCTAssertTrue(ai.waitForExistence(timeout: 20),
+        // `revealAll` and not a bare `reveal.click()`: the app discards a reveal that
+        // resolves while it is inactive, so a single click silently no-ops whenever focus
+        // moves — indistinguishable from the rule being broken. This test failed a
+        // full-suite run for exactly that reason while its parity sibling, which does use
+        // the retry, passed in the same run.
+        XCTAssertTrue(revealAll(in: app, expecting: "AIDoubleCheck"),
                       "revealing from the list must expose the real AI double-check control")
         attachWindow(app, "12_list_ai_available")
     }
@@ -157,12 +194,10 @@ final class PhotoFlowUITests: XCTestCase {
     func testResultsListExplainsUnavailableAI() {
         let app = launch(["-aiStubUnavailable"])
         // The AI area is reveal-gated, so reveal before asserting on it — the
-        // explanation replaces the control, it does not bypass the gate.
-        let reveal = app.buttons["Reveal"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 30), "Reveal control missing")
-        reveal.click()
-        let note = app.descendants(matching: .any)["AIUnavailable"]
-        XCTAssertTrue(note.waitForExistence(timeout: 30),
+        // explanation replaces the control, it does not bypass the gate. Same retry
+        // reasoning as testResultsListOffersAIOnceRevealed: this had the identical
+        // single-click fragility and was passing only by luck.
+        XCTAssertTrue(revealAll(in: app, expecting: "AIUnavailable"),
                       "an unavailable capability must be explained where the control would be")
         attachWindow(app, "13_list_ai_unavailable")
     }
@@ -173,7 +208,7 @@ final class PhotoFlowUITests: XCTestCase {
     /// SECOND scanner instance, so a scan started there was invisible in the Photos
     /// section. The tile must select the section, in-window.
     func testHomePhotosTileSelectsTheSectionInsteadOfPresentingAModal() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         // -forceLaunchPad: the tiles are first-run onboarding on macOS and hide once
         // history exists, so force them rather than depending on the machine's
         // history (and without touching it).
@@ -202,7 +237,7 @@ final class PhotoFlowUITests: XCTestCase {
     /// where the sidebar says "Files", and Cmd3 jumped to Insights, skipping the
     /// third sidebar row.
     func testViewMenuMirrorsTheSidebarSections() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         app.activate()
 
@@ -221,7 +256,7 @@ final class PhotoFlowUITests: XCTestCase {
 
     /// Cmd3 must select Photos — the shortcut that did not exist before.
     func testCommandThreeSelectsPhotos() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         app.activate()
         // Land somewhere else first so the switch is observable.
@@ -238,7 +273,7 @@ final class PhotoFlowUITests: XCTestCase {
     /// section, making it an exact duplicate of View ▸ Photos ⌘3 while promising a
     /// panel it never showed.
     func testScanPhotosCommandOpensAnImageChooser() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         app.activate()
         // Retry the shortcut: a single typeKey is occasionally swallowed (focus moves

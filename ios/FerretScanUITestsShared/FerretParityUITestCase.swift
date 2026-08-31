@@ -34,13 +34,23 @@ class FerretParityUITestCase: XCTestCase {
 
     /// Launch with the seeded photo results.
     ///
+    /// `-reportEverything` decouples these tests from the CONTAINER'S HISTORY. The
+    /// sensitivity default is not a constant: `ScanSettings.init` resolves it from
+    /// stored state, and a container that has ever completed a scan (it has a
+    /// `lastScanDate`) migrates to `.everything`, while a genuinely fresh one gets
+    /// `.highOnly`. The seeded photo findings are mostly MEDIUM/LOW and the seed path
+    /// really does filter them (`scanner.configure(…, sensitivity:)`), so without this
+    /// flag the suite reports findings on a developer's lived-in container and NOTHING
+    /// on a fresh one — green here, red on a clean checkout, for reasons no failure
+    /// message would explain.
+    ///
     /// Deliberately NOT passing `-centerWindow`: it repositions the window shortly
     /// after launch, which destabilises the automation session under full-suite
     /// load (tests that pass individually then fail in the suite). It exists for
     /// manual screenshot work, not for the test path.
     func launchSeededPhotos(_ extraArgs: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-seedPhotos"] + extraArgs
+        let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-seedPhotos", "-reportEverything"] + extraArgs
         app.launch()
         // The app MUST be frontmost: `ensureRevealed` deliberately discards a reveal
         // that resolves while the scene is inactive (so a backgrounded app never
@@ -54,6 +64,13 @@ class FerretParityUITestCase: XCTestCase {
     /// Reach the photo RESULTS list, absorbing the one justified divergence: iOS
     /// auto-presents the photo Dashboard when a scan completes, macOS deliberately
     /// does not (it lands on the results, like the file scan does).
+    /// The waits are long and it RE-ACTIVATES before giving up, because a flat 30s was
+    /// not enough on a CI runner: the first launch there also pays a cold seeded scan,
+    /// and `testAIControlFollowsTheRevealState` failed on GitHub's macOS runner at
+    /// exactly this line while 17 sibling tests — several calling this same helper —
+    /// passed in the same run. A timeout that depends on machine speed is a flaky gate,
+    /// and the failure message ("photo results should be reachable") reads like a broken
+    /// photo flow, so it is worth being generous here rather than debugging it again.
     @discardableResult
     func reachPhotoResults(_ app: XCUIApplication) -> Bool {
         #if os(iOS)
@@ -62,11 +79,21 @@ class FerretParityUITestCase: XCTestCase {
             app.buttons["Done"].firstMatch.tap()
         }
         #endif
+        if app.buttons["Reveal"].waitForExistence(timeout: 45) { return true }
+        // One retry, re-activating first: the same lost-focus no-op `revealAll` guards
+        // against also hides the control this waits for.
+        app.activate()
         return app.buttons["Reveal"].waitForExistence(timeout: 30)
     }
 }
 
-extension FerretParityUITestCase {
+// On XCTestCase, NOT on FerretParityUITestCase: the macOS-only suite is a plain
+// XCTestCase, so scoping this to the parity base class put the retry discipline out of
+// its reach and it open-coded a single unguarded `reveal.click()` instead. That is
+// exactly the no-op described below, and it duly failed a full-suite run
+// (testResultsListOffersAIOnceRevealed) while its parity sibling asserting the SAME rule
+// passed in the same run. One implementation, reachable from both.
+extension XCTestCase {
     /// Click/tap Reveal All and wait for it to actually take effect.
     ///
     /// Retries because the product deliberately DISCARDS a reveal that resolves
