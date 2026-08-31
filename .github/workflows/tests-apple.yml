@@ -164,19 +164,23 @@ jobs:
           # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
           # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
           # (step below) sufficed. The one failure was a 30s timeout in
-          # `reachPhotoResults`. KNOWN, STILL FAILING, one test:
-          # PhotoFlowParityTests/testAIControlFollowsTheRevealState. Three CI runs so
-          # far, 17 passed / 1 failed each time, always the ALPHABETICALLY FIRST test
-          # (i.e. the run's cold first app launch). Both waits (45s + a 30s retry with
-          # re-activation) expire at ~80s and it is green locally 19/19.
-          # Notification-permission prompt was RULED OUT as the sole cause — a guard was
-          # added and the failure persisted identically. `reachPhotoResults` now prints
-          # the accessibility tree when it fails, so the next CI run will name the state
-          # rather than just "photo results should be reachable"; treat that dump as the
-          # next diagnostic step.
-          # Promote to soft_fail: false once genuinely green. Do NOT add more retries or
-          # skip the test to hide this — a soft lane must not become permanently red,
-          # but hiding a real defect is worse.
+          # `reachPhotoResults`. ROOT-CAUSED AND FIXED 2026-08-31 — and it was a real
+          # product-side PARITY bug, not test flake. `-reportEverything` was applied in
+          # `RootTabView.onAppear` (iOS) ONLY, so on macOS the flag was a silent no-op and
+          # the reported band came from whatever the container happened to hold:
+          # `ScanSettings.init` derives the default from stored state, so a container with a
+          # `lastScanDate` migrates to `.everything` while a virgin one gets `.highOnly`.
+          # On CI the FIRST test therefore met a fresh container, had its seeded MEDIUM/LOW
+          # findings filtered away — the AX dump read "No high-risk findings, Read text from
+          # 2 photos" — and found no Reveal control. Every later test passed because that
+          # first scan had written `lastScanDate`. Hence exactly one failure, always the
+          # alphabetically first test, and green on any developer's lived-in machine.
+          # Fixed by applying the flag in `MacRootView.onLaunch` too, mutation-verified
+          # against a cleared container (fails without it, passes with it), and pinned by
+          # `testReportEverythingIsHonouredOnBothShells` so the next one-shell-only launch
+          # hook fails loudly. Local suite is now 20/20.
+          # Promote to soft_fail: false once this is green on CI for a few runs. Do NOT
+          # paper a future failure over with retries or a skip.
 
     steps:
       - name: Checkout
@@ -299,12 +303,18 @@ jobs:
             -only-testing:"${{ matrix.only_testing }}" \
             -resultBundlePath TestResults.xcresult \
             test 2>&1 | tee xcodebuild-test.log | \
-            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:" || true
+            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:|^###" || true
           # `tee` through a pipeline hides xcodebuild's status, so read the log
           # instead of trusting the exit code of the last command in the pipe.
           if ! grep -q "TEST SUCCEEDED" xcodebuild-test.log; then
             echo "::error::xcodebuild reported failure for ${{ matrix.only_testing }}"
             grep -E " error: |XCTAssert.* failed|Test Case .* failed" xcodebuild-test.log | head -40
+            # Diagnostics a test printed on its failure path (e.g. reachPhotoResults
+            # dumping the accessibility tree). These are `###`-prefixed and the filter
+            # above used to swallow them, so a CI failure arrived with no evidence at
+            # all — three runs were spent guessing before this was noticed.
+            echo "--- test diagnostics (### lines) ---"
+            grep -E "^###" xcodebuild-test.log | head -60 || echo "(none)"
             exit 1
           fi
 
