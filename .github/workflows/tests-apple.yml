@@ -164,17 +164,19 @@ jobs:
           # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
           # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
           # (step below) sufficed. The one failure was a 30s timeout in
-          # `reachPhotoResults`. Root cause identified 2026-08-30: on a fresh runner
-          # container, `NotificationManager.requestPermission()` in `FerretScanMacApp.init`
-          # opened a permission prompt on first launch and stole focus from the seeded
-          # scan — which is why only the alphabetically FIRST test failed and 17 later
-          # siblings passed. The permission request is now suppressed when the app is
-          # running under XCUITest (`XCTestConfigurationFilePath` in the environment),
-          # DEBUG-only, so a human user is unaffected. Same guard added on iOS.
-          # Promote to soft_fail: false once it has strung together several green runs.
-          # If a NEW failure appears here, chase the cause the same way — do NOT paper
-          # over it with retries, since that turns a soft lane into a permanently-red
-          # one everyone learns to ignore.
+          # `reachPhotoResults`. KNOWN, STILL FAILING, one test:
+          # PhotoFlowParityTests/testAIControlFollowsTheRevealState. Three CI runs so
+          # far, 17 passed / 1 failed each time, always the ALPHABETICALLY FIRST test
+          # (i.e. the run's cold first app launch). Both waits (45s + a 30s retry with
+          # re-activation) expire at ~80s and it is green locally 19/19.
+          # Notification-permission prompt was RULED OUT as the sole cause — a guard was
+          # added and the failure persisted identically. `reachPhotoResults` now prints
+          # the accessibility tree when it fails, so the next CI run will name the state
+          # rather than just "photo results should be reachable"; treat that dump as the
+          # next diagnostic step.
+          # Promote to soft_fail: false once genuinely green. Do NOT add more retries or
+          # skip the test to hide this — a soft lane must not become permanently red,
+          # but hiding a real defect is worse.
 
     steps:
       - name: Checkout
