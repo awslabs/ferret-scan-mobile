@@ -238,7 +238,6 @@ fun HomeLandingScreen(
     onLoadSample: (() -> Unit)? = null,   // debug-only sample data; null in release
 ) {
     val hasHistory = HomeLandingData.hasHistory(records)
-    val latest = remember(records) { HomeLandingData.latest(records) }
     val activeBands = remember(records, sensitivity) {
         HomeLandingData.activeBands(records, sensitivity)
     }

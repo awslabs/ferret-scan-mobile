@@ -37,7 +37,7 @@ repos:
       - id: ash-simple-scan
 
   - repo: https://github.com/awslabs/ferret-scan
-    rev: v2.3.2
+    rev: v2.4.3
     hooks:
       - id: ferret-scan
         name: Ferret Scan Security Check
@@ -50,8 +50,6 @@ repos:
             "CLOUD_RESOURCES,EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,OTP,SECRETS,SOCIAL_MEDIA",
             "--disable-ip-types",
             "trademark,copyright,trade_secret",
-            "--config",
-            ".devsecops/ferret-scan.yaml",
           ]
         files: '\.(go|java|json|kt|kts|md|py|sh|sql|swift|txt|xml|yaml|yml)$'
         exclude: '(^\.git/|\.ash/|\.cache/|\.devsecops/|\.dsr/|\.idea/|\.kiro/|\.venv/|\.virtualenv/|__pycache__/|\.pytest_cache/|\.mypy_cache/|\.ruff_cache/|\.tox/|\.terraform/|\.next/|\.nuxt/|\.svelte-kit/|\.turbo/|\.docusaurus/|_build/|site/|bin/|cdk\.out/|dist/|node_modules/|\.pnpm-store/|\.yarn/|bower_components/|\.vscode/|out/|\.output/|\.nyc_output/|test-results/|reports/|tmp/|temp/|logs/|setup\.sh|vendor/|Pods/|venv/|test_|_test\.|Tests?\.swift$|Test\.kt$|Tests\.kt$|scripts/seed-sim-testdata\.sh$|^tools/|^CODE_OF_CONDUCT\.md$|^ferret\.yaml$|^docs/backlog\.md$|ios/FerretScan/Platform/LaunchOptions\.swift$|^README\.md$|\.DS_Store$|Thumbs\.db$|.*\.pyc$|.*\.pyo$|.*\.swp$|.*\.swo$|.*\.log$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|poetry\.lock$|Pipfile\.lock$|Gemfile\.lock$|\.terraform\.lock\.hcl$|terraform\.tfstate$|cdk\.context\.json$)'
