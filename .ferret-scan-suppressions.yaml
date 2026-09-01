@@ -2288,45 +2288,6 @@ rules:
         finding_type: API_KEY_OR_SECRET
         line_number: "543"
         match_text_hash: 88afccc4066a767e
-    - id: SUP-00000178
-      hash: fab55a3bbfb2ac9f045fecf90cba7d23acfb90588d78376c7820075fd7d62b94 # pragma: allowlist secret
-      reason: 'False positive on an identifier, not a value: `val session = InsightsMath.latestSession(records)` holds a scan-session summary derived from local history. The detector matches the variable NAME.'
-      enabled: true
-      created_at: 2026-09-01T11:47:22.090902-04:00
-      last_seen_at: 2026-09-01T11:47:22.090902-04:00
-      metadata:
-        confidence: "100.00"
-        context_hash: 831fa35581f309c8
-        filename: HomeLandingScreen.kt
-        finding_type: API_KEY_OR_SECRET
-        line_number: "75"
-        match_text_hash: 90cf12e2dabbfd45
-    - id: SUP-00000179
-      hash: 013e51c8a13df947f6ba02c84ce2225363deb94f3546f1b038071d7637be0e75 # pragma: allowlist secret
-      reason: 'False positive on an identifier, not a value: `val latestSession = remember { ... }` is a Compose state holder for the latest scan summary. The detector matches the variable NAME.'
-      enabled: true
-      created_at: 2026-09-01T11:47:22.090902-04:00
-      last_seen_at: 2026-09-01T11:47:22.090902-04:00
-      metadata:
-        confidence: "78.00"
-        context_hash: 89ec91d5bab45dcd
-        filename: HomeLandingScreen.kt
-        finding_type: API_KEY_OR_SECRET
-        line_number: "245"
-        match_text_hash: 08794517fffc3072
-    - id: SUP-00000180
-      hash: 7c424b2287f20d9918a8c3e2bc9713bc3703fdfafc1aa572130472cd79c347c1 # pragma: allowlist secret
-      reason: 'False positive on an identifier, not a value: `val session = UUID.randomUUID().toString()` mints a fresh random id grouping one device scan''s per-location records. A random UUID is not a credential.'
-      enabled: true
-      created_at: 2026-09-01T11:47:22.366681-04:00
-      last_seen_at: 2026-09-01T11:47:22.366681-04:00
-      metadata:
-        confidence: "100.00"
-        context_hash: 831fa35581f309c8
-        filename: ScanViewModel.kt
-        finding_type: API_KEY_OR_SECRET
-        line_number: "1685"
-        match_text_hash: bb6ded797b91b132
     - id: SUP-00000181
       hash: 1d9c5e2a06521fcff0632f852043b785f8e77b9976d3593e159ea3ec1a9dd05a # pragma: allowlist secret
       reason: 'False positive on an identifier, not a value: `val token = ++counter` is a monotonic int used to prove the app owns the clipboard entry it later clears.'
@@ -2366,3 +2327,42 @@ rules:
         finding_type: API_KEY_OR_SECRET
         line_number: "853"
         match_text_hash: 29b19dc2df39f8ab
+    - id: SUP-00000184
+      hash: 894c2bf561c158073f2d134bc03b7940cabbfeeb879f8ae3fbc037392873b216 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val session = InsightsMath.latestSession(records)` holds a scan-session summary derived from local history. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T13:17:08.409312-04:00
+      last_seen_at: 2026-09-01T13:17:08.409312-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 831fa35581f309c8
+        filename: HomeLandingScreen.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "68"
+        match_text_hash: 90cf12e2dabbfd45
+    - id: SUP-00000185
+      hash: 2d1595496b043ef03c4c0035e3f92df8645ba58d49c2ff9456c7f22e6e9fd4ff # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val latestSession = remember { ... }` is a Compose state holder for the latest scan summary. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T13:17:08.409312-04:00
+      last_seen_at: 2026-09-01T13:17:08.409312-04:00
+      metadata:
+        confidence: "78.00"
+        context_hash: 89ec91d5bab45dcd
+        filename: HomeLandingScreen.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "237"
+        match_text_hash: 08794517fffc3072
+    - id: SUP-00000186
+      hash: 4a3ecd55e2816774874423e89dcc96be73d242c005f33094d6dc02813ea70302 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val session = UUID.randomUUID().toString()` mints a fresh random id grouping one device scan''s per-location records. A random UUID is not a credential.'
+      enabled: true
+      created_at: 2026-09-01T13:17:08.704741-04:00
+      last_seen_at: 2026-09-01T13:17:08.704741-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 831fa35581f309c8
+        filename: ScanViewModel.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "1675"
+        match_text_hash: bb6ded797b91b132
