@@ -5,7 +5,7 @@ rules:
       reason: Documented placeholder values plus the public AWS open-source code-of-conduct address.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "100.00"
         context_hash: 44d7121cb24e2a79
@@ -18,7 +18,7 @@ rules:
       reason: Documented placeholder values plus the public AWS open-source code-of-conduct address.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "81.00"
         context_hash: 2f3aea99b921875a
@@ -31,7 +31,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: 1a1d5a0d4ec2d365
@@ -57,7 +57,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "25.00"
         context_hash: 3644342319c0f604
@@ -70,7 +70,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: aa6f9f296d77445c
@@ -239,7 +239,7 @@ rules:
       reason: Verifier prompt text listing example placeholder values so the model can classify test-vs-real.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "1.00"
         context_hash: 085a20545c1bdc70
@@ -252,7 +252,7 @@ rules:
       reason: Verifier prompt text listing example placeholder values so the model can classify test-vs-real.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "15.00"
         context_hash: 722c80498ab5c5cd
@@ -265,7 +265,7 @@ rules:
       reason: Verifier prompt text listing example placeholder values so the model can classify test-vs-real.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "69.00"
         context_hash: 831839bbe036569c
@@ -317,7 +317,7 @@ rules:
       reason: 'Reviewed: synthetic or example value in app source, not a real secret.'
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: 7422fcea64b3d128
@@ -330,7 +330,7 @@ rules:
       reason: Simulator/demo seed data shipped so the app has detectable content. AWS-reserved documentation example keys and standard test card values, never real credentials.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "71.00"
         context_hash: 4c619df86eee9588
@@ -343,7 +343,7 @@ rules:
       reason: Simulator/demo seed data shipped so the app has detectable content. AWS-reserved documentation example keys and standard test card values, never real credentials.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "69.00"
         context_hash: 49240dabe3a9cb63
@@ -356,7 +356,7 @@ rules:
       reason: Simulator/demo seed data shipped so the app has detectable content. AWS-reserved documentation example keys and standard test card values, never real credentials.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "69.00"
         context_hash: 09f47bc700e9db9a
@@ -382,7 +382,7 @@ rules:
       reason: 'Reviewed: synthetic or example value in app source, not a real secret.'
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: a059b84f18dd1c25
@@ -395,7 +395,7 @@ rules:
       reason: 'TelemetryDeck USER_SALT: a hashing salt, committed by design and never transmitted. Documented in-file and must not change after launch.'
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "95.00"
         context_hash: 52d82e78db294b67
@@ -421,7 +421,7 @@ rules:
       reason: Dependency version string misread as a date.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: 5ef269c654d7d9d3
@@ -434,7 +434,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "65.00"
         context_hash: bbb6b1ee9faf3f00
@@ -577,7 +577,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "5.00"
         context_hash: 3ccf96bbeaa108bb
@@ -590,7 +590,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: a42ea9eca3716c0a
@@ -603,7 +603,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: d98c6eff9e74f3ae
@@ -616,7 +616,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: f78ee32b612d5342
@@ -629,7 +629,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 383e33d398a58109
@@ -642,7 +642,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "60.00"
         context_hash: d8485b20ea5c68ed
@@ -655,7 +655,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: fe6c4af8c0ba88b5
@@ -668,7 +668,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 1e98b9569f6775f2
@@ -681,7 +681,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 8a89fa3c0120e7e3
@@ -694,7 +694,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: b23f90ace1b747b8
@@ -707,7 +707,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 1075b1d3d7af48e1
@@ -720,7 +720,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 60bcca16f5af1d98
@@ -733,7 +733,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 2c09be493958d61e
@@ -746,7 +746,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 1db7c20b24c4108e
@@ -759,7 +759,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: c76bfdcec4d9913b
@@ -772,7 +772,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: e9b82428fd92922d
@@ -785,7 +785,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 0e493fae135f2864
@@ -798,7 +798,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "65.00"
         context_hash: 505f0b159ef29cde
@@ -811,7 +811,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "65.00"
         context_hash: ddf3d3284688e38a
@@ -824,7 +824,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "60.00"
         context_hash: 799022fdecbc617a
@@ -837,7 +837,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 328de0695e694d0e
@@ -850,7 +850,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "50.00"
         context_hash: 00f6769bd55200ef
@@ -863,7 +863,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "100.00"
         context_hash: 759c3d27fb02e022
@@ -876,7 +876,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "15.00"
         context_hash: b0fcc363ec13fe20
@@ -889,7 +889,7 @@ rules:
       reason: Documentation example value, not a real identifier.
       enabled: true
       created_at: 2026-08-13T23:24:17.671586-04:00
-      last_seen_at: 2026-08-13T23:37:37.35815-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
       metadata:
         confidence: "15.00"
         context_hash: fe028c4d9dd35719
@@ -1105,3 +1105,1264 @@ rules:
         finding_type: API_KEY_OR_SECRET
         line_number: "258"
         match_text_hash: de859a265273a390
+    - id: SUP-00000087
+      hash: 8c7fc26f374d434253a532d49da6d1f25fc4aab61f3f065e2ec99b6f72e45145 # pragma: allowlist secret
+      reason: Calendar dates in comments (security-review dates, a suppression `expiration:`) misread as a date of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 0d27ffb3f810a34c
+        filename: .ash.yaml
+        finding_type: DATE_OF_BIRTH
+        line_number: "10"
+        match_text_hash: aeab91871bf04623
+    - id: SUP-00000088
+      hash: fafe17f1284ed9ce5d92ca8f0cc642c762816cdd178312a6ff4ce536eadd2082 # pragma: allowlist secret
+      reason: Calendar dates in comments (security-review dates, a suppression `expiration:`) misread as a date of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 267ef82b9f270177
+        filename: .ash.yaml
+        finding_type: DATE_OF_BIRTH
+        line_number: "10"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000089
+      hash: f0773c43e0609a5d2a9843df48c18b0937bd1fbc21e7740438a5b7778def619b # pragma: allowlist secret
+      reason: Calendar dates in comments (security-review dates, a suppression `expiration:`) misread as a date of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: d69d8c866784d146
+        filename: .ash.yaml
+        finding_type: DATE_OF_BIRTH
+        line_number: "121"
+        match_text_hash: 749763b3c8999e0b
+    - id: SUP-00000090
+      hash: 12918a21fee9a5a2a1037c3e0e4bb9e9046e536974e89222f2796fb5819c22ea # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "45"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000091
+      hash: ce8d0b3b98206bcb04a763bb484412d1cec81a36d9ece8c6f79625133aca96c3 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "48"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000092
+      hash: c005cb247f89b7af53f25eb1b6cc145d0b15ced57fd6c8bb0629f9c1538e727c # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "51"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000093
+      hash: d7647abeb174d08f2556c78d9a257845688172e09bf791f96935a877ba33f825 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "54"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000094
+      hash: 30151d83f07061f4f0919c35268efa0302b61b8ff66a5d105af595e499d4ac26 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "57"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000095
+      hash: eb42212afd8346d9de535e007f23da07a09f3b9d74de9354a933276107dceb80 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "60"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000096
+      hash: b93224f3be82632e07b66d82e77625fa9a52b646e438e899639e94b23a92e636 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "63"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000097
+      hash: eec590d983731d621a7770ccd8584036cbe898ad3a1d6a2ba0866f0b65285b47 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "66"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000098
+      hash: 891a2a2cc546193df41c317d99d97841035355790b5d06551f866b3b6f0c292a # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, non-functional by design. Here it appears inside suppression `reason:` strings that exist to explain that very fact.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: d46b1dcc0340b709
+        filename: .ash.yaml
+        finding_type: AWS_ACCESS_KEY
+        line_number: "69"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000099
+      hash: 91fd6d0a57ea2e50bea91bd7f2565128173b15bf414305ce99c9875d5c3a04de # pragma: allowlist secret
+      reason: The scanner's own configuration matching its own detection patterns - these lines ARE the trade-secret regexes and their doc comments.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "95.00"
+        context_hash: fa8de8d749420c0c
+        filename: ferret-scan.yaml
+        finding_type: INTELLECTUAL_PROPERTY
+        line_number: "181"
+        match_text_hash: 3411728970cd6020
+    - id: SUP-00000100
+      hash: 59da87c0850272e20561a05ee12da86e429f0315d371406748c4d3eb0790aceb # pragma: allowlist secret
+      reason: The scanner's own configuration matching its own detection patterns - these lines ARE the trade-secret regexes and their doc comments.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "55.00"
+        context_hash: 7dde4f6177324779
+        filename: ferret-scan.yaml
+        finding_type: INTELLECTUAL_PROPERTY
+        line_number: "407"
+        match_text_hash: 210995591bc96335
+    - id: SUP-00000101
+      hash: 8cc6f8f813928ca17979d75c27fb91f1158d1ff51e1fbbe1c79e10c4d2e1dab3 # pragma: allowlist secret
+      reason: The scanner's own configuration matching its own detection patterns - these lines ARE the trade-secret regexes and their doc comments.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "52.00"
+        context_hash: 56a87ad791910dcf
+        filename: ferret-scan.yaml
+        finding_type: INTELLECTUAL_PROPERTY
+        line_number: "881"
+        match_text_hash: 55594b7c3bc50229
+    - id: SUP-00000102
+      hash: c6942dca1f4526b834c506584e798919b88635c06ad69003c408b42ff83cf138 # pragma: allowlist secret
+      reason: The public AWS open-source code-of-conduct mailbox, published for exactly this purpose.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: aafa2ba4738f200a
+        filename: CODE_OF_CONDUCT.md
+        finding_type: BUSINESS
+        line_number: "4"
+        match_text_hash: e12eee6b049d7d18
+    - id: SUP-00000103
+      hash: 65261fe8ae3aa5e876b6c89cd02592b79dcdc366e6854526f3eec22dbafaa18a # pragma: allowlist secret
+      reason: Semgrep registry rule ids (`p/swift`, `p/kotlin`, `p/golang`) in a tooling table, misread as a person's name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "67.00"
+        context_hash: 99deb802c9b0165b
+        filename: README.md
+        finding_type: PERSON_NAME
+        line_number: "209"
+        match_text_hash: 1626b7fa9590567e
+    - id: SUP-00000104
+      hash: 5ba4064d6b1005dd19a2d366baef9af28a3b8cc35cf3c50392076786d95b86e1 # pragma: allowlist secret
+      reason: 'Synthetic fixture in a log-leak regression test: the test asserts these values never reach a log, so the values must be present to test it.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: 571b391d986c5d35
+        filename: EngineLogExposureTest.kt
+        finding_type: BUSINESS
+        line_number: "46"
+        match_text_hash: 02abd2cec48c506c
+    - id: SUP-00000105
+      hash: 9b75cb3def17c43a6b8785ae0616ecf7645d14fd1b1f7288cf720118df316072 # pragma: allowlist secret
+      reason: 'Synthetic fixture in a log-leak regression test: the test asserts these values never reach a log, so the values must be present to test it.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: da09eecd671e306a
+        filename: EngineLogExposureTest.kt
+        finding_type: SSN
+        line_number: "46"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000106
+      hash: aac3c9adac96261e0f61da55318ed16715dda3f5a4bc4a4dac55a3e3d6f09e85 # pragma: allowlist secret
+      reason: 'Synthetic fixture in a log-leak regression test: the test asserts these values never reach a log, so the values must be present to test it.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: acf16870846d3880
+        filename: EngineLogExposureTest.kt
+        finding_type: SSN
+        line_number: "91"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000107
+      hash: 100bba8776d0e2de330795fe80b20db01943b403b0e603d52c4daa8f3cf65e5d # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: 865148f5565e9474
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "202"
+        match_text_hash: a22be09a11d56fbe
+    - id: SUP-00000108
+      hash: f04a5a713766c68c54fc893d2d087a1315cd3b9221460f067236a4d477bae7a0 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: 8286bc29f1a92524
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "202"
+        match_text_hash: 178965a24b8fd2c6
+    - id: SUP-00000109
+      hash: bdbca2b2070d494c30731dd063072234300c44bd1b2b7ece6f7477fe1cd5d1ed # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: 9f09370bd5e57fb5
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "202"
+        match_text_hash: 1263c8240fe89da0
+    - id: SUP-00000110
+      hash: 942986a78ff00ac32908a566f717903e25425787c4e218db6428116bdaf23d35 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: b28239ff2d7bc618
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: acb50e71c01da0cb
+    - id: SUP-00000111
+      hash: a1ba3d85a864d9f3655336e955e37e2416ecd5406f4c3ce1076608db2b9f4fcd # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: a4f57d8ea8da54c4
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: bdf321680c495a49
+    - id: SUP-00000112
+      hash: 1f715a80ef7412db88ec33927902c53724fb3c1e9673dcedf51ee8a286837eb2 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: d4f5d97abfd150c1
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 18ae1fc05f5fe64b
+    - id: SUP-00000113
+      hash: 43a148bff034b91015413050bb981c679f84ac984f8da4144f7e946564d824c7 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: ff02db2731617101
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: b34232e58c5018d9
+    - id: SUP-00000114
+      hash: 5e864e007a3e338fb344aeb322c7fa77da58a89daece845b7988213cdcb43eb9 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: cbccce3054c5d09a
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 7de6767601931236
+    - id: SUP-00000115
+      hash: bb883c332bfbb92bf65137aebe9d225ff9ac0ae2028c546432f3785dfa4e830f # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: 7e5d0bcb3ba5bb42
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 1866ec5212ce8b6a
+    - id: SUP-00000116
+      hash: f48925db7f2e9f848b8c18188f5311150ae81aa45f9cf2a8a6f55eb741651a14 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: 89401b6f6d591985
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 1866ec5212ce8b6a
+    - id: SUP-00000117
+      hash: 5ff0fe5787f52b2720f75003883ba569f9c61f2049ac51ab182f0a723b94d472 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: d7a34d89686724c7
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 527db3cbdb79523a
+    - id: SUP-00000118
+      hash: af356a6ec7e5b63e14b4a4bd667d4a4202f0807cbf856705e3f3876713739432 # pragma: allowlist secret
+      reason: Prose in the cross-platform spec matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: b4a664551590e70b
+        filename: SPEC.md
+        finding_type: RECOVERY_CODES
+        line_number: "339"
+        match_text_hash: 29ab93484ee39a8e
+    - id: SUP-00000119
+      hash: 3c4959b0fb3513fb4748374ca7eb7ba02b41edffcd1addcd2a575f044deb06bf # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: c7e8e50422dcb43f
+        filename: PhotoScanner.kt
+        finding_type: VIN
+        line_number: "194"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000120
+      hash: 123ff590bcf7a199e46d37beac1bd83273367e3323194873fd1d939a805b3ceb # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: be8d97d1fbbd51b3
+        filename: PhotoScanner.kt
+        finding_type: VIN
+        line_number: "244"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000121
+      hash: 33875f0f4ada8ebe1674a305e4e59be032bc3f9a47383c37aa61b4238333a3bd # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 0ec66eebc1985f09
+        filename: PhotoScanner.kt
+        finding_type: VIN
+        line_number: "406"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000122
+      hash: 6ba40d6876c13faa9cb733ec62a3fb7a628630066d40bb1218532f98cae941e1 # pragma: allowlist secret
+      reason: The app's own UI copy describing the EMAIL check, using the documentation placeholder name@example.com as its example.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "79.00"
+        context_hash: 2ad406fe2b014915
+        filename: ScanModels.kt
+        finding_type: BUSINESS
+        line_number: "443"
+        match_text_hash: 7b17fb0bd173f625
+    - id: SUP-00000123
+      hash: b1f121ddf2d4a9fe04e859b9fed650bbdae7afc59d4b652240fa9968d6080e6b # pragma: allowlist secret
+      reason: The reminder-interval literal 7/14/30 (days) in a comment, misread as a date.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 81563c14b07dffbd
+        filename: ScanViewModel.kt
+        finding_type: DATE_OF_BIRTH
+        line_number: "73"
+        match_text_hash: 43786f085933926d
+    - id: SUP-00000124
+      hash: f425b939e3b48cbd1b3d489568ba06d7880415eb9e0dad970b7e9247bcdbbe1a # pragma: allowlist secret
+      reason: The reminder-interval literal 7/14/30 (days) in UI copy and a doc comment, misread as a date.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 36c6e1a921d75242
+        filename: Sheets.kt
+        finding_type: DATE_OF_BIRTH
+        line_number: "418"
+        match_text_hash: 43786f085933926d
+    - id: SUP-00000125
+      hash: 0de98674cc41b0adf407562f0c5e14a8ab15bc39749d45cba5fc5e6c00fdef97 # pragma: allowlist secret
+      reason: The reminder-interval literal 7/14/30 (days) in UI copy and a doc comment, misread as a date.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: b1f348c05ba3a734
+        filename: Sheets.kt
+        finding_type: DATE_OF_BIRTH
+        line_number: "456"
+        match_text_hash: 43786f085933926d
+    - id: SUP-00000126
+      hash: 837b3c23884b788e8c4110918ca07f91966d764013fcdcc8daa60584cfa24331 # pragma: allowlist secret
+      reason: The feature name 'Quick Scan' in UI copy, misread as a person's name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "67.00"
+        context_hash: f50fffcd8bab7fb0
+        filename: Sheets.kt
+        finding_type: PERSON_NAME
+        line_number: "346"
+        match_text_hash: 9c7a7725388547d0
+    - id: SUP-00000127
+      hash: 0e077483ce516ddc9341d645754ab92400b29e4710e723c6045246db61bc9604 # pragma: allowlist secret
+      reason: Prose in a design document matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: 9aefe158a6d6bcac
+        filename: ios-sensitive-data-lifecycle-parity.md
+        finding_type: RECOVERY_CODES
+        line_number: "194"
+        match_text_hash: 9bdb28ca3dafce7b
+    - id: SUP-00000128
+      hash: f9956fee36120410681d4ef7d4dbc9554524c3ff26ca969b8c2d8d00bcab34d7 # pragma: allowlist secret
+      reason: Prose in a design document matching the OTP detector's shape; no such codes present.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "50.00"
+        context_hash: 8d616d5a80d4dc21
+        filename: ios-sensitive-data-lifecycle-parity.md
+        finding_type: RECOVERY_CODES
+        line_number: "194"
+        match_text_hash: 5117aaa6cd0829cd
+    - id: SUP-00000129
+      hash: 5979668be20ec9ff0c197db6132c6d32317401c47a9378c7419fbfee635f22f1 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 129d302944b34fd5
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "11"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000130
+      hash: c4790d5089001487f75e8e084ba85b696ce105e23d3dd5d02af180b55435a73a # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: e09f05f8f8bef1da
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "85"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000131
+      hash: bad0be74f347239b848a4bd125c903afe796de744b4aad093e67ccde8386e6a4 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 0f0401de98942088
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "195"
+        match_text_hash: aeab91871bf04623
+    - id: SUP-00000132
+      hash: 26e97cbb3d6e3580f2b2cd5f800197fd3848bdf802c9c6f225c7f02b8cabd956 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 772cad94de85cacb
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "195"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000133
+      hash: 5d27a7530c5d64de8dc9857edd926ce73ca5ed36d619ea58b8e5d5cdaf0ea414 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 01f0f5512d7785dc
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "293"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000134
+      hash: a6f0420fa3a6f8687fd8c32ddac09e9226be33fdffc816b374cd6ae18c0ff75a # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 28d7315d49fb18e3
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "409"
+        match_text_hash: 0001e2c6358321ea
+    - id: SUP-00000135
+      hash: f21aacbeb1fc9c6df77b2b3c67da7ae79c4a35190212d1b81c5cb08f262e1ba2 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 31e33579e54dc9d8
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "418"
+        match_text_hash: 346f83cfd7b6abc0
+    - id: SUP-00000136
+      hash: 8fd688dd9b859e38a7239a6028805825546dafafb65a2a189a65ce94b72c1e89 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 461b6c2bf485d9f5
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "441"
+        match_text_hash: 8e73856aa74988c0
+    - id: SUP-00000137
+      hash: 9d2a29052118b260f7773f16c687ae1f0307bb7207df4ccda6093e46f2c52e58 # pragma: allowlist secret
+      reason: Merge/release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 10ac1781af2e5ff6
+        filename: backlog.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "450"
+        match_text_hash: 414302dbf5eaf5ea
+    - id: SUP-00000138
+      hash: 8b1d896b69c0c6a2ff629e419cf1da858a41ea5c30de856267e29288c9d3579b # pragma: allowlist secret
+      reason: Documented test-fixture filenames and example.com placeholder addresses in a backlog entry.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "68.00"
+        context_hash: 740eb823d1895c8f
+        filename: backlog.md
+        finding_type: BUSINESS
+        line_number: "439"
+        match_text_hash: a16148a742c8545f
+    - id: SUP-00000139
+      hash: 678eb4e97b6dbbc41cebda01fe32d670d493006e1cacd11a4795208e94938ed7 # pragma: allowlist secret
+      reason: Documented test-fixture filenames and example.com placeholder addresses in a backlog entry.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: 4ddf13fe01a3b7a8
+        filename: backlog.md
+        finding_type: BUSINESS
+        line_number: "453"
+        match_text_hash: 02abd2cec48c506c
+    - id: SUP-00000140
+      hash: 93977b55ea97af21316426e23257e0fff1db06c7849ac8398665a2673e7edb20 # pragma: allowlist secret
+      reason: A test count in prose ('71 unit tests green') matching the street-address shape.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "65.00"
+        context_hash: c662ff887c54d76c
+        filename: backlog.md
+        finding_type: US_STREET_ADDRESS
+        line_number: "95"
+        match_text_hash: 63b0e688c7d536a3
+    - id: SUP-00000141
+      hash: 2861ac8dfd6c0ac22a300c06ccc5aed1d914131c199ee0bd79ee667c89971d31 # pragma: allowlist secret
+      reason: Synthetic SSN inside a documented test-fixture filename (SSN-449-87-4100-...jpg) quoted in a backlog entry.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: cf10cd1ac17f9898
+        filename: backlog.md
+        finding_type: SSN
+        line_number: "439"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000142
+      hash: 2dbcf338ef110ac4591e3fc361f8bc9e4058efe1f3ffeb8c4cab553ecd23bb36 # pragma: allowlist secret
+      reason: Synthetic SSN inside a documented test-fixture filename (SSN-449-87-4100-...jpg) quoted in a backlog entry.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 51ac1c6342b5d0ee
+        filename: backlog.md
+        finding_type: SSN
+        line_number: "453"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000143
+      hash: 3005f09b3ca010894df17e1af167c91e7bb37469d7983569cddc28dd4948e1bb # pragma: allowlist secret
+      reason: Release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: b1cd2a9d91f8f70b
+        filename: macos-design.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "231"
+        match_text_hash: 43786f085933926d
+    - id: SUP-00000144
+      hash: 8637ea0a6b3016485592545437aa488072009ff36087fff3b2be8f442ae82160 # pragma: allowlist secret
+      reason: Release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 4b84c1ad523ee1a1
+        filename: macos-design.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "349"
+        match_text_hash: 43786f085933926d
+    - id: SUP-00000145
+      hash: 2010f092f9b5c8133932f810efe7220979328e44f04dd0172483808e9e77a00a # pragma: allowlist secret
+      reason: Release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 7c9e495bb80a5ae0
+        filename: macos-design.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "535"
+        match_text_hash: 0001e2c6358321ea
+    - id: SUP-00000146
+      hash: 4643f22a5ef1f88c416974e637fa14d55a4626245a42b0e054ef04fe47ed1431 # pragma: allowlist secret
+      reason: Release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: b2bbd2590e6716d7
+        filename: macos-design.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "581"
+        match_text_hash: 0001e2c6358321ea
+    - id: SUP-00000147
+      hash: 1c16cb298d081471818752bea61819678906ea3f94a65b44d4ed49d7b33bb5cf # pragma: allowlist secret
+      reason: Release dates and the 7/14/30 reminder interval in prose, misread as dates of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: dcd260010c36b043
+        filename: macos-design.md
+        finding_type: DATE_OF_BIRTH
+        line_number: "632"
+        match_text_hash: 0001e2c6358321ea
+    - id: SUP-00000148
+      hash: 27c7d47158b5a0cea037c0eb40573b5d98607c91cda403a47ba71a6a8ebd9ba6 # pragma: allowlist secret
+      reason: A test count in prose ('138 tests green') matching the street-address shape.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: 053618fe0c7e506e
+        filename: macos-design.md
+        finding_type: US_STREET_ADDRESS
+        line_number: "635"
+        match_text_hash: b3d5bd434d699510
+    - id: SUP-00000149
+      hash: e2998011ca9a28e54978fff4fd5cab067b778bff4c7b657166683857181c27cb # pragma: allowlist secret
+      reason: 4111 1111 1111 1111 - the standard non-routable test card number, quoted so the verifier prompt can teach the model to classify it as test data.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "15.00"
+        context_hash: e44bf1d5aa19628d
+        filename: FindingVerifier.swift
+        finding_type: VISA
+        line_number: "404"
+        match_text_hash: 9bbef19476623ca5
+    - id: SUP-00000150
+      hash: 78eef1a53f5017ec831b9e8df0d2d2b15ee0d217e55b4ce84bf8203799c4ab03 # pragma: allowlist secret
+      reason: 4111 1111 1111 1111 - the standard non-routable test card number, quoted so the verifier prompt can teach the model to classify it as test data.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "15.00"
+        context_hash: b128ba3b4cbd101c
+        filename: FindingVerifier.swift
+        finding_type: VISA
+        line_number: "404"
+        match_text_hash: 6a7e0e79b018d08c
+    - id: SUP-00000151
+      hash: 354db2482ce4d6d4829a5739f3e50af9901e276993c1c457c328636155981b3e # pragma: allowlist secret
+      reason: 4111 1111 1111 1111 - the standard non-routable test card number, quoted so the verifier prompt can teach the model to classify it as test data.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "1.00"
+        context_hash: 9af85f07c8e96a4f
+        filename: FindingVerifier.swift
+        finding_type: VISA
+        line_number: "549"
+        match_text_hash: 6a7e0e79b018d08c
+    - id: SUP-00000152
+      hash: 18f7b62ba1f2db0de74a3b724534bebde1e466d4d212846ddea62528ca05c879 # pragma: allowlist secret
+      reason: Documentation placeholder address (jordan@example.com) in a doc comment and in verifier prompt text.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T11:47:21.858992-04:00
+      metadata:
+        confidence: "56.00"
+        context_hash: 33b9101e610a1e20
+        filename: FindingVerifier.swift
+        finding_type: BUSINESS
+        line_number: "395"
+        match_text_hash: 8cfbbd129c8030c0
+    - id: SUP-00000153
+      hash: 2d5d255502ac27a7991028fb53ec536dce219452e3199765390b66e9d9972296 # pragma: allowlist secret
+      reason: Documentation placeholder address (jordan@example.com) in a doc comment and in verifier prompt text.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T11:47:21.858992-04:00
+      metadata:
+        confidence: "35.00"
+        context_hash: 57d6d8ba6fc56c27
+        filename: FindingVerifier.swift
+        finding_type: BUSINESS
+        line_number: "549"
+        match_text_hash: 31c5543c1734d25c
+    - id: SUP-00000154
+      hash: b49a89a3600986fef73d1b6516716b08d51c6e97924de9b270b97a3b4b88bf93 # pragma: allowlist secret
+      reason: Verifier prompt text listing example placeholder values so the model can classify test-vs-real, including AWS's published documentation example access-key ID.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T11:47:21.858992-04:00
+      metadata:
+        confidence: "81.00"
+        context_hash: 948f68a1b98fba30
+        filename: FindingVerifier.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "549"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000155
+      hash: b1780acde382df26026a594e9ebae4358752ae85c445eeb0cc3253b086efc57d # pragma: allowlist secret
+      reason: 206-555-0143 - a 555 number reserved for fiction, in simulator OCR seed text.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "62.00"
+        context_hash: 3cd2072320b1a67f
+        filename: PhotoOCRScanner.swift
+        finding_type: PHONE
+        line_number: "894"
+        match_text_hash: 6d629c0855b25e01
+    - id: SUP-00000156
+      hash: 0e24ad0272b882cda2b6d593408170b0359ee405342cd52f766ea91551207189 # pragma: allowlist secret
+      reason: 'Simulator/demo OCR seed text: AWS-reserved documentation example key and standard test card values, never real credentials.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "69.00"
+        context_hash: 71e828eb0f205e7f
+        filename: PhotoOCRScanner.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "893"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000157
+      hash: 79533622fc0de0287852165345e8ff10735465e6d02bc4d44330509acc1ce4cd # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 723c173dcde0cc22
+        filename: PhotoOCRScanner.swift
+        finding_type: VIN
+        line_number: "604"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000158
+      hash: 9456003173fdf1b6985c265034d2f108c586db48931767ee7c38ff3ad04582e5 # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: a8a0a27da232f198
+        filename: PhotoOCRScanner.swift
+        finding_type: VIN
+        line_number: "718"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000159
+      hash: 936489c5d826db2f039aad7f2db57eb9aba8b0c87fa975ed11be626d3596058c # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 2781a3a7cb2c282b
+        filename: PhotoOCRScanner.swift
+        finding_type: VIN
+        line_number: "901"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000160
+      hash: 6e64ae8d51d619bf160d4ce79e5b58dcb4e6b723aec10ea959d0a81f63dbde6d # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: b81a41cd4b1e7e9a
+        filename: PhotoOCRScanner.swift
+        finding_type: VIN
+        line_number: "992"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000161
+      hash: 7456f20df00c096a54a65f883fe53b905657040c61e2fb523bda7ca51fa4f73e # pragma: allowlist secret
+      reason: False positive on the 17-character identifier `scanExtractedText`, which happens to match the VIN shape. It is a function name.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 192bb17fbefb50f0
+        filename: PhotoOCRScanner.swift
+        finding_type: VIN
+        line_number: "1043"
+        match_text_hash: 97a59e7520420382
+    - id: SUP-00000162
+      hash: 4c4d88e8c7409e7d856627d5e2f056afff7e3293f1760e9a9287c29e1da2c5ac # pragma: allowlist secret
+      reason: Synthetic SSN 449-87-4100 in a doc comment illustrating the filename shape the stdout guard suppresses. Never a real number.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 686e9d3f52ab2bbe
+        filename: EngineStdoutGuard.swift
+        finding_type: SSN
+        line_number: "10"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000163
+      hash: 746066efa200bcac174af73a1772200b25920f34f7139f41d46bc84d26f079ca # pragma: allowlist secret
+      reason: Simulator/demo seed data using example.com placeholder addresses so the app has detectable content.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "63.00"
+        context_hash: a64a8a6cf947be94
+        filename: LaunchOptions.swift
+        finding_type: BUSINESS
+        line_number: "135"
+        match_text_hash: 8cfbbd129c8030c0
+    - id: SUP-00000164
+      hash: 4196a9917eac5f65773864c7b99cf7347bbc4e006af724151d66c4b673dc3d5c # pragma: allowlist secret
+      reason: 'Simulator/demo seed data plus the comment explaining it: AWS-reserved documentation example keys, never real credentials.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: f23108e6d38c0aa0
+        filename: LaunchOptions.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "132"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000165
+      hash: 2a13b99c173063c9a4e3f3a485221371a7f815781158a39597a7654386f0214d # pragma: allowlist secret
+      reason: 'Simulator/demo seed data plus the comment explaining it: AWS-reserved documentation example keys, never real credentials.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 0d0a2ab340299931
+        filename: LaunchOptions.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "137"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000166
+      hash: 98c3b3a968ca1c3e48926db49001e620f4f046e99a6d88a4cc5eaadd29c9d42b # pragma: allowlist secret
+      reason: 'Simulator/demo seed data plus the comment explaining it: AWS-reserved documentation example keys, never real credentials.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: fe7ef3b85f9ae5b4
+        filename: LaunchOptions.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "148"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000167
+      hash: 95fd17d3fa9b3064bc15f106f5477ea8f1774b6fd867a713ffede26f4ce3c49a # pragma: allowlist secret
+      reason: The app's own UI copy describing the EMAIL check, using the documentation placeholder name@example.com as its example.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "63.00"
+        context_hash: d18a0a115ccf31b9
+        filename: ScanSettings.swift
+        finding_type: BUSINESS
+        line_number: "353"
+        match_text_hash: 7b17fb0bd173f625
+    - id: SUP-00000168
+      hash: b23e62b968bda6a731c9fa5d8f3712ebed9a881b0263013ac11d66c472138462 # pragma: allowlist secret
+      reason: 'TelemetryDeck USER_SALT: a hashing salt, committed by design and never transmitted. Documented in-file and must not change after launch. Two constants because macOS uses a deliberately separate install-id space.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: d4fdfcad6993684f
+        filename: Telemetry.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "265"
+        match_text_hash: 2728c9aff2f41241
+    - id: SUP-00000169
+      hash: 97124702bea89ba10196899039c038147aeb74b295ffc5eb42fba10e271f8f01 # pragma: allowlist secret
+      reason: 'TelemetryDeck USER_SALT: a hashing salt, committed by design and never transmitted. Documented in-file and must not change after launch. Two constants because macOS uses a deliberately separate install-id space.'
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "60.00"
+        context_hash: d4fdfcad6993684f
+        filename: Telemetry.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "267"
+        match_text_hash: de859a265273a390
+    - id: SUP-00000170
+      hash: 415094bda4b8d26a7843188ba4e74a3a18bb562a57d273ca9887923443193a53 # pragma: allowlist secret
+      reason: An audit date (2026-08-19) in a comment, misread as a date of birth.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "5.00"
+        context_hash: 3c37b18b2cf506de
+        filename: FerretScanWidget.swift
+        finding_type: DATE_OF_BIRTH
+        line_number: "9"
+        match_text_hash: 0865310830800f0f
+    - id: SUP-00000171
+      hash: 0b9a3cbc8ab79a441cd8aee9098023e72ac99c4cb1fbd1a3daa253c71ef724b1 # pragma: allowlist secret
+      reason: Synthetic SSN used as a stdout-leak canary - the marker a real leak would print, so the test needs the literal.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 27e7167e697d287b
+        filename: MacHardeningTests.swift
+        finding_type: SSN
+        line_number: "84"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000172
+      hash: 73491fa2179afd03fd0fa13f57371747965f462a5437e3cb95df75adfaf2266d # pragma: allowlist secret
+      reason: Synthetic SSN used as a stdout-leak canary - the marker a real leak would print, so the test needs the literal.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: da4b9edd3aa27d4b
+        filename: MacHardeningTests.swift
+        finding_type: SSN
+        line_number: "117"
+        match_text_hash: 72cc005f9c4fc4e8
+    - id: SUP-00000173
+      hash: a6afbe1c553e12897f862b15ad00b7d0a345fcd0b56080b52a4f7c60463a13e6 # pragma: allowlist secret
+      reason: AWS's published documentation example access-key ID, copied to a test clipboard to prove the auto-clear fires.
+      enabled: true
+      created_at: 2026-09-01T10:28:33.607573-04:00
+      last_seen_at: 2026-09-01T10:28:33.607573-04:00
+      metadata:
+        confidence: "69.00"
+        context_hash: dfb8819f7afb9aba
+        filename: SecureClipboardMacTests.swift
+        finding_type: AWS_ACCESS_KEY
+        line_number: "163"
+        match_text_hash: 1a5d44a2dca19669
+    - id: SUP-00000174
+      hash: 0beca7791d972631fa70149b5c07e660aab86149cd372dbd7d41f4e9dfe120b9 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `let token = center.addObserver(...)` binds a NotificationCenter observer handle. The detector matches the variable NAME; no credential is present.'
+      enabled: true
+      created_at: 2026-09-01T11:47:21.420577-04:00
+      last_seen_at: 2026-09-01T11:47:21.420577-04:00
+      metadata:
+        confidence: "95.00"
+        context_hash: f94a6266d4227621
+        filename: AppLifecycle.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "146"
+        match_text_hash: fc358065fe72f8c0
+    - id: SUP-00000175
+      hash: 27610a09e8ab1aa7c4bae1d50faf52da3ff23c5ea36d119702b3fb87cad91605 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `let token = center.addObserver(...)` binds a DistributedNotificationCenter observer handle. The detector matches the variable NAME; no credential is present.'
+      enabled: true
+      created_at: 2026-09-01T11:47:21.420577-04:00
+      last_seen_at: 2026-09-01T11:47:21.420577-04:00
+      metadata:
+        confidence: "95.00"
+        context_hash: 18584228ef6185ef
+        filename: AppLifecycle.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "156"
+        match_text_hash: fc358065fe72f8c0
+    - id: SUP-00000176
+      hash: bf6babff9b4d72074a56122ed3344a4f6319ef06536c00eddd130146877b7621 # pragma: allowlist secret
+      reason: 'False positive on a UIKit API parameter name: `configurationForConnecting connectingSceneSession: UISceneSession` is Apple''s own delegate signature. Nothing here is a value at all.'
+      enabled: true
+      created_at: 2026-09-01T11:47:21.631669-04:00
+      last_seen_at: 2026-09-01T11:47:21.631669-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: 82fd393ee16faa25
+        filename: FerretScanApp.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "18"
+        match_text_hash: 2c04bfa594010d38
+    - id: SUP-00000177
+      hash: 037f5645383e77c99e95342ca47cf539b6c23fc302af776d5c59d8a25e1c4c0e # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `let session = LanguageModelSession(instructions:)` opens an on-device model session. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T11:47:21.858992-04:00
+      last_seen_at: 2026-09-01T11:47:21.858992-04:00
+      metadata:
+        confidence: "72.00"
+        context_hash: e38c3ed2419b1347
+        filename: FindingVerifier.swift
+        finding_type: API_KEY_OR_SECRET
+        line_number: "543"
+        match_text_hash: 88afccc4066a767e
+    - id: SUP-00000178
+      hash: fab55a3bbfb2ac9f045fecf90cba7d23acfb90588d78376c7820075fd7d62b94 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val session = InsightsMath.latestSession(records)` holds a scan-session summary derived from local history. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.090902-04:00
+      last_seen_at: 2026-09-01T11:47:22.090902-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 831fa35581f309c8
+        filename: HomeLandingScreen.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "75"
+        match_text_hash: 90cf12e2dabbfd45
+    - id: SUP-00000179
+      hash: 013e51c8a13df947f6ba02c84ce2225363deb94f3546f1b038071d7637be0e75 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val latestSession = remember { ... }` is a Compose state holder for the latest scan summary. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.090902-04:00
+      last_seen_at: 2026-09-01T11:47:22.090902-04:00
+      metadata:
+        confidence: "78.00"
+        context_hash: 89ec91d5bab45dcd
+        filename: HomeLandingScreen.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "245"
+        match_text_hash: 08794517fffc3072
+    - id: SUP-00000180
+      hash: 7c424b2287f20d9918a8c3e2bc9713bc3703fdfafc1aa572130472cd79c347c1 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val session = UUID.randomUUID().toString()` mints a fresh random id grouping one device scan''s per-location records. A random UUID is not a credential.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.366681-04:00
+      last_seen_at: 2026-09-01T11:47:22.366681-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 831fa35581f309c8
+        filename: ScanViewModel.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "1685"
+        match_text_hash: bb6ded797b91b132
+    - id: SUP-00000181
+      hash: 1d9c5e2a06521fcff0632f852043b785f8e77b9976d3593e159ea3ec1a9dd05a # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val token = ++counter` is a monotonic int used to prove the app owns the clipboard entry it later clears.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.549295-04:00
+      last_seen_at: 2026-09-01T11:47:22.549295-04:00
+      metadata:
+        confidence: "70.00"
+        context_hash: a06187026f077e00
+        filename: SecureClipboard.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "97"
+        match_text_hash: 170a4ce8f83ca361
+    - id: SUP-00000182
+      hash: 7280e8c88850cf27aac7abdadcf396846221083809fa4b4a37acdc7bbf4502a0 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `val token = extras.getLong(TOKEN_KEY, 0L)` reads back that same clipboard-ownership counter. The detector matches the variable NAME.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.549295-04:00
+      last_seen_at: 2026-09-01T11:47:22.549295-04:00
+      metadata:
+        confidence: "95.00"
+        context_hash: 29638860db0174fe
+        filename: SecureClipboard.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "157"
+        match_text_hash: 9eea76f55d279140
+    - id: SUP-00000183
+      hash: c432710f47dcc2f01f596cd51ffa93bd90ba92519d84a21b03561c6cc69b0504 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `hasSession = state.hasFolder` is a Compose parameter controlling empty-state copy.'
+      enabled: true
+      created_at: 2026-09-01T11:47:22.773659-04:00
+      last_seen_at: 2026-09-01T11:47:22.773659-04:00
+      metadata:
+        confidence: "68.00"
+        context_hash: 4f6a13e0530e123b
+        filename: Sheets.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "853"
+        match_text_hash: 29b19dc2df39f8ab
