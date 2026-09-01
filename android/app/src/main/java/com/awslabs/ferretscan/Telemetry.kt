@@ -433,13 +433,6 @@ object Telemetry {
         send(Event.APP_LAUNCHED, params)
     }
 
-    /** Test seam: reset the process-level guards so each test starts clean. */
-    @VisibleForTesting
-    internal fun resetForTest() {
-        launchReported = false
-        isActive = false
-    }
-
     // ---- Derived-metric helpers (all output is enum/bucket/bool only) ----
 
     /** Strongest confidence band present — [Band.NONE] = a clean scan. */

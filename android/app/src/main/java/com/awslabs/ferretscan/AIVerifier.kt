@@ -186,8 +186,6 @@ object AIVerifier {
     fun capability(context: android.content.Context): AICapability =
         override?.capability ?: OnDeviceVerifier.capability(context)
 
-    fun isAvailable(context: android.content.Context): Boolean = capability(context).isAvailable
-
     /**
      * A usable verifier (with transparent session caching), or null when AI can't or
      * shouldn't run: the device capability isn't AVAILABLE, OR the user turned the
