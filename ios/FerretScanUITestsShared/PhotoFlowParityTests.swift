@@ -51,6 +51,36 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
                        "the AI control must not be offered while every value is masked")
     }
 
+    /// RULE: `-reportEverything` must actually widen the sensitivity ON BOTH SHELLS.
+    ///
+    /// It was applied in `RootTabView.onAppear` only, so on macOS the flag was a silent
+    /// no-op and the reported band came from whatever the container held —
+    /// `ScanSettings.init` derives the default from stored state, so a lived-in container
+    /// migrates to `.everything` while a fresh one gets `.highOnly`. The macOS UI suite
+    /// was therefore green on a developer's machine and red on CI, where the first test
+    /// met a virgin container, had its seeded MEDIUM/LOW findings filtered away, and
+    /// found no Reveal control at all.
+    ///
+    /// This asserts the FLAG's effect rather than the symptom: with it set, the seeded
+    /// photo findings must be reported whatever the container's history. It is the third
+    /// one-platform-only launch hook found in this suite's history (`-openFirstPhoto` and
+    /// `-aiStub` were the others), which is why it is pinned here rather than fixed quietly.
+    func testReportEverythingIsHonouredOnBothShells() {
+        let app = launchSeededPhotos()
+        XCTAssertTrue(reachPhotoResults(app),
+                      "-reportEverything did not widen the band on this platform, so the "
+                      + "seeded MEDIUM/LOW findings were filtered out and there is nothing "
+                      + "to reveal. Check the shell applies LaunchOptions.reportEverything.")
+        // The band actually widened: a MEDIUM or LOW row is present. Asserting Reveal alone
+        // would also pass if only a HIGH finding survived the filter.
+        let widened = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] 'Medium' OR label CONTAINS[c] 'Low'"))
+            .firstMatch
+        XCTAssertTrue(widened.waitForExistence(timeout: 20),
+                      "no MEDIUM/LOW finding is reported, so the band was not widened even "
+                      + "though results exist")
+    }
+
     /// RULE (the other half): revealing exposes the AI control, and hiding again
     /// removes it. "Only shows on reveal, disappears if we do not reveal."
     func testAIControlFollowsTheRevealState() {

@@ -70,7 +70,8 @@ struct FerretScanApp: App {
         // normal path deletes reports when the share sheet closes).
         ScanViewModel.purgeLeftoverReports()
         // Request notification permission (badge + reminder). Same XCUITest suppression
-        // as FerretScanMacApp — see the comment there for the CI failure this prevents.
+        // as FerretScanMacApp: a permission modal is a focus thief, and a UI suite should
+        // not depend on whether the container has already answered it.
         #if DEBUG
         let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         #else
