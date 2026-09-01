@@ -159,6 +159,34 @@ and this project adheres to
 
 ### Fixed
 
+- **`pre-commit` failed repo-wide on a clean tree (#69), for two unrelated reasons.**
+  The ASH half was one missing entry in `.ash/.ash.yaml`. The `ferret-scan` half was a
+  **detector change in the scanner itself**: v2.4.3 reports `API_KEY_OR_SECRET` at up to
+  100% confidence on the *identifiers* `token` and `session`, so ordinary declarations
+  blocked every commit — `val token = ++counter` (a clipboard-ownership counter),
+  `val session = UUID.randomUUID().toString()` (a fresh random id), and Apple's own
+  `connectingSceneSession: UISceneSession` delegate parameter. The same files scan clean
+  under v2.3.1.
+
+  All 17 findings were verified false positives by reading each cited line, then
+  suppressed with a per-entry reason naming the construct. The 87 auto-generated rules
+  already in the file were reviewed the same way and enabled: dates read as birthdates
+  (`7/14/30` reminder intervals, release dates), the 17-character identifier
+  `scanExtractedText` read as a VIN, test counts ("71 unit tests green") read as street
+  addresses, Semgrep rule ids (`p/swift`) read as a person's name, AWS's published
+  documentation example key inside comments explaining that it is one, and
+  `.devsecops/ferret-scan.yaml` matching **its own trade-secret regexes**.
+
+  Suppression reasons are written to avoid quoting the values they describe — a first
+  attempt that named the example key literally made the suppression file itself report
+  23 new findings.
+
+  Note for whoever owns this: the hook's `rev: v2.3.2` pins the *repo tag*, not the
+  scanner — the pip package fetches a binary at install time, which is how v2.4.3 came
+  to run here. Pinning the binary is the durable fix; content-hash suppressions go stale
+  on the next edit, and 44 of the 182 rules are already dead weight from earlier line
+  shifts. No CI workflow runs `pre-commit` or ASH, which is why this broke unnoticed.
+
 - **Android: Home, Insights and the home-screen widget contradicted the Dashboard
   about the same scan.** Measured on a real scan of your sample files: Home read
   "128 findings · H 65 M 9 L 54" while the Dashboard read "74" — the difference being
