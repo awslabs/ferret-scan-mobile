@@ -115,7 +115,7 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | Doc | What |
 |---|---|
 | [`SPEC.md`](SPEC.md) | source of truth: features, architecture, parity contract |
-| [`FEATURES.md`](FEATURES.md) | feature tiers (Basic vs Enhanced) and implementation status |
+| [`FEATURES.md`](FEATURES.md) | feature list and implementation status |
 | [`UPSTREAM.md`](UPSTREAM.md) | history of the ask to ferret-scan for a public file-scan API — **landed; the inject step is gone** |
 | [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md) | open iOS parity issue: Insights signature collapses distinct values (fixed on Android) |
 | [`docs/ios-issues-coverage-and-remediation.md`](docs/ios-issues-coverage-and-remediation.md) | open iOS parity issues: the exported report makes an unqualified clean claim, the Insights delta never re-reports a returning finding, and remediation tracking is absent (all fixed/added on Android) |
@@ -221,11 +221,8 @@ has no auto-managed pre-commit hook, so it needs `go install`.
 ## Status
 
 - iOS and Android must stay at feature parity — see [SPEC §5](SPEC.md#5-uifeature-parity--the-alignment-contract).
-- Feature tiers (Basic vs Enhanced) and full implementation status are in
+- The feature list and full implementation status are in
   [`FEATURES.md`](FEATURES.md).
-- Future features (redaction / send / delete) are documented in
-  [SPEC §4](SPEC.md#4-future-features--how-to-re-implement-them) and preserved on
-  the internal `paid-features-wip` branch.
 
 ### Recently shipped (iOS)
 

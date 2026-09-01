@@ -232,15 +232,6 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
 ## iOS features not yet built (see FEATURES.md)
 
 - **Telemetry** (Basic) — TelemetryDeck (free ≤50K events/month); SDK + event plumbing.
-- **Scan-on-share** (Enhanced) — share-sheet / Open In target for single files.
-- **Differential scan** (Enhanced) — skip unchanged files by hash/mtime.
-- **Continuous scanning + notifications** (Enhanced) — folder watch.
-- **Cloud folder connectors** (Enhanced) — iCloud Drive / Google Drive / OneDrive.
-- **Scan history export** (Enhanced) — Insights → JSON/CSV.
-- **Redaction / Send / Delete** (Enhanced) — designed on `paid-features-wip`;
-  engine side now unblocked by upstream `pkg/scan` (PR #143).
-- **Suppression** (Enhanced) — per-file / per-finding / per-validator + expiry.
-- **Quarantine mode**, **Secure viewer** (Enhanced).
 
 ## Cross-cutting / infrastructure
 
@@ -454,10 +445,9 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   `PhotosPicker` (PHPicker) has no "select all" and is out-of-process. For a
   "scan my whole camera roll" flow we'd need the PhotoKit route (full library
   permission) with our own grid + Select All / Deselect All controls. Bigger
-  feature; current picker is capped at 100 and uses ordered selection. Now recorded
-  as an **Enhanced** (Pro-tier) feature requiring PhotoKit full-library access
-  (`PHAsset`/`PHFetchOptions`); Basic stays on the permission-free `PhotosPicker`.
-  See FEATURES.md "Photo scan by date / whole-library".
+  feature; current picker is capped at 100 and uses ordered selection. Would need
+  PhotoKit full-library access (`PHAsset`/`PHFetchOptions`); the app currently uses
+  the permission-free `PhotosPicker`.
 - **Insights store schema migrations** — ~~non-destructive load~~ DONE on both
   platforms (iOS: per-record salvage + `scan_history.corrupt.json` backup before
   any drop; Android: per-record `runCatching` salvage, pre-confidence records
@@ -593,7 +583,6 @@ Constraints / open questions to research:
   the model only to *adjust confidence / add annotations*, never to create or
   suppress findings silently.
 
-Tier: likely **Enhanced** (compute-heavy, high perceived value, device-gated).
 
 ### Test tiny on-device PII/NER models: GLiNER-PII + Piiranha
 
@@ -631,4 +620,4 @@ test/placeholder data as an advisory flag only, deliberately no longer
 down-ranking findings. These small models are interesting both for _recall_
 (finding PII the deterministic engine structurally can't) and for revisiting the
 confident false-positive down-ranking the second opinion no longer performs — see
-the "Entity extraction the regex engine misses" bullet above. Tier: **Enhanced**.
+the "Entity extraction the regex engine misses" bullet above.

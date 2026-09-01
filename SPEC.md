@@ -214,7 +214,7 @@ these at parity.
 
 ### 2.14 Anonymous usage telemetry (TelemetryDeck — the ONE network exception)
 
-- **What it is:** anonymous feature-usage counts (TelemetryDeck; free ≤50K events/month), sanctioned by FEATURES.md's tier definitions — Basic: anonymous, always on; Enhanced adds an opt-out. This is the single exception to invariant §7.1, and it is engineered so that content leakage is a **type error**, not a policy:
+- **What it is:** anonymous feature-usage counts (TelemetryDeck; free ≤50K events/month) — anonymous, and always on. This is the single exception to invariant §7.1, and it is engineered so that content leakage is a **type error**, not a policy:
   - All sends route through the `Telemetry` enum (`Utilities/Telemetry.swift`) — a choke point whose API has a **closed event enum** (`Telemetry.Event`) and **typed parameters** (`Telemetry.Param`: bucketed counts + booleans). There is deliberately no String-typed parameter, so file names, paths, finding values, masked shapes, OCR text, and engine error messages *cannot be expressed*. Never add one.
   - Counts are **bucketed** — never exact. An exact count builds a precise dossier of a user's private-data footprint and is a high-entropy value; a range preserves the insight without it. Two tiers (risk tracks rarity — small counts are common and safe to report finely, large counts are rare and stay coarse): **behavioral** (files/photos scanned) is fine at the bottom (exact 0–5) and extends through large-folder ranges up to `100000+` so power users are still distinguishable for performance work; **sensitive** (findings, high-risk) is deliberately coarser (`0/1/2/3-5/6-10/11-25/26-100/100+`) — the value is "0 vs 1 vs a few vs many", never an exact SSN count. Both tiers have an unbounded catch-all top so no exact tail value escapes. `Telemetry.Bucket.behavioral/sensitive`; pinned by `TelemetryBucketTests`.
   - Events (the complete set): `App.launched`, `Scan.folder.completed`, `Scan.photo.completed`, `Findings.revealUsed`, `AI.secondOpinionUsed`, `Report.exported`, `Scan.error` (event only — no message).
@@ -249,44 +249,16 @@ Navigation models differ idiomatically: iOS = `NavigationStack` + `.sheet` + too
 
 ---
 
-## 4. Future features + how to re-implement them
+## 4. Actions on the user's files — deliberately absent
 
-These features were built and verified on iOS, then removed so the current app
-stays focused. The full working implementation is preserved on the
-**`paid-features-wip`** branch of the upstream engine repo
-(`github.com/awslabs/ferret-scan`).
-**To re-add them, port from that branch — do not rewrite from scratch.** Note
-that branch predates this repo's compile-time-engine restructure, so the Go
-pieces below must land in the **upstream engine** (via the process in §8), not be
-vendored here.
+The app **reads and reports**. It never modifies, moves, or deletes a user's
+files, and no file content leaves the device (§7.1). The only files it writes are
+its own: the scratch copies it materializes in order to scan (deleted immediately
+after use) and the masked report the user explicitly exports.
 
-### 4.1 The features
-1. **Redaction** — write a redacted copy of the **same file type** (docx→docx, pdf→pdf, images→EXIF/GPS stripped, text/CSV/JSON). Strategies: `format_preserving` (default), `simple`, `synthetic`.
-2. **Send** — share the **redacted copy** via the OS share sheet (AirDrop/Mail/Messages/Files on iOS; `ACTION_SEND` on Android). Redacted-only: the original never leaves the device.
-3. **Delete originals** — remove the user's real files (distinct from Android's cache-mirror Remove).
-
-### 4.2 The engine side (Go) — needed by BOTH platforms
-- The engine needs a `RedactFile` entry point (and the shared `NewDefaultRedactionManager` factory). On `paid-features-wip` these live in `internal/core/redact.go` + `mobile/redact.go`. In this repo's model that capability must be exposed by the **upstream engine's public API** (§8) and wrapped in `mobile-shared/`; do not vendor engine code here.
-- `RedactFile` req: `{ path, outputDir, strategy, checks }` → resp: `{ redactedPath, redactionCount, strategy, error }`.
-- Clean files (no findings) are copied through so there's always a shareable output.
-- Adds a `MobileRedactFile` export alongside the current three.
-- Tests: redacted output contains **no raw values**; clean-file passthrough; default strategy.
-
-### 4.3 The action-gating architecture (if/when actions are conditionally enabled)
-If these actions are ever gated behind a condition (a setting, an unlock, etc.),
-gate **purely in the UI layer** — the Go engine stays capability-complete and
-ungated (the button decides whether the call fires). A validated pattern:
-- An `Entitlements`-style single source of truth (`@MainActor ObservableObject` iOS / `StateFlow` holder Android) exposing one boolean, backed by a protocol (test seam), injected at the app root (mirror `ScanSettings`/`SettingsStore`).
-- A reusable gate view (`ProActionButton` / `requireX { }`) that either runs the action or presents a local sheet. iOS gotcha: environment objects don't cross `.sheet` boundaries — re-inject on `AllFindingsView`'s sheet.
-- DEBUG launch flags to force the condition on/off so UI tests are deterministic (same pattern as the current `-reveal`/`-theme` hooks).
-
-### 4.4 Where the actions attach
-- iOS: `FileFindingsView` gets a "Redact & Send" action bar + a "Send redacted copy" action; a delete entry point. Reveal is unaffected.
-- Android: the equivalent detail-screen actions in `FindingViews.kt` / `MainActivity.kt`.
-
-### 4.5 Store submission notes (relevant whenever these ship)
-- Privacy label **"Data Not Collected"** (keep true — no analytics/ads SDK). A Privacy Policy URL is required regardless. iOS needs a `PrivacyInfo.xcprivacy` manifest for Required-Reason APIs (file timestamps, disk space, UserDefaults).
-- Anything that adds accounts, purchases, or off-device behavior would bring additional store requirements (e.g. Apple 3.1.x) — out of scope for the current on-device app; revisit only if such features are introduced.
+That is an architectural property, not an omission to be patched around: every
+privacy invariant in §7 assumes the scan is read-only. Any change that would
+write to, share, or remove a user's file has to be designed against §7 first.
 
 ---
 
@@ -361,12 +333,12 @@ still outstanding, see **Open gap** above.
 
 ## 7. Invariants an AI must never break
 
-1. **Never send anything off-device.** No network calls, no analytics that transmit content, no telemetry of scanned data. The on-device AI second opinion (§2.13) uses `SystemLanguageModel.default` only — which runs fully on-device — and MUST NEVER use `PrivateCloudComputeLanguageModel` (network-bound). Finding values passed to the model are treated as untrusted (sanitized + fenced against prompt injection). The **one sanctioned network exception is anonymous usage telemetry** (§2.14 — TelemetryDeck, sanctioned by FEATURES.md's tier definitions): event names + coarse bucketed counts only, routed exclusively through the `Telemetry` choke point whose API is *structurally incapable* of carrying content (closed event enum; typed parameters with no free-form string case — file names, paths, finding values, masked shapes, OCR text, and error messages cannot be expressed). It is dormant (SDK never initialized, no connection attempted) unless a release build injects an App ID. Never add another network path, and never add a String-typed parameter to `Telemetry`.
+1. **Never send anything off-device.** No network calls, no analytics that transmit content, no telemetry of scanned data. The on-device AI second opinion (§2.13) uses `SystemLanguageModel.default` only — which runs fully on-device — and MUST NEVER use `PrivateCloudComputeLanguageModel` (network-bound). Finding values passed to the model are treated as untrusted (sanitized + fenced against prompt injection). The **one sanctioned network exception is anonymous usage telemetry** (§2.14 — TelemetryDeck): event names + coarse bucketed counts only, routed exclusively through the `Telemetry` choke point whose API is *structurally incapable* of carrying content (closed event enum; typed parameters with no free-form string case — file names, paths, finding values, masked shapes, OCR text, and error messages cannot be expressed). It is dormant (SDK never initialized, no connection attempted) unless a release build injects an App ID. Never add another network path, and never add a String-typed parameter to `Telemetry`.
 2. **Masked by default.** Raw values only behind an explicit Reveal. A raw value is only copyable to the clipboard *after* an explicit Reveal, and copied values get a configurable pasteboard expiry (§2.8) so they don't linger. Revealed values are wiped from memory on leave / when the app leaves active, and never persisted; every value-revealing sheet/cover carries an opaque privacy cover for the app-switcher snapshot. The AI second opinion also needs revealed values, so it too is on-demand, in-memory only, and cleared on re-mask. **Exported reports (PDF/CSV) are masked-only, always** — the generator reads only masked shapes/titles/band labels/line numbers, never raw match text or its surrounding context, independent of current reveal state.
 3. **Don't reimplement detection in Swift/Kotlin.** All detection/confidence/validator logic is the Go engine's. The **one** allowed exception is the on-device AI second opinion (§2.13): an *advisory post-processor over the engine's findings* that may **adjust a finding's DISPLAYED confidence** — down for test/placeholder data, up for clearly high-risk values — but never creates or hides a finding, and every adjustment carries a plain-language reason. The engine's original confidence + verdict are always preserved on the finding and shown alongside ("Engine: … — always kept"). The adjusted (effective) confidence flows into both the dashboard and the persisted Insights H/M/L split so the two stay consistent, and is reversible (per-finding + per-scan Undo); it never changes finding **counts** or dedup identity (confidence is excluded from the signature), and the raw AI *verdict objects* themselves are never persisted — only the resulting effective band is written into the record.
 4. **Never commit engine code to this repo.** No `internal/`, no `pkg/`, no engine sources. The engine is a pinned, compile-time, one-way dependency (§8); capability changes go **upstream** in ferret-scan — contact the developers.
 5. **Keep the two apps at feature parity** (§5).
-6. **Any future action stays gated in the UI only**, engine ungated; port from `paid-features-wip`, don't rewrite.
+6. **The scan stays read-only** — the app never writes to, shares, or removes a user's file (§4).
 
 ---
 

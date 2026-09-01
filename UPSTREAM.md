@@ -32,11 +32,10 @@ Retained below for the reasoning and for the record of what was asked.
 - `core.CheckNames()` — canonical validator IDs.
 - `router.FileRouter` / `router.NewFileRouter` / `CanProcessFile` — the "can this file be scanned" gate + document routing.
 - `config.LoadConfigOrDefault`, `explain.FromMatch`.
-- (Future, when re-added) `core.RedactFile` + `core.NewDefaultRedactionManager`.
 
 Go **forbids importing another module's `internal/`** (verified:
 `use of internal package github.com/awslabs/ferret-scan/v2/internal/core not allowed`).
-The public `pkg/redact` is **in-memory / single-content only** — it has no
+The public `pkg/` surface is **in-memory / single-content only** — it has no
 file walking, no `CanProcessFile`, no PDF/Office/image extraction — so it cannot
 back the mobile finder/scanner. That is why the build compiles the facade
 _inside_ a pinned upstream checkout (`scripts/bind.sh`) instead of importing it.
@@ -45,7 +44,7 @@ _inside_ a pinned upstream checkout (`scripts/bind.sh`) instead of importing it.
 ## The ask
 
 Expose a **public** file-scan surface in ferret-scan's `pkg/` (proposed
-`pkg/mobilescan`, or extend `pkg/redact`) that a downstream module can import:
+`pkg/mobilescan`) that a downstream module can import:
 
 ```go
 package mobilescan // github.com/awslabs/ferret-scan/v2/pkg/mobilescan
@@ -59,9 +58,6 @@ func ScanDocuments(paths []string, checks []string, showMatch bool) (ScanResult,
 
 // Canonical validator IDs (wraps core.CheckNames).
 func CheckNames() []string
-
-// (Paid) Write a redacted copy of the same file type. Wraps core.RedactFile.
-func RedactFile(path, outputDir, strategy string, checks []string) (RedactResult, error)
 ```
 
 These are thin public wrappers over the existing `internal/core` + `internal/router`

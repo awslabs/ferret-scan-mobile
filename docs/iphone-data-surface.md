@@ -22,7 +22,7 @@ Legend: 🟢 scannable today · 🟡 reachable with new integration work ·
 | iCloud Drive                                                 | Same picker; `FileMaterializer` already downloads placeholders | Everything users park in iCloud: IDs, contracts, spreadsheets | 🟢                                 |
 | Downloads folder                                             | Files app → Downloads (iCloud or local)                        | Email attachments saved, web downloads, e-tickets, statements | 🟢                                 |
 | Third-party File Providers (Google Drive, Dropbox, OneDrive) | Same picker — File Provider extension surfaces them            | Whole personal cloud accounts                                 | 🟢 (materializer handles download) |
-| Documents shared into our app ("Open In" / share sheet)      | Scan-on-share (Enhanced roadmap item)                          | Any single file from Mail, Safari, Messages                   | 🟡 planned                         |
+| Documents shared into our app ("Open In" / share sheet)      | Not scanned                          | Any single file from Mail, Safari, Messages                   | 🟡 planned                         |
 
 **Product note:** users don't think "folders." First-run smart suggestions
 ("Scan your Downloads", "Scan iCloud Drive") would turn the picker from a

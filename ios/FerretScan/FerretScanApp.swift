@@ -121,8 +121,8 @@ struct FerretScanApp: App {
             }
             // Note: the app-icon badge is NOT cleared on open. It reflects
             // cumulative unresolved exposure (AV-style), so it persists until
-            // findings are actually resolved (redact/suppress/delete — see the
-            // Enhanced roadmap). Reset History (Insights) also zeroes it.
+            // the findings are gone from a later scan. Reset History (Insights)
+            // also zeroes it.
         }
     }
 

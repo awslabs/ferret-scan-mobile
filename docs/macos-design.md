@@ -5,7 +5,7 @@
 
 > **Status: design, not yet built.** This document specifies a native macOS app
 > carrying **every feature currently shipping in the iOS app** (SPEC §2.0–2.14,
-> Basic tier) while preserving every §7 invariant with macOS-native mechanics.
+> shipping feature set) while preserving every §7 invariant with macOS-native mechanics.
 > It was produced from a full code inventory of the iOS app, a source-verified
 > macOS platform mapping (including the pinned `x/mobile` gomobile source), and
 > three independently judged design studies. Platform claims below marked
@@ -253,7 +253,7 @@ downloads. **Desktop scale (threat-model D-1 stops being "accepted-low"):**
 users will drop `~/`. Ship in v1: live find-pass progress ("walked N files")
 with Cancel, an **up-front advisory above ~25k files** ("This folder has N
 files — scanning may take a while — Continue / Choose a smaller folder"), and
-the Table below. Differential scan stays Enhanced-roadmap; the scan loop keeps
+the Table below. The scan loop keeps
 the hash/mtime hook.
 
 **§2.2 Find documents / §2.6 large-folder ergonomics.** Same
@@ -454,7 +454,7 @@ claims exclusion; the copy is written from the test results, not from this
 design. The iOS blanket privacy cover is dropped deliberately: macOS windows
 stay visible while inactive, and blanking on every focus loss is hostile —
 re-mask-on-deactivate already guarantees no raw value survives another app
-coming forward. The Enhanced "secure viewer no-screenshot" claim is explicitly
+coming forward. A "no-screenshot" guarantee is explicitly
 not makeable on macOS.
 
 **5.3 Clipboard (honest downgrade, engineered to the bone).** `NSPasteboard`
@@ -505,8 +505,7 @@ unified log) on macOS and disclose in the privacy copy.
 bands, deterministic Go-side sort and the ordinal-embedded `Finding.id` scheme
 preserved by construction (Core is shared); the AI stays the sanctioned
 raise-only advisory exception. *No engine code committed* — `go.mod` pin +
-`go mod verify` gate the macOS bind identically. *Action gating in UI only* —
-the §4.3 Entitlements pattern is Core-level and platform-neutral. *Masked by
+`go mod verify` gate the macOS bind identically. *Masked by
 default* — reveal gating, masked-only PDF/CSV export, and decode-boundary
 `displaySafe` neutralization are all shared code. SPEC cleanup while editing
 (three stale spots, each verified against shipped code): §7.3's "down for
