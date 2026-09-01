@@ -108,10 +108,10 @@ and this project adheres to
 
 ### Changed
 
-- **`ferret.yaml` is now the authoritative ferret-scan config; `.devsecops/` is
-  local-only.** The hook no longer passes `--config`, so ferret-scan auto-discovers
-  root `ferret.yaml` — verified load-bearing: hide it and the identical run goes from
-  **0 findings to 31**.
+- **`ferret.yaml` is now the committed, authoritative ferret-scan config; `.devsecops/` is
+  local-only.** `ferret.yaml` is auto-discovered whenever no `--config` is given, and it is
+  verified load-bearing: hide it and an otherwise identical run goes from **0 findings to
+  31**.
 
   `.devsecops/ferret-scan.yaml` was a 1178-line generic vendor template, and it had to
   leave the repo for two reasons found by measuring rather than reading:
