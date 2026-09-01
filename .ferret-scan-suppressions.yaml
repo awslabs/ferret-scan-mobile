@@ -2314,19 +2314,6 @@ rules:
         finding_type: API_KEY_OR_SECRET
         line_number: "157"
         match_text_hash: 9eea76f55d279140
-    - id: SUP-00000183
-      hash: c432710f47dcc2f01f596cd51ffa93bd90ba92519d84a21b03561c6cc69b0504 # pragma: allowlist secret
-      reason: 'False positive on an identifier, not a value: `hasSession = state.hasFolder` is a Compose parameter controlling empty-state copy.'
-      enabled: true
-      created_at: 2026-09-01T11:47:22.773659-04:00
-      last_seen_at: 2026-09-01T11:47:22.773659-04:00
-      metadata:
-        confidence: "68.00"
-        context_hash: 4f6a13e0530e123b
-        filename: Sheets.kt
-        finding_type: API_KEY_OR_SECRET
-        line_number: "853"
-        match_text_hash: 29b19dc2df39f8ab
     - id: SUP-00000184
       hash: 894c2bf561c158073f2d134bc03b7940cabbfeeb879f8ae3fbc037392873b216 # pragma: allowlist secret
       reason: 'False positive on an identifier, not a value: `val session = InsightsMath.latestSession(records)` holds a scan-session summary derived from local history. The detector matches the variable NAME.'
@@ -2354,15 +2341,28 @@ rules:
         line_number: "237"
         match_text_hash: 08794517fffc3072
     - id: SUP-00000186
-      hash: 4a3ecd55e2816774874423e89dcc96be73d242c005f33094d6dc02813ea70302 # pragma: allowlist secret
+      hash: 7c424b2287f20d9918a8c3e2bc9713bc3703fdfafc1aa572130472cd79c347c1 # pragma: allowlist secret
       reason: 'False positive on an identifier, not a value: `val session = UUID.randomUUID().toString()` mints a fresh random id grouping one device scan''s per-location records. A random UUID is not a credential.'
       enabled: true
-      created_at: 2026-09-01T13:17:08.704741-04:00
-      last_seen_at: 2026-09-01T13:17:08.704741-04:00
+      created_at: 2026-09-01T13:27:04.332321-04:00
+      last_seen_at: 2026-09-01T13:27:04.332321-04:00
       metadata:
         confidence: "100.00"
         context_hash: 831fa35581f309c8
         filename: ScanViewModel.kt
         finding_type: API_KEY_OR_SECRET
-        line_number: "1675"
+        line_number: "1685"
         match_text_hash: bb6ded797b91b132
+    - id: SUP-00000187
+      hash: b6d1a71dc83a2998e1f984f8f279fe2c9022059410e49c3cfc12d1a0c5be8e53 # pragma: allowlist secret
+      reason: 'False positive on an identifier, not a value: `hasSession = state.hasFolder` is a Compose parameter controlling empty-state copy.'
+      enabled: true
+      created_at: 2026-09-01T13:27:04.59995-04:00
+      last_seen_at: 2026-09-01T13:27:04.59995-04:00
+      metadata:
+        confidence: "100.00"
+        context_hash: 4f6a13e0530e123b
+        filename: Sheets.kt
+        finding_type: API_KEY_OR_SECRET
+        line_number: "964"
+        match_text_hash: 29b19dc2df39f8ab
