@@ -97,3 +97,12 @@ ferret-scan-results.sarif
 
 # In-place-edit backups (tooling leaves these behind; git is the backup)
 *.bak
+
+# Local-only ferret-scan config. Deliberately untracked: it carries internal
+# hostname patterns for internal-URL detection, and a pattern list like that is
+# itself a directory of internal infrastructure — publishing it in a public repo
+# discloses exactly what it was meant to protect. The committed config is
+# ferret.yaml, which ferret-scan auto-discovers; run the local one explicitly
+# with `--config .devsecops/ferret-scan.yaml`, or keep it in
+# ~/.ferret-scan/config.yaml so it cannot be committed by accident.
+.devsecops/

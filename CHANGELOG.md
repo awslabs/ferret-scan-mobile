@@ -90,6 +90,34 @@ and this project adheres to
 
 ### Changed
 
+- **`ferret.yaml` is now the authoritative ferret-scan config; `.devsecops/` is
+  local-only.** The hook no longer passes `--config`, so ferret-scan auto-discovers
+  root `ferret.yaml` — verified load-bearing: hide it and the identical run goes from
+  **0 findings to 31**.
+
+  `.devsecops/ferret-scan.yaml` was a 1178-line generic vendor template, and it had to
+  leave the repo for two reasons found by measuring rather than reading:
+
+  1. **It published internal infrastructure.** It listed 15+ internal Amazon hostname
+     patterns in a **public** repo. A pattern list like that is itself a directory of
+     internal infrastructure, so shipping it discloses exactly what it was meant to
+     protect. `ferret.yaml:165-174` had already reached that conclusion and dropped
+     them; the hook was still pointed at the file that had not. *Untracking does not
+     unpublish* — the patterns remain in history from `b5993ec`.
+  2. **It silently blinded the scan to `.github/`.** The engine's `isExcluded()` falls
+     back to a raw `strings.Contains(path, pattern)`, so the template's bare `".git"`
+     matched `.github/workflows/*.yml` and **all 8 CI workflow files went unscanned** —
+     the one place a real credential would plausibly sit. Bare `"out"` likewise skipped
+     `About.kt`/`AboutView.swift`, and `"bin"` skipped `bind.sh`. `ferret.yaml` uses the
+     slash-anchored `.git/` precisely to avoid this and documents why at `:60-64`.
+
+  The `--config` argument had to be removed rather than repointed: gitignoring the
+  directory while the committed hook still named that path made ferret-scan hard-error
+  (`failed to load config … no such file or directory`, exit 1 on every file) for anyone
+  without the local file. The remaining `--checks` arg still narrows to 7 of 19
+  validators; see `docs/backlog.md` — dropping it now measures green, but it widens what
+  blocks commits on both platforms, so it is not bundled here.
+
 - **Android: photo OCR decodes at a bounded size, so a photo scan is faster and far
   less likely to run out of memory.** `InputImage.fromFilePath` decodes at full
   resolution — internally `MediaStore.Images.Media.getBitmap`, which for a rotated
@@ -181,11 +209,13 @@ and this project adheres to
   attempt that named the example key literally made the suppression file itself report
   23 new findings.
 
-  Note for whoever owns this: the hook's `rev: v2.3.2` pins the *repo tag*, not the
-  scanner — the pip package fetches a binary at install time, which is how v2.4.3 came
-  to run here. Pinning the binary is the durable fix; content-hash suppressions go stale
-  on the next edit, and 44 of the 182 rules are already dead weight from earlier line
-  shifts. No CI workflow runs `pre-commit` or ASH, which is why this broke unnoticed.
+  Note for whoever owns this: the hook's `rev:` pins the *repo tag*, not the scanner —
+  the pip package fetches a binary at install time, which is how v2.4.3 came to run
+  while the config said v2.3.2. `rev:` is now v2.4.3 so the two agree, but **bumping it
+  does not pin the binary**; `additional_dependencies: ["ferret-scan==2.4.3"]` is what
+  would. Content-hash suppressions do not protect against a detector change either, and
+  44 of the 182 rules are already dead weight from earlier line shifts. No CI workflow
+  runs `pre-commit` or ASH, which is why this broke unnoticed.
 
 - **Android: Home, Insights and the home-screen widget contradicted the Dashboard
   about the same scan.** Measured on a real scan of your sample files: Home read

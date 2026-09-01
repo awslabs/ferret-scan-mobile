@@ -261,8 +261,23 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   `ios/FerretScan/Platform/LaunchOptions.swift` (DEBUG-only demo seed data, triaged
   by both security reviews). LaunchOptions is the only PRODUCTION file in that list —
   revisit it if the file ever carries anything besides seed data.
-- **The devsecops pre-commit config narrows our own PII scan to 5 of 19 validators**
-  — `.pre-commit-config.yaml:53-54` passes `--config .devsecops/ferret-scan.yaml`,
+- **The hook still narrows our own PII scan — now via the CLI arg, not the config.**
+  **Half fixed.** `--config .devsecops/ferret-scan.yaml` is gone (see below), so
+  `ferret.yaml`'s `checks: all` is what the config layer now says. But
+  `.pre-commit-config.yaml` still passes an explicit
+  `--checks CLOUD_RESOURCES,EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,OTP,SECRETS,SOCIAL_MEDIA`,
+  which overrides it — so 7 of 19 validators run, not all. SSN, CREDIT_CARD, PASSPORT,
+  PERSON_NAME, PHONE, DOB, VIN, METADATA and the rest are still off.
+
+  **The blocker this entry named is now gone.** It said the narrowing was "a workaround
+  for missing suppressions, not a policy decision" and prescribed generating the missing
+  rules, reviewing each. That is done: 97 rules reviewed against their cited source line
+  and enabled. Measured after: dropping `--checks` so `checks: all` applies leaves the
+  hook **green with 0 findings**. So the remaining fix is a one-line arg deletion —
+  deliberately not bundled here, since it widens what blocks commits for both platforms.
+
+  Original detail follows, for the record.
+  `.pre-commit-config.yaml:53-54` passed `--config .devsecops/ferret-scan.yaml`,
   which sets `checks: EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,SECRETS,SOCIAL_MEDIA`.
   That drops SSN, CREDIT_CARD, PASSPORT, MEDICAL_ID, BANK_ACCOUNT, PERSON_NAME,
   PHONE, PHYSICAL_ADDRESS, DOB, DRIVERS_LICENSE, OTP, VIN, METADATA and
@@ -278,15 +293,37 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   generated when fewer checks ran and do not cover the above. Fix: restore
   `checks: all` and generate the ~15-20 missing suppression rules, reviewing each
   rather than bulk-accepting. Kept as delivered for now so commits are not blocked.
-- **The devsecops hook already blocks commits that touch our fixtures** — separate
+- ~~**The devsecops hook already blocks commits that touch our fixtures**~~ — **DONE**,
+  by the 97 reviewed suppressions. `pre-commit run --all-files` exits 0. Original
+  detail: separate
   from the narrowing above: even as delivered, `SECRETS` catches
   `seed-sim-testdata.sh:53` (OTPAUTH URI, HIGH), so any commit staging that file is
   refused. Only unnoticed so far because pre-commit scans staged files and nobody has
   touched it. Same fix (suppressions), and it is needed regardless of the checks debate.
-- **Two ferret-scan configs now exist** — root `ferret.yaml` (245 lines, repo-curated,
-  `respect_gitignore`, all checks) and `.devsecops/ferret-scan.yaml` (1178-line generic
-  template, 5 checks). The hook uses the latter. Decide which is authoritative and
-  make the other a pointer, or they will drift.
+- ~~**Two ferret-scan configs now exist.**~~ **DONE.** Root `ferret.yaml` is
+  authoritative: the hook no longer passes `--config`, so ferret-scan auto-discovers
+  `ferret.yaml` (verified load-bearing — hide it and the same run goes from 0 findings
+  to 31). `.devsecops/` is now gitignored and untracked, kept as a local-only override
+  for internal-URL detection and trimmed 1178 → ~185 lines.
+
+  It had to leave the repo: the file listed **15+ internal Amazon hostname patterns**
+  (isengard, river, issues, approvals, sentry, midway-auth, aka, corp.amazon.com,
+  w.amazon.com, a2z.com, aws.dev …) in a **public** repo — a pattern list like that is
+  itself a directory of internal infrastructure, so publishing it discloses exactly what
+  it was meant to protect. `ferret.yaml:165-174` had already reached that conclusion and
+  removed them; the hook was still pointed at the file that had not.
+  **Note: untracking does not unpublish.** The patterns remain in history from `b5993ec`
+  on `origin/main`; removing them from the tip is not the same as removing them from the
+  repo.
+
+- **The devsecops exclude patterns silently blinded the scan to `.github/`** — worth
+  recording because the mechanism is not obvious. `isExcluded()` falls back to a raw
+  `strings.Contains(path, pattern)`, so the template's bare `".git"` matched
+  `.github/workflows/*.yml` and **all 8 CI workflows went unscanned** — the one place a
+  real credential would plausibly sit. Bare `"out"` likewise skipped `About.kt` and
+  `AboutView.swift`; bare `"bin"` skipped `bind.sh`. `ferret.yaml` uses the
+  slash-anchored `.git/` specifically to avoid this and documents why at `:60-64`.
+  Fixed by the config swap; the local override now uses slash-anchored patterns too.
 - **Security-audit scope includes `ios/DerivedData*/`** — the six stale trees are
   DELETED (~3.1 GB, regenerable); the scope config is still open, so a future build
   recreates them and the next audit re-reports all 12.
