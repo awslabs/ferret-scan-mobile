@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Pure, testable derivation of everything the Home landing shows from the persisted
  * Insights history. Mirrors iOS `HomeView`'s computed properties (`current`,
- * `latest`, `recentLocations`) — the landing reads ONLY from history (masked shapes
+ * `latestSessionSummary`, `recentLocations`) — the landing reads ONLY from history (masked shapes
  * + counts), never live scan state, so it stays consistent with Insights and the
  * "on-device, masked-only" invariant holds (no raw values ever reach this layer).
  */
@@ -51,13 +51,6 @@ object HomeLandingData {
 
     /** True once at least one scan has been recorded — drives the empty state. */
     fun hasHistory(records: List<ScanRecord>): Boolean = records.isNotEmpty()
-
-    /**
-     * The most recent scan overall (the "Latest scan" card), or null if none.
-     * Records are appended in time order, but we pick by [ScanRecord.dateMillis]
-     * explicitly so an out-of-order restore can't mislabel the latest.
-     */
-    fun latest(records: List<ScanRecord>): ScanRecord? = records.maxByOrNull { it.dateMillis }
 
     /**
      * The "Latest scan" card's subject: the whole of the most recent scan, which can span

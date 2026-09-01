@@ -64,7 +64,13 @@ class ResultsFiltererTest {
 
     @Test
     fun filterByVerdictKeepsOnlyThatVerdict() {
-        val out = ResultsFilterer.filterFindings(flat, ResultsFilter.findingsOfVerdict("likely_real"))
+        // Constructed directly rather than via a factory: verdict filtering is reached in
+        // production from a nav deep-link (Navigation.kt builds the filter itself), so the
+        // behaviour is live even though no `findingsOfVerdict` helper exists.
+        val out = ResultsFilterer.filterFindings(
+            flat,
+            ResultsFilter(ResultsMode.FINDINGS, verdict = "likely_real"),
+        )
         assertEquals(1, out.size)
         assertEquals("CREDIT_CARD", out.first().finding.type)
     }
