@@ -346,14 +346,17 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   The hosted-runner question is ANSWERED and the pessimistic assumption was wrong: a
   GitHub macOS runner CAN run macOS XCUITest, with no Automation Mode prompt and no
   authorization error — `sudo DevToolsSecurity -enable` in the lane suffices.
-  The one remaining CI failure is worth chasing properly:
-  `PhotoFlowParityTests/testAIControlFollowsTheRevealState` fails at
-  `reachPhotoResults` in both CI runs so far. It is NOT a timeout — raising the wait
-  to 45s plus a re-activating retry left it failing at ~80s. It is the alphabetically
-  FIRST test in the suite, i.e. the run's cold first app launch, and it is green
-  locally. Untested hypothesis: the one-time notification-permission prompt
-  (`FerretScanMacApp.init` → `NotificationManager.requestPermission`) steals focus on
-  a fresh container's first launch. Do not add more retries to hide it.
+  RESOLVED 2026-08-31: `PhotoFlowParityTests/testAIControlFollowsTheRevealState` was
+  failing on CI because of a real PARITY bug, not flake. `-reportEverything` was applied
+  in `RootTabView.onAppear` (iOS) only, so on macOS it was a silent no-op and the band
+  came from container state — `ScanSettings.init` migrates a container with a
+  `lastScanDate` to `.everything` and gives a virgin one `.highOnly`. CI's first test met
+  a fresh container, its seeded MEDIUM/LOW findings were filtered out, and no Reveal
+  control existed; later tests passed because that first scan wrote `lastScanDate`.
+  Fixed in `MacRootView.onLaunch`, mutation-verified against a cleared container, pinned
+  by `testReportEverythingIsHonouredOnBothShells`. Local macOS UI suite is 20/20.
+  Diagnosis came from the xcresult AX dump, not guesswork — two earlier hypotheses
+  (a slow runner, then the notification-permission prompt) were both wrong.
   Still open before macOS can gate:
   - that first-launch failure above.
   - LOCALLY (not in CI) the suite still needs `sudo DevToolsSecurity -enable` plus an

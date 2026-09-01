@@ -164,17 +164,23 @@ jobs:
           # runner CAN run macOS XCUITest. First run here was 17 passed / 1 failed — no
           # Automation Mode prompt, no authorization error, `sudo DevToolsSecurity -enable`
           # (step below) sufficed. The one failure was a 30s timeout in
-          # `reachPhotoResults`. Root cause identified 2026-08-30: on a fresh runner
-          # container, `NotificationManager.requestPermission()` in `FerretScanMacApp.init`
-          # opened a permission prompt on first launch and stole focus from the seeded
-          # scan — which is why only the alphabetically FIRST test failed and 17 later
-          # siblings passed. The permission request is now suppressed when the app is
-          # running under XCUITest (`XCTestConfigurationFilePath` in the environment),
-          # DEBUG-only, so a human user is unaffected. Same guard added on iOS.
-          # Promote to soft_fail: false once it has strung together several green runs.
-          # If a NEW failure appears here, chase the cause the same way — do NOT paper
-          # over it with retries, since that turns a soft lane into a permanently-red
-          # one everyone learns to ignore.
+          # `reachPhotoResults`. ROOT-CAUSED AND FIXED 2026-08-31 — and it was a real
+          # product-side PARITY bug, not test flake. `-reportEverything` was applied in
+          # `RootTabView.onAppear` (iOS) ONLY, so on macOS the flag was a silent no-op and
+          # the reported band came from whatever the container happened to hold:
+          # `ScanSettings.init` derives the default from stored state, so a container with a
+          # `lastScanDate` migrates to `.everything` while a virgin one gets `.highOnly`.
+          # On CI the FIRST test therefore met a fresh container, had its seeded MEDIUM/LOW
+          # findings filtered away — the AX dump read "No high-risk findings, Read text from
+          # 2 photos" — and found no Reveal control. Every later test passed because that
+          # first scan had written `lastScanDate`. Hence exactly one failure, always the
+          # alphabetically first test, and green on any developer's lived-in machine.
+          # Fixed by applying the flag in `MacRootView.onLaunch` too, mutation-verified
+          # against a cleared container (fails without it, passes with it), and pinned by
+          # `testReportEverythingIsHonouredOnBothShells` so the next one-shell-only launch
+          # hook fails loudly. Local suite is now 20/20.
+          # Promote to soft_fail: false once this is green on CI for a few runs. Do NOT
+          # paper a future failure over with retries or a skip.
 
     steps:
       - name: Checkout
@@ -297,12 +303,18 @@ jobs:
             -only-testing:"${{ matrix.only_testing }}" \
             -resultBundlePath TestResults.xcresult \
             test 2>&1 | tee xcodebuild-test.log | \
-            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:" || true
+            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:|^###" || true
           # `tee` through a pipeline hides xcodebuild's status, so read the log
           # instead of trusting the exit code of the last command in the pipe.
           if ! grep -q "TEST SUCCEEDED" xcodebuild-test.log; then
             echo "::error::xcodebuild reported failure for ${{ matrix.only_testing }}"
             grep -E " error: |XCTAssert.* failed|Test Case .* failed" xcodebuild-test.log | head -40
+            # Diagnostics a test printed on its failure path (e.g. reachPhotoResults
+            # dumping the accessibility tree). These are `###`-prefixed and the filter
+            # above used to swallow them, so a CI failure arrived with no evidence at
+            # all — three runs were spent guessing before this was noticed.
+            echo "--- test diagnostics (### lines) ---"
+            grep -E "^###" xcodebuild-test.log | head -60 || echo "(none)"
             exit 1
           fi
 

@@ -119,6 +119,19 @@ struct MacRootView: View {
     private func onLaunch() {
         applyAppearance()
         vm.insightsStore = insightsStore
+        #if DEBUG
+        // RootTabView.onAppear parity — this was wired on iOS ONLY, so `-reportEverything`
+        // was a silent no-op on macOS and the sensitivity came purely from whatever the
+        // container happened to hold. `ScanSettings.init` derives the default from stored
+        // state: a container that has completed a scan has a `lastScanDate` and migrates to
+        // `.everything`, a fresh one gets `.highOnly`. So the macOS UI suite passed on a
+        // developer's lived-in container and failed on CI, where the FIRST test ran against
+        // a virgin container, saw its seeded MEDIUM/LOW findings filtered out ("No
+        // high-risk findings, Read text from 2 photos"), and found no Reveal control — while
+        // every later test passed because that first scan had written `lastScanDate`.
+        // That is why exactly one test failed, always the alphabetically first one.
+        if LaunchOptions.reportEverything { settings.sensitivity = .everything }
+        #endif
         // Seed a demo folder for previews/UI tests (DEBUG only), else restore a
         // remembered folder (opt-in, default off) — RootTabView.onAppear parity.
         if !vm.hasFolder, let demo = LaunchOptions.seedDemoFolder ?? LaunchOptions.demoFolder {

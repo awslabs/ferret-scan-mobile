@@ -114,12 +114,12 @@ struct FerretScanMacApp: App {
         // on macOS (NSDockTile), only the reminder notification does.
         let defaults = UserDefaults.standard
         let enabled = defaults.object(forKey: ScanSettings.Keys.reminderEnabled) as? Bool ?? true
-        // Suppress the permission prompt when running under XCUITest — its modal
-        // steals focus on a fresh container's cold first launch, which failed
-        // `testAIControlFollowsTheRevealState` in CI (the alphabetically first test)
-        // while 17 siblings passed. XCUITest sets `XCTestConfigurationFilePath` in
-        // the app-under-test's environment; this DEBUG-only gate is invisible to
-        // release builds and to a human running the app normally.
+        // Suppress the permission prompt when running under XCUITest. This was my first
+        // (wrong) theory for the macOS UI CI failure — the real cause was `-reportEverything`
+        // being wired on the iOS shell only, see MacRootView.onLaunch. The guard is kept on
+        // its own merits: a permission modal is a genuine focus thief, and a UI suite should
+        // not depend on whether the container has already answered it. `XCTestConfigurationFilePath`
+        // is set by testmanagerd on the app-under-test. DEBUG-only, invisible to a human.
         #if DEBUG
         let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         #else

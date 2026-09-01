@@ -83,7 +83,33 @@ class FerretParityUITestCase: XCTestCase {
         // One retry, re-activating first: the same lost-focus no-op `revealAll` guards
         // against also hides the control this waits for.
         app.activate()
-        return app.buttons["Reveal"].waitForExistence(timeout: 30)
+        if app.buttons["Reveal"].waitForExistence(timeout: 30) { return true }
+
+        // Both waits expired. Print what IS on screen so the next CI failure names the
+        // cause instead of just "photo results should be reachable". Prior CI runs failed
+        // this line at ~80s with no diagnostic, which is a debugging tax we should not
+        // pay again — cheap here, invisible on the pass path.
+        let sep = String(repeating: "=", count: 60)
+        print("\n\(sep)\n### reachPhotoResults FAILED — dumping state")
+        print("### state=\(app.state.rawValue) windows=\(app.windows.count)")
+        print("### nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier).filter { !$0.isEmpty })")
+        print("### window titles: \(app.windows.allElementsBoundByIndex.map(\.title))")
+        let buttons = app.buttons.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        print("### buttons(\(buttons.count)): \(buttons.prefix(20))")
+        let ids = app.buttons.allElementsBoundByIndex.map(\.identifier).filter { !$0.isEmpty }
+        print("### button ids(\(ids.count)): \(ids.prefix(20))")
+        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        print("### staticTexts(\(texts.count)): \(texts.prefix(16))")
+        // Sheets/dialogs that could be stealing focus — the real target of this dump.
+        print("### sheets(\(app.sheets.count)) dialogs(\(app.dialogs.count)) alerts(\(app.alerts.count))")
+        for s in app.sheets.allElementsBoundByIndex.prefix(3) {
+            print("###   sheet: title='\(s.title)' buttons=\(s.buttons.allElementsBoundByIndex.map(\.label).prefix(6))")
+        }
+        for d in app.dialogs.allElementsBoundByIndex.prefix(3) {
+            print("###   dialog: title='\(d.title)' buttons=\(d.buttons.allElementsBoundByIndex.map(\.label).prefix(6))")
+        }
+        print(sep)
+        return false
     }
 }
 
