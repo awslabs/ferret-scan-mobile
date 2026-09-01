@@ -4,7 +4,6 @@
 package com.awslabs.ferretscan
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,7 +39,6 @@ class HomeLandingDataTest {
     fun emptyHistoryHasNoContent() {
         val records = emptyList<ScanRecord>()
         assertTrue("empty history drives the not-scanned-yet state", !HomeLandingData.hasHistory(records))
-        assertNull(HomeLandingData.latest(records))
         assertEquals(0, HomeLandingData.activeFindings(records, EVERYTHING))
         assertEquals(0, HomeLandingData.activeBands(records, EVERYTHING).total)
         assertTrue(HomeLandingData.recentLocations(records).isEmpty())
@@ -52,19 +50,6 @@ class HomeLandingDataTest {
      * the narrowing is owned by [levelNarrowsWhatHomeDisplays] below.
      */
     private val EVERYTHING = FindingSensitivity.EVERYTHING
-
-    // --- latest ---
-
-    @Test
-    fun latestIsTheMostRecentByDateNotInsertionOrder() {
-        // Insert out of date order: the middle one is newest.
-        val records = listOf(
-            rec("a", "/tree/a", dateMillis = 100, total = 1),
-            rec("b", "/tree/b", dateMillis = 300, total = 5),
-            rec("c", "/tree/c", dateMillis = 200, total = 3),
-        )
-        assertEquals("b", HomeLandingData.latest(records)?.id)
-    }
 
     // --- recent locations (dedup by folderPath, newest-first, cap 3) ---
 

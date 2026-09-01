@@ -1486,16 +1486,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         syncEffectiveToInsights()
     }
 
-    /** Undo all AI adjustments for a file (drop its verdicts). */
-    fun clearAiVerdicts(path: String) {
-        val ids = _state.value.findingsByPath[path]?.findings
-            ?.map { it.qualifiedId(path) }?.toSet() ?: return
-        _state.update { s ->
-            s.copy(aiVerdicts = s.aiVerdicts - ids, aiUnchecked = s.aiUnchecked - ids)
-        }
-        syncEffectiveToInsights()
-    }
-
     /**
      * Drop all AI verdicts (re-mask / background / results replaced). Because verdicts
      * are a pure display overlay (findingsByPath is never mutated), this simply removes
