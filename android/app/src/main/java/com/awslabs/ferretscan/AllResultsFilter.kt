@@ -59,7 +59,6 @@ data class ResultsFilter(
         val none = ResultsFilter()
         fun findingsOfType(type: String) = ResultsFilter(ResultsMode.FINDINGS, type = type)
         fun findingsOfConfidence(c: Confidence) = ResultsFilter(ResultsMode.FINDINGS, confidence = c)
-        fun findingsOfVerdict(v: String) = ResultsFilter(ResultsMode.FINDINGS, verdict = v)
         fun allFindings() = ResultsFilter(ResultsMode.FINDINGS)
         fun files(health: FileHealthFilter) = ResultsFilter(ResultsMode.FILES, health = health)
 
