@@ -129,12 +129,17 @@ and this project adheres to
      `About.kt`/`AboutView.swift`, and `"bin"` skipped `bind.sh`. `ferret.yaml` uses the
      slash-anchored `.git/` precisely to avoid this and documents why at `:60-64`.
 
-  The `--config` argument had to be removed rather than repointed: gitignoring the
-  directory while the committed hook still named that path made ferret-scan hard-error
-  (`failed to load config … no such file or directory`, exit 1 on every file) for anyone
-  without the local file. The remaining `--checks` arg still narrows to 7 of 19
-  validators; see `docs/backlog.md` — dropping it now measures green, but it widens what
-  blocks commits on both platforms, so it is not bundled here.
+  The hook still passes `--config .devsecops/ferret-scan.yaml`, by design: `pre-commit`
+  runs on a developer machine, where the local file adds internal-URL detection on top of
+  what `ferret.yaml` covers. **The trade-off is explicit** — ferret-scan hard-errors
+  (`failed to load config … no such file or directory`, exit 1 on *every* file) when that
+  path is absent, so a clone without `.devsecops/` must either add the file or drop the
+  flag, after which root `ferret.yaml` is auto-discovered. Nothing in CI runs ferret-scan
+  today, so `ferret.yaml` is currently the fallback rather than the CI path.
+
+  The remaining `--checks` arg still narrows to 7 of 19 validators; see
+  `docs/backlog.md` — dropping it now measures green, but it widens what blocks commits on
+  both platforms, so it is not bundled here.
 
 - **Android: photo OCR decodes at a bounded size, so a photo scan is faster and far
   less likely to run out of memory.** `InputImage.fromFilePath` decodes at full

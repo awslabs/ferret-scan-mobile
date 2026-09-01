@@ -50,6 +50,13 @@ repos:
             "CLOUD_RESOURCES,EMAIL,INTELLECTUAL_PROPERTY,IP_ADDRESS,OTP,SECRETS,SOCIAL_MEDIA",
             "--disable-ip-types",
             "trademark,copyright,trade_secret",
+            # Local-only config (gitignored): adds internal-URL detection on top of
+            # what root ferret.yaml covers. pre-commit runs on a developer machine,
+            # where this file exists. NOTE: ferret-scan exits 1 on every file if the
+            # path is missing, so a clone without .devsecops/ needs either the file
+            # or this flag dropped (root ferret.yaml is then auto-discovered).
+            "--config",
+            ".devsecops/ferret-scan.yaml",
           ]
         files: '\.(go|java|json|kt|kts|md|py|sh|sql|swift|txt|xml|yaml|yml)$'
         exclude: '(^\.git/|\.ash/|\.cache/|\.devsecops/|\.dsr/|\.idea/|\.kiro/|\.venv/|\.virtualenv/|__pycache__/|\.pytest_cache/|\.mypy_cache/|\.ruff_cache/|\.tox/|\.terraform/|\.next/|\.nuxt/|\.svelte-kit/|\.turbo/|\.docusaurus/|_build/|site/|bin/|cdk\.out/|dist/|node_modules/|\.pnpm-store/|\.yarn/|bower_components/|\.vscode/|out/|\.output/|\.nyc_output/|test-results/|reports/|tmp/|temp/|logs/|setup\.sh|vendor/|Pods/|venv/|test_|_test\.|Tests?\.swift$|Test\.kt$|Tests\.kt$|scripts/seed-sim-testdata\.sh$|^tools/|^CODE_OF_CONDUCT\.md$|^ferret\.yaml$|^docs/backlog\.md$|ios/FerretScan/Platform/LaunchOptions\.swift$|^README\.md$|\.DS_Store$|Thumbs\.db$|.*\.pyc$|.*\.pyo$|.*\.swp$|.*\.swo$|.*\.log$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|poetry\.lock$|Pipfile\.lock$|Gemfile\.lock$|\.terraform\.lock\.hcl$|terraform\.tfstate$|cdk\.context\.json$)'
