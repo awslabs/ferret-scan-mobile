@@ -121,7 +121,7 @@ and this project adheres to
      internal infrastructure, so shipping it discloses exactly what it was meant to
      protect. `ferret.yaml:165-174` had already reached that conclusion and dropped
      them; the hook was still pointed at the file that had not. *Untracking does not
-     unpublish* — the patterns remain in history from `b5993ec`.
+     unpublish* — the patterns remain in history from `c1948fa`.
   2. **It silently blinded the scan to `.github/`.** The engine's `isExcluded()` falls
      back to a raw `strings.Contains(path, pattern)`, so the template's bare `".git"`
      matched `.github/workflows/*.yml` and **all 8 CI workflow files went unscanned** —
