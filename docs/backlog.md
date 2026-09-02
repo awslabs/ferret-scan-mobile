@@ -297,13 +297,14 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   to 31). `.devsecops/` is now gitignored and untracked, kept as a local-only override
   for internal-URL detection and trimmed 1178 → ~185 lines.
 
-  It had to leave the repo: the file listed **15+ internal Amazon hostname patterns**
-  (isengard, river, issues, approvals, sentry, midway-auth, aka, corp.amazon.com,
-  w.amazon.com, a2z.com, aws.dev …) in a **public** repo — a pattern list like that is
-  itself a directory of internal infrastructure, so publishing it discloses exactly what
-  it was meant to protect. `ferret.yaml:165-174` had already reached that conclusion and
-  removed them; the hook was still pointed at the file that had not.
-  **Note: untracking does not unpublish.** The patterns remain in history from `b5993ec`
+  It had to leave the repo: the file listed **15+ internal hostname patterns** — internal
+  tooling, auth, ticketing and corporate-domain wildcards — in a **public** repo. A pattern
+  list like that is itself a directory of internal infrastructure, so publishing it
+  discloses exactly what it was meant to protect. That reasoning applies to naming them
+  here too, so they are described rather than enumerated; the local file is the reference.
+  `ferret.yaml:165-174` had already reached that conclusion and removed them; the hook was
+  still pointed at the file that had not.
+  **Note: untracking does not unpublish.** The patterns remain in history from `c1948fa`
   on `origin/main`; removing them from the tip is not the same as removing them from the
   repo.
 
