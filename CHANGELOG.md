@@ -13,6 +13,32 @@ and this project adheres to
 
 ### Added
 
+- **Dependabot now watches the Go module, so an engine release cannot go unnoticed.**
+  `.github/dependabot.yml` covered `github-actions` only, which left the one dependency
+  that decides what the app detects — `github.com/awslabs/ferret-scan/v2` — with nothing
+  watching it. The gap is not hypothetical: the pre-commit hook was moved to **v2.4.3**
+  in `93db0bb` while `go.mod` stayed on **v2.4.2**, so the scanner gating our commits and
+  the engine shipped to users were different versions of the same tool, and the
+  divergence was invisible because neither file mentions the other.
+
+  **Deliberately a scheduled PR, not a build-time resolve.** `make verify` is
+  `go mod verify` — checking every dependency against `go.sum` is the supply-chain guard
+  that replaced the hand-rolled `engine.lock` SHA check, and a build that chooses its own
+  version has nothing left to verify. `scripts/bind.sh` already argues this about the
+  gomobile CLI ("do NOT use `@latest` — an unpinned/compromised tool would trojan the
+  shipped binary"); the engine *is* the scanning logic, so it earns more caution, not
+  less. A floating pin would also make About disagree with itself across two builds of
+  one commit, and would move detection output underneath goldens calibrated against a
+  known engine — a silent bump changes what users are told about their own files.
+
+  The adopt path is the review: a `go.sum` change busts the xcframework cache key in
+  `tests-apple.yml`, forcing a fresh `gomobile bind` per platform and re-running both
+  suites against the new engine. The engine is **excluded from the grouped indirect
+  bumps** so it lands in a PR of its own, where the goldens are the point of the diff,
+  and `golang.org/x/mobile` is **ignored** because `bind.sh` re-pins it via `go get` on
+  every build — a bump there would be reverted by the next `make framework`, and moving
+  it for real also means reinstalling the `gomobile` and `gobind` CLIs at the matching
+  ref, which an updater cannot do.
 - **Android: photo-library access, with the partial grant treated as its own answer.**
   `READ_MEDIA_IMAGES` and `READ_MEDIA_VISUAL_USER_SELECTED` are both declared, and
   `READ_EXTERNAL_STORAGE` is capped at `maxSdkVersion="32"`. Both modern permissions on
