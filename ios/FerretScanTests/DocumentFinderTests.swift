@@ -71,4 +71,50 @@ final class DocumentFinderTests: XCTestCase {
         XCTAssertFalse(doc.sizeHuman.isEmpty)
         XCTAssertEqual(doc.iconName, "doc") // .txt falls through to the default doc icon
     }
+
+    /// ODF TEMPLATES reach the file list, and arrive with an icon rather than as unknowns.
+    ///
+    /// Engine v2.4.3 (#528/#530) started accepting `.ott`/`.ots`/`.otp`, which were
+    /// refused before any preprocessor saw them. The finder takes its scannable set from
+    /// the engine gate (`pkg/scan.CanProcessFile`) rather than a list in this repo, so
+    /// that support arrived here with no code change — and with no icon either, drawn
+    /// with the generic "doc" fallback until `iconName` learned them.
+    ///
+    /// Both halves are asserted on purpose, because they fail in opposite directions and
+    /// an engine bump can cause either: dropping the extensions upstream makes the first
+    /// half fail, while adding a family the icon map does not know makes the second fail.
+    /// A template is a likely place for a filled-in form to be saved, so a silent
+    /// downgrade to "unknown file" is worth catching.
+    func testODFTemplatesAreScannableAndIconed() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // The engine gate gets to decide on these; the content only has to be a
+        // plausible ZIP container, as an ODF file is.
+        let expected: [String: String] = [
+            "letterhead.ott": "doc.text",
+            "budget.ots": "tablecells",
+            "deck.otp": "rectangle.on.rectangle",
+        ]
+        for name in expected.keys {
+            try write("PK\u{03}\u{04}odf-template", to: dir, name)
+        }
+
+        let result = DocumentFinder.find(in: dir, recursive: false)
+        XCTAssertNil(result.fatalError, "engine returned fatal error: \(result.fatalError ?? "")")
+
+        let byName = Dictionary(uniqueKeysWithValues: result.documents.map { ($0.name, $0) })
+        for (name, icon) in expected {
+            guard let doc = byName[name] else {
+                XCTFail("\(name) is not in the scannable set — engine v2.4.3 accepted ODF "
+                        + "templates, so this is an engine regression, not an icon problem. "
+                        + "Skipped: \(result.skippedFiles.map { "\($0.name) (\($0.reason))" })")
+                continue
+            }
+            XCTAssertEqual(doc.iconName, icon,
+                           "\(name) renders with the '\(doc.iconName)' icon; a newly scannable "
+                           + "file family reached the list without DocumentFinder.iconName "
+                           + "learning it")
+        }
+    }
 }

@@ -108,6 +108,52 @@ and this project adheres to
 
 ### Changed
 
+- **Engine bumped to ferret-scan v2.4.3** (was v2.4.2). The pre-commit hook had already
+  been moved to v2.4.3 in `93db0bb` while `go.mod` stayed behind, so the scanner gating
+  our commits and the engine shipped to users were different versions of the same tool.
+  Both `Mobile.xcframework`s were rebound and About now reports `v2.4.3` on both
+  platforms.
+
+  **Detection is unchanged on the real corpus**: `RealDocScanTests` — the canary, because
+  it scans an actual 10 MB `.docx` rather than a synthetic string — still reports **75
+  findings / 64 high**. 243 iOS tests, 260 macOS tests (which also compile the shared iOS
+  suite, so the `GOOS=ios` build-tag canary is covered) and the Go facade suite all pass,
+  including `TestEngineStillLeaksPathAndOnWhichFD`, so threat-model I-9 has not moved fd
+  again.
+
+  Two upstream changes in this release land close to things this app relies on and were
+  checked rather than assumed. `fix(office)` (#528/#530) makes the engine accept ODF
+  templates (`.ott`/`.ots`/`.otp`), which were refused before any preprocessor saw them —
+  and because the finder takes its scannable set from the engine gate
+  (`pkg/scan.CanProcessFile`) rather than a list in this repo, they started appearing in
+  file lists with no code change **and no icon**, drawn with the generic "doc" fallback.
+  `DocumentFinder.iconName` now places each beside its document counterpart (a template is
+  a likely place for a filled-in form to be saved, so "unknown file" is the wrong answer),
+  and `DocumentFinderTests` asserts both halves through the real engine, since an engine
+  bump can break either: dropping the extensions upstream, or adding a family the icon map
+  does not know. `fix(explain)` (#536) rewrote rationale generation to
+  add per-validator proofs — bank_account's mod-97, address's street-suffix requirement,
+  and the cloud_resources and secrets checks — which matters here because the facade
+  copies `Rationale` **unconditionally** (`scan.go:256`) while `MatchText` and the context
+  fields are gated on `showMatch`, and `FindingRow` renders the rationale on a masked row.
+  Measured on v2.4.3: the enriched prose is still built from check names and confidence
+  deltas only, with no raw value in any of the five validator families exercised.
+- **A tripwire for the rationale field, which is the one finding field outside the mask
+  gate.** `mobile-shared/rationale_surface_test.go` scans a probe file with a synthetic
+  SSN, Visa number, AWS key, IBAN and email at `showMatch: false`, and fails if any
+  finding's rationale contains the value it describes.
+
+  Worth a test rather than trusting the upstream contract because the promise is not ours,
+  the field is prose rather than a typed shape, and it changes — v2.4.3 enriched it in
+  exactly the "quote the evidence" direction whose next honest step is to quote the value
+  being proved. Nothing else in the repo would have noticed: `masked` stays masked,
+  `showMatch` stays false, and no existing assertion reads the prose. Mutation-checked by
+  appending `m.Text` to the rationale in the facade — the test names all five leaks and
+  the file it would surface in. It deliberately pins **no rationale strings**, since a
+  golden there would fail on every upstream improvement and get refreshed without being
+  read, which is how a real leak gets waved through. Two anti-vacuity guards fail the test
+  if the fixture stops producing findings or if `FileOptions.Explain` stops reaching the
+  engine.
 - **`ferret.yaml` is now the committed, authoritative ferret-scan config; `.devsecops/` is
   local-only.** `ferret.yaml` is auto-discovered whenever no `--config` is given, and it is
   verified load-bearing: hide it and an otherwise identical run goes from **0 findings to
