@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Keeps the SHA-pinned GitHub Actions current.
+# Keeps the SHA-pinned GitHub Actions — and the pinned detection engine — current.
 #
 # WHY THIS IS NOT OPTIONAL
 #
@@ -34,3 +34,53 @@ updates:
       # actions/checkout patch is how this gets switched off.
       actions:
         patterns: ["*"]
+
+  # The Go module — which means the DETECTION ENGINE (see ../go.mod).
+  #
+  # WHY THIS IS HERE AND NOT IN THE BUILD
+  #
+  # The engine is an ordinary versioned dependency, so nothing tells us a release
+  # shipped. That gap is measurable: the pre-commit hook was moved to v2.4.3 while
+  # go.mod sat on v2.4.2, so the scanner gating our commits and the engine we ship
+  # to users were different versions of the same tool, and no one noticed.
+  #
+  # The tempting fix is to have the build resolve the newest engine itself. Do NOT.
+  # `make verify` is `go mod verify` — checking every dependency against go.sum is
+  # the supply-chain guard that REPLACED the hand-rolled engine.lock SHA check, and
+  # a build that picks its own version has nothing left to verify. scripts/bind.sh
+  # makes the same argument about the gomobile CLI ("do NOT use @latest — an
+  # unpinned/compromised tool would trojan the shipped binary"); the engine is the
+  # scanning logic itself, so it deserves more caution, not less. A floating pin
+  # also makes About disagree with itself between two builds of one commit, and it
+  # moves detection output — the goldens and RealDocScanTests are calibrated against
+  # a known engine, so a silent bump changes what users are told about their files.
+  #
+  # So: notice on a schedule, adopt through a PR that runs the full gate. A go.sum
+  # change busts the xcframework cache key in tests-apple.yml, which forces a fresh
+  # `gomobile bind` per platform and re-runs both suites against the new engine.
+  # That is the review this bump needs, and it only works if a human merges it.
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      # Deliberately NOT grouped with the engine. These are the engine's own
+      # transitive deps (PDF, TIFF, image, text) — they arrive on their own via
+      # `go mod tidy` when the engine moves, and a bump to one of them in isolation
+      # is a routine review. The engine is the opposite: it changes what the app
+      # detects, so it must land alone, where the goldens are the whole point of
+      # looking at the diff.
+      indirect:
+        patterns: ["*"]
+        exclude-patterns: ["github.com/awslabs/ferret-scan/v2"]
+    ignore:
+      # scripts/bind.sh runs `go get golang.org/x/mobile/bind@$X_MOBILE_REF` on
+      # EVERY build, so it rewrites this pin back on the next `make framework` —
+      # a dependabot bump here would be silently reverted, reopened, reverted.
+      # Moving x/mobile is a three-part change dependabot cannot make: bump
+      # X_MOBILE_REF in bind.sh, and reinstall the gomobile AND gobind CLIs at the
+      # same ref (Makefile.ios prerequisites), because the CLI generates the
+      # XCFramework and must match the library it binds.
+      - dependency-name: golang.org/x/mobile
