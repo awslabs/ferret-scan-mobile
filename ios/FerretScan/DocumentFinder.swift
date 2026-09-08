@@ -31,9 +31,15 @@ struct FoundDocument: Identifiable, Hashable {
         if path.hasPrefix("photo:") { return "photo" }
         switch ext.lowercased() {
         case ".pdf": return "doc.richtext"
-        case ".doc", ".docx", ".odt", ".rtf": return "doc.text"
-        case ".xls", ".xlsx", ".ods", ".csv", ".tsv": return "tablecells"
-        case ".ppt", ".pptx", ".odp": return "rectangle.on.rectangle"
+        // The ODF TEMPLATE extensions (.ott/.ots/.otp) sit beside their document
+        // counterparts because engine v2.4.3 started accepting them, and the finder
+        // takes its scannable set from the engine gate rather than a list here — so
+        // they began appearing in file lists on their own, drawn with the generic
+        // "doc" icon. A template is where a form with real data in it tends to be
+        // saved, so it is worth naming rather than leaving as an unknown.
+        case ".doc", ".docx", ".odt", ".ott", ".rtf": return "doc.text"
+        case ".xls", ".xlsx", ".ods", ".ots", ".csv", ".tsv": return "tablecells"
+        case ".ppt", ".pptx", ".odp", ".otp": return "rectangle.on.rectangle"
         case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
              ".heic", ".heif", ".webp", ".cr2", ".nef", ".arw", ".raw":
             return "photo"
