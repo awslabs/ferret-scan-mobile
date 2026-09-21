@@ -23,7 +23,15 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: "/" # covers .github/workflows/** AND .github/actions/**
+    # NOT just "/": for the github-actions ecosystem, "/" covers only
+    # .github/workflows/** plus an action.yml at the repository root — composite
+    # actions under .github/actions/ are NOT included (GitHub's dependabot
+    # options reference), which is how setup-android-build's pins went stale
+    # while everything else moved. Each composite action's directory must be
+    # listed explicitly.
+    directories:
+      - "/"
+      - "/.github/actions/setup-android-build"
     schedule:
       interval: weekly
     commit-message:
