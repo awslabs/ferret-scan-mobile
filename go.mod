@@ -11,6 +11,15 @@ go 1.26
 
 require github.com/awslabs/ferret-scan/v2 v2.4.3
 
+// The gomobile/gobind CLIs generate the shipped XCFramework, and CI pins them to
+// the SAME x/mobile version this module requires (tests-apple.yml reads it via
+// `go list -m`). Nothing in the module's own packages imports x/mobile, so a bare
+// `go mod tidy` used to DROP the requirement — which is exactly what dependabot's
+// updater did while bumping the engine, breaking every Apple CI lane at the
+// "Install gomobile" step. The tool directive makes the requirement load-bearing
+// to tidy itself, so no tidy — human or bot — can remove it again.
+tool golang.org/x/mobile/cmd/gomobile
+
 require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
