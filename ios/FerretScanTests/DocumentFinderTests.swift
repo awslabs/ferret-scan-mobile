@@ -95,10 +95,18 @@ final class DocumentFinderTests: XCTestCase {
             "letterhead.ott": "doc.text",
             "budget.ots": "tablecells",
             "deck.otp": "rectangle.on.rectangle",
+            // v2.5.0's arrival by the same route: SVG prose extraction (upstream
+            // #573) put .svg in the scannable set with no icon here.
+            "diagram.svg": "photo",
         ]
-        for name in expected.keys {
+        for name in expected.keys where name.hasSuffix(".svg") == false {
             try write("PK\u{03}\u{04}odf-template", to: dir, name)
         }
+        // The SVG gate sniffs CONTENT, not just the extension — a ZIP header named
+        // .svg is refused as "Unsupported file type", so the fixture must be real
+        // (minimal) SVG XML for the engine to admit it.
+        try write(#"<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>"#,
+                  to: dir, "diagram.svg")
 
         let result = DocumentFinder.find(in: dir, recursive: false)
         XCTAssertNil(result.fatalError, "engine returned fatal error: \(result.fatalError ?? "")")

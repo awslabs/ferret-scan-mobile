@@ -134,6 +134,42 @@ and this project adheres to
 
 ### Changed
 
+- **Engine bumped to ferret-scan v2.5.0** (was v2.4.3, skipping v2.4.4/v2.4.5), and this
+  time all three version surfaces move together: `go.mod`, the pre-commit `rev:`, **and
+  the hook's actual binary** — upstream's hook entry is a stub whose scanner comes from an
+  *unpinned* `additional_dependencies: ['ferret-scan']`, so the local config now overrides
+  it with `ferret-scan==2.5.0`. That is the third line to bump on every adoption; `rev:`
+  alone never pinned the thing that runs (the drift CHANGELOG already records once).
+  `go 1.26 → 1.27` comes with it (upstream requires it; CI follows via
+  `go-version-file: go.mod`).
+
+  **Detection is unchanged on the real corpus** across ~90 upstream commits:
+  `RealDocScanTests` still reports **75 findings / 64 high**, and every suite passes —
+  244 iOS unit, full iOS UI, 261 macOS, Go facade including both tripwires (the I-9
+  stderr leak has not moved fd; the rationale stays value-free, upstream's minor being
+  mostly redaction/disclosure work: run-split Office/RTF redaction, named skipped-type
+  coverage, config-provenance disclosure).
+
+  What the diff *did* change for this app: **SVG joined the scannable set** (upstream
+  #573 extracts an SVG's prose instead of its geometry), by the same silent route as
+  v2.4.3's ODF templates — the finder takes its set from the engine gate, so `.svg`
+  appeared in file lists with no icon. `DocumentFinder.iconName` now files it with the
+  image family, and the icon test covers it; notably the SVG gate sniffs **content**, not
+  extension — a ZIP header named `.svg` is refused — so the fixture is real SVG XML.
+- **Dependabot now watches the composite action too, and the audit that found it.**
+  GitHub's `github-actions` ecosystem with `directory: "/"` covers only
+  `.github/workflows/**` plus a root `action.yml` — **not** `.github/actions/**`, despite
+  this file's old comment claiming otherwise. That is why
+  `.github/actions/setup-android-build/action.yml`'s pins (setup-java v5.7.0,
+  setup-android v4.0.1) sat stale while every workflow pin moved. The entry now lists
+  `directories: ["/", "/.github/actions/setup-android-build"]`; the stale pins themselves
+  are left for dependabot's next weekly run to bump through the normal reviewed route
+  (they gate Android CI lanes only). Deliberately NOT updated: `golang.org/x/mobile`
+  (newer ref exists, 2026-09-08; all 20 commits in the range reviewed — Android/NDK work,
+  CLI robustness, nothing iOS-relevant — and bundling a codegen-toolchain change into an
+  engine bump would confound the goldens diff; adopt separately per bind.sh's recipe),
+  and `FHPythonUtils/LicenseCheck` (its DO-NOT-BUMP comment documents two live 2026.x
+  regressions).
 - **Engine bumped to ferret-scan v2.4.3** (was v2.4.2). The pre-commit hook had already
   been moved to v2.4.3 in `93db0bb` while `go.mod` stayed behind, so the scanner gating
   our commits and the engine shipped to users were different versions of the same tool.

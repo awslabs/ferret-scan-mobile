@@ -40,8 +40,10 @@ struct FoundDocument: Identifiable, Hashable {
         case ".doc", ".docx", ".odt", ".ott", ".rtf": return "doc.text"
         case ".xls", ".xlsx", ".ods", ".ots", ".csv", ".tsv": return "tablecells"
         case ".ppt", ".pptx", ".odp", ".otp": return "rectangle.on.rectangle"
+        // .svg joined the scannable set when engine v2.5.0 learned to extract an
+        // SVG's prose (upstream #573) — same silent arrival as the ODF templates.
         case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
-             ".heic", ".heif", ".webp", ".cr2", ".nef", ".arw", ".raw":
+             ".heic", ".heif", ".webp", ".cr2", ".nef", ".arw", ".raw", ".svg":
             return "photo"
         case ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma":
             return "waveform"
