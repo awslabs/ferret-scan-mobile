@@ -318,6 +318,27 @@ and this project adheres to
 
 ### Fixed
 
+- **The iOS UI gate no longer flakes on the seeded photo scan.**
+  `PhotoResultsRoutingUITests` failed on `main` (run 35657003196) with the Dashboard and
+  the photo sheet both still presented after the unwind — and the xcresult showed the
+  unwind had tapped **nothing**: it sampled the stack 2s after launch, found one covered
+  "Done", and its `guard … else { break }` exited. The cause is in how `-seedPhotos`
+  builds its stack: the sheet's `onAppear` starts a real engine scan in a **detached
+  task**, and only its completion presents the Dashboard. XCUITest's launch-idle waits on
+  the main run loop and animations, not background tasks, so on a slower runner
+  `launch()` returns before the Dashboard exists and the unwind races it.
+
+  Reproduced locally by delaying the seed's completion 3s (a temporary DEBUG-only
+  mutation): **both** tests using the loop failed — the sibling
+  `testPhotoRowInFilesModeOpensItsDetail`, which flaked on #77, has the identical loop —
+  here via the mirror failure, tapping the sheet's Done before the results landed. With
+  the fix, both pass under the same mutation, and the full iOS UI suite is green at normal
+  timing. The shared `unwindSeededPhotoScan` helper waits for the seed's LAST
+  presentation, dismisses each layer through its own navigation bar's Done (ending the
+  "which of two Done buttons" guess), and waits for each bar to be gone. The row-opens
+  assertion in the sibling test now waits for All Findings to disappear instead of
+  checking once after a fixed 2s sleep, which could not tell "did not navigate" from
+  "has not navigated yet".
 - **`pre-commit` failed repo-wide on a clean tree (#69), for two unrelated reasons.**
   The ASH half was one missing entry in `.ash/.ash.yaml`. The `ferret-scan` half was a
   **detector change in the scanner itself**: v2.4.3 reports `API_KEY_OR_SECRET` at up to

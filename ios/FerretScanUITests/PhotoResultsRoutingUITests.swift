@@ -22,24 +22,11 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         app.launchArguments += ["-seedPhotos", "-reportEverything"]
         app.launch()
 
-        // The seeded scan completes and presents its dashboard OVER the sheet, so there are
-        // two things stacked above the tab. Dismiss until the tab bar is actually hittable
-        // rather than assuming a depth — and verify we got there, because an earlier version
-        // of this test asserted from the dashboard and passed by matching the "Scan Photos"
-        // BUTTON label, which proves nothing about the tab underneath.
-        // Unwind by tapping the one HITTABLE "Done" each time. Two exist — the dashboard's
-        // and the photo sheet's underneath it — and `app.buttons["Done"]` does not choose
-        // between them. Checking the tab bar instead does not work either: its buttons
-        // report `exists == true` while covered, so `waitForExistence` succeeds, the tap
-        // silently does nothing, and the test then asserts against the DASHBOARD. That is
-        // exactly how an earlier version of this test passed without inspecting the tab.
-        for _ in 0..<4 {
-            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-                .allElementsBoundByIndex
-            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
-            hittable.tap()
-            Thread.sleep(forTimeInterval: 2)
-        }
+        // The seeded scan presents its dashboard OVER the sheet, so two things are stacked
+        // above the tab. Verify we got past both, because an earlier version of this test
+        // asserted from the dashboard and passed by matching the "Scan Photos" BUTTON
+        // label, which proves nothing about the tab underneath.
+        unwindSeededPhotoScan(app)
 
         // Prove we are on the tab before reading anything off it.
         XCTAssertFalse(app.navigationBars["Dashboard"].exists,
@@ -250,14 +237,7 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         app.launchArguments += ["-seedPhotos", "-reportEverything"]
         app.launch()
 
-        // Unwind the seeded scan's dashboard + sheet to reach the tab.
-        for _ in 0..<4 {
-            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-                .allElementsBoundByIndex
-            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
-            hittable.tap()
-            Thread.sleep(forTimeInterval: 2)
-        }
+        unwindSeededPhotoScan(app)
         XCTAssertTrue(app.navigationBars["Ferret Scan"].waitForExistence(timeout: 10),
                       "did not reach the Scan tab")
 
@@ -283,12 +263,59 @@ final class PhotoResultsRoutingUITests: XCTestCase {
                       "no photo row in Files mode; cells were "
                       + "\(app.cells.allElementsBoundByIndex.map(\.label).prefix(8))")
         target.tap()
-        Thread.sleep(forTimeInterval: 2)
 
         // THE assertion: we left All Findings for a detail screen. Before the fix the tap
-        // did nothing and we stayed put.
-        XCTAssertFalse(app.navigationBars["All Findings"].exists,
-                       "tapping a photo row did nothing — the finding is unreachable. "
-                       + "Nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+        // did nothing and we stayed put. Waited for rather than sampled after a fixed pause:
+        // an absence checked once cannot tell "did not navigate" from "has not navigated
+        // YET", and a push on a loaded runner can outlast any fixed sleep.
+        XCTAssertTrue(app.navigationBars["All Findings"].waitForNonExistence(timeout: 10),
+                      "tapping a photo row did nothing — the finding is unreachable. "
+                      + "Nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+    }
+
+    /// Dismiss a `-seedPhotos` launch down to the Scan tab.
+    ///
+    /// The seed builds its stack in stages, and the last stage is invisible to XCUITest's
+    /// launch-idle wait: the tab presents the Photo Scan sheet, the sheet's `onAppear`
+    /// starts a real engine scan in a DETACHED task, and only when that finishes does the
+    /// scan-complete handler present the Dashboard over the sheet. Idle tracks the main run
+    /// loop and animations, not background tasks — so on a slow runner `launch()` returns
+    /// before the Dashboard exists, and whatever the test does next races it.
+    ///
+    /// The old unwind sampled the stack once per pass and broke on "no hittable Done",
+    /// which lost that race in both directions. On CI it sampled mid-presentation — one
+    /// Done, covered by the incoming Dashboard — broke with ZERO taps, and every assertion
+    /// after it described the Dashboard. With the scan merely finishing late, it tapped the
+    /// sheet's Done first and dismissed the screen the results were about to land on.
+    ///
+    /// So: wait for the seed's LAST presentation before dismissing anything, then close
+    /// each layer through its OWN navigation bar's Done — which removes the "which of two
+    /// Done buttons" ambiguity by construction — and wait for that bar to be gone before
+    /// touching the next, since a dismissal animates too. Hittable, not merely existing:
+    /// a covered or still-sliding control reports `exists == true` and swallows the tap.
+    private func unwindSeededPhotoScan(_ app: XCUIApplication,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        guard app.navigationBars["Dashboard"].waitForExistence(timeout: 30) else {
+            XCTFail("the seeded photo scan never presented its dashboard", file: file, line: line)
+            return
+        }
+        for layer in ["Dashboard", "Scan Photos"] {
+            let bar = app.navigationBars[layer]
+            let done = bar.buttons["Done"]
+            let tappable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hittable == true"), object: done)
+            guard XCTWaiter().wait(for: [tappable], timeout: 10) == .completed else {
+                XCTFail("\(layer)'s Done never became tappable. Nav bars: "
+                        + "\(app.navigationBars.allElementsBoundByIndex.map(\.identifier))",
+                        file: file, line: line)
+                return
+            }
+            done.tap()
+            guard bar.waitForNonExistence(timeout: 10) else {
+                XCTFail("\(layer) was still presented after its Done was tapped",
+                        file: file, line: line)
+                return
+            }
+        }
     }
 }
