@@ -14,23 +14,37 @@ final class AllFindingsUITests: XCTestCase {
     /// all. (The literal key is deliberately not repeated here: it trips the repo's
     /// detect-secrets pre-commit hook, and a comment does not need it.) The old
     /// assertion therefore pinned one engine version's confidence distribution while
-    /// claiming to check that the screen opened grouped by confidence, and it rotted
-    /// unnoticed because the UI suites are excluded from CI.
-    private func confidenceHeaderExists(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            for band in ["High", "Medium", "Low"] {
-                let header = app.staticTexts.matching(
-                    NSPredicate(format: "label BEGINSWITH %@", band + " · ")).firstMatch
-                if header.exists { return true }
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return false
+    /// claiming to check that the screen opened grouped by confidence.
+    ///
+    /// ONE query with an OR predicate. This used to be a hand-rolled `Date()` deadline
+    /// loop running three separate full-tree queries per pass; on a starved CI runner one
+    /// of those took ~41s (a 30s snapshot timeout plus a retry), so only three fit in the
+    /// budget and the loop gave up while the query it was waiting on was still running.
+    private func confidenceHeader(_ app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+            "High · ", "Medium · ", "Low · ")).firstMatch
+    }
+
+    /// The PRECONDITION, waited for patiently and reported separately.
+    ///
+    /// `-openAllFindings` presents the list only when the `-seedLarge` scan FINISHES
+    /// (ContentView's `onChange(of: vm.isDetecting)`), and that scan runs in detached
+    /// tasks XCUITest's launch-idle does not wait for. On CI it has run past 70s — one
+    /// file alone took ~30s — so it outlasted the 20s the grouping check used to share
+    /// with it, and "the scan has not finished" failed as "All Findings did not open
+    /// grouped by confidence". Runner speed is not what these tests are about; the
+    /// grouping assertion after this keeps its own short budget.
+    private func waitForAllFindingsToOpen(_ app: XCUIApplication,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.navigationBars["All Findings"].waitForExistence(timeout: 180),
+                      "All Findings never opened: the seeded -autoScan did not finish "
+                      + "(slow runner or a broken -openAllFindings — NOT a grouping failure)",
+                      file: file, line: line)
     }
 
     func testAllFindingsRegroupsAndDrillsIn() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         // `-reportEverything` so the default high-risk-only level cannot hide the seeded
         // findings; these tests are about GROUPING and SEARCH, not about the default.
         app.launchArguments = ["-seedLarge", "-autoScan", "-openAllFindings",
@@ -38,12 +52,18 @@ final class AllFindingsUITests: XCTestCase {
         app.launch()
 
         // Default grouping is by confidence — assert the SHAPE, not one version's counts.
-        XCTAssertTrue(confidenceHeaderExists(app, timeout: 20),
+        waitForAllFindingsToOpen(app)
+        XCTAssertTrue(confidenceHeader(app).waitForExistence(timeout: 20),
                       "All Findings did not open grouped by confidence")
 
-        // Regroup by Data type via the Organize menu.
+        // Regroup by Data type via the Organize menu. The menu item is waited for: a tap
+        // that looks it up once, before the menu is populated, fails with "No matches"
+        // and reads as a regrouping failure. (firstMatch is the Group-by row, which
+        // precedes Sort-by's own "Data type".)
         app.buttons["Organize"].firstMatch.tap()
-        app.buttons["Data type"].firstMatch.tap()
+        let byType = app.buttons["Data type"].firstMatch
+        XCTAssertTrue(byType.waitForExistence(timeout: 10), "the Organize menu did not open")
+        byType.tap()
         // A data-type section header should now appear. Prefix match, not "· 5": the count
         // depends on what the engine finds in the seed, which is not what this asserts.
         let typeHeader = app.staticTexts.matching(
@@ -65,13 +85,14 @@ final class AllFindingsUITests: XCTestCase {
     }
 
     func testSearchNarrowsFindings() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         // `-reportEverything` so the default high-risk-only level cannot hide the seeded
         // findings; these tests are about GROUPING and SEARCH, not about the default.
         app.launchArguments = ["-seedLarge", "-autoScan", "-openAllFindings",
                                "-noAutoDashboard", "-reportEverything"]
         app.launch()
-        XCTAssertTrue(confidenceHeaderExists(app, timeout: 20),
+        waitForAllFindingsToOpen(app)
+        XCTAssertTrue(confidenceHeader(app).waitForExistence(timeout: 20),
                       "All Findings did not open grouped by confidence")
 
         // Target the All Findings search field specifically (there is another

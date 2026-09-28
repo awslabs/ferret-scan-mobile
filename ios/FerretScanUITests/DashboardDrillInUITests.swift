@@ -13,15 +13,18 @@ final class DashboardDrillInUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     func testDashboardTileToFileDrillIn() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         // Seed + auto-scan and auto-present the Dashboard (-openDashboard, parity
         // with the -openAllFindings hook the other UI tests use).
         app.launchArguments = ["-seedLarge", "-autoScan", "-openDashboard"]
         app.launch()
 
-        // Land on the Dashboard.
-        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 20),
-                      "Dashboard did not open")
+        // Land on the Dashboard. PRECONDITION, waited for patiently: -openDashboard
+        // presents it only when the -seedLarge scan FINISHES (ContentView's
+        // onChange(of: vm.isDetecting)), in detached tasks launch-idle does not wait for;
+        // on CI that scan has run past 70s. The drill-in below keeps its short budgets.
+        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 180),
+                      "Dashboard did not open — the seeded -seedLarge scan never finished")
 
         // Open a drill-down list via a stat tile. "Total Findings" routes to the
         // files-with-findings list (guaranteed non-empty with -seedLarge).
