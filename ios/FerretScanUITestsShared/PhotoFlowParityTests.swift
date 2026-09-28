@@ -90,14 +90,21 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
         XCTAssertTrue(revealAll(in: app, expecting: "AIDoubleCheck"),
                       "revealing must expose the AI control")
 
-        // Toggle back to hidden — the same button is now Hide All.
-        app.buttons["Reveal"].firstMatch.activateElement()
-        var vanished = false
-        for _ in 0..<20 where !vanished {
-            if !app.descendants(matching: .any)["AIDoubleCheck"].exists { vanished = true; break }
-            usleep(300_000)
-        }
-        XCTAssertTrue(vanished, "hiding values again must withdraw the AI control")
+        // Toggle back to hidden. NOT immediately: the AI control appears once the FIRST
+        // photo is revealed, but Reveal All reveals one engine re-scan at a time, and
+        // until the last lands `allRevealed` is false — so pressing the toggle then
+        // reveals MORE instead of hiding, and the control correctly stays. Wait for the
+        // toggle to offer Hide All (engine time, so patiently). `title` covers the macOS
+        // toolbar item, which reports its text there rather than as the label.
+        let toggle = app.buttons["Reveal"].firstMatch
+        let offersHide = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@ OR title == %@", "Hide All", "Hide All"),
+            object: toggle)
+        XCTAssertEqual(XCTWaiter().wait(for: [offersHide], timeout: 120), .completed,
+                       "Reveal All never finished — the toggle never offered Hide All")
+        toggle.activateElement()
+        XCTAssertTrue(app.descendants(matching: .any)["AIDoubleCheck"].waitForNonExistence(timeout: 10),
+                      "hiding values again must withdraw the AI control")
     }
 
     /// RULE: the source photo is a picture OF the sensitive text, so it is withheld
@@ -109,7 +116,10 @@ final class PhotoFlowParityTests: FerretParityUITestCase {
         // rule), and the click path is covered by the per-platform suites.
         let app = launchSeededPhotos(["-openFirstPhoto"])
         let detail = app.descendants(matching: .any)["PhotoDetail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 40),
+        // PRECONDITION, patient: -openFirstPhoto opens the detail only from the
+        // scan-complete handler, after two detached engine calls launch-idle does not
+        // wait for. The privacy assertion below keeps its own budget.
+        XCTAssertTrue(detail.waitForExistence(timeout: 120),
                       "the photo detail should open")
         let hidden = app.descendants(matching: .any)["PhotoHidden"]
         XCTAssertTrue(hidden.waitForExistence(timeout: 30),

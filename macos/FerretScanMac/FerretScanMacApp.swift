@@ -120,8 +120,12 @@ struct FerretScanMacApp: App {
         // its own merits: a permission modal is a genuine focus thief, and a UI suite should
         // not depend on whether the container has already answered it. `XCTestConfigurationFilePath`
         // is set by testmanagerd on the app-under-test. DEBUG-only, invisible to a human.
+        // `FERRET_UI_TESTING` comes from the UI suites' shared launch factory
+        // (`makeAppUnderTest()`); on iOS the testmanagerd variable is NOT set on the
+        // app-under-test, so the explicit flag is what makes the two shells agree.
         #if DEBUG
-        let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let env = ProcessInfo.processInfo.environment
+        let underXCUITest = env["FERRET_UI_TESTING"] == "1" || env["XCTestConfigurationFilePath"] != nil
         #else
         let underXCUITest = false
         #endif

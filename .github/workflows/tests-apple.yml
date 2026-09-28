@@ -186,6 +186,56 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Pick the simulator FIRST, and start booting it now.
+      #
+      # Picked by UDID, never by name: the image controls which devices exist, and a name
+      # that works today disappears on the next image bump (already failed locally —
+      # "iPhone 16 Pro" was not installed). The RUNTIME must match the iphonesimulator SDK
+      # (else the newest older one, never a newer one this Xcode may not drive). The old
+      # "first iPhone listed" took the OLDEST runtime — iOS 26.2 against the 26.5 SDK —
+      # which is where a 157s app stall in the export hand-off was recorded (run
+      # 35655944327).
+      #
+      # Booted HERE, before Go setup, gomobile, xcodegen and the build, rather than lazily
+      # by xcodebuild inside the test session: in run 36424070243 the cold boot's tail
+      # landed on the first tests — the xctrunner took 47s to install and 77s to launch,
+      # one accessibility query took 36s, and the alphabetically-first AllFindingsUITests
+      # failed on a starved simulator. `bootstatus -b` returns once the device is Booted
+      # (~10s); the expensive settling after that now overlaps the build.
+      - name: Pick and boot a simulator
+        if: matrix.platform == 'iOS'
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sims.json"
+          PICK=$(SDK="$SDK" python3 - "$RUNNER_TEMP/sims.json" <<'PY' || true
+          import json, os, re, sys
+          want = tuple(int(x) for x in os.environ["SDK"].split(".")[:2])
+          devs = json.load(open(sys.argv[1]))["devices"]
+          def ver(key):
+              m = re.search(r"\.iOS-(\d+)-(\d+)", key)
+              return (int(m.group(1)), int(m.group(2))) if m else None
+          runtimes = sorted((v, k) for k in devs if (v := ver(k)) and v <= want)
+          for v, k in reversed(runtimes):
+              for d in devs[k]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print(d["udid"], ".".join(map(str, v)), d["name"], sep="\t")
+                      sys.exit(0)
+          sys.exit(1)
+          PY
+          )
+          if [ -z "$PICK" ]; then
+            echo "::error::no iPhone simulator on an iOS runtime <= the $SDK SDK on this runner"
+            xcrun simctl list runtimes
+            xcrun simctl list devices available | head -40
+            exit 1
+          fi
+          IFS=$'\t' read -r UDID RUNTIME NAME <<< "$PICK"
+          echo "Using simulator: $NAME ($UDID), iOS $RUNTIME, SDK $SDK"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "TEST_DESTINATION=platform=iOS Simulator,id=$UDID" >> "$GITHUB_ENV"
+          time xcrun simctl bootstatus "$UDID" -b
+
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -252,25 +302,6 @@ jobs:
       - name: Generate the Xcode project
         run: cd ios && xcodegen generate
 
-      # A hardcoded simulator NAME is a time bomb: the runner image's Xcode decides
-      # which devices exist, and the name that works today disappears on the next
-      # image bump (this already failed locally — "iPhone 16 Pro" was not installed).
-      # Resolve the first available iPhone by UDID instead.
-      - name: Pick a simulator
-        if: matrix.platform == 'iOS'
-        run: |
-          set -euo pipefail
-          LINE=$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPhone" | head -1)
-          if [ -z "$LINE" ]; then
-            echo "::error::no iPhone simulator available on this runner"
-            xcrun simctl list devices available | head -40
-            exit 1
-          fi
-          UDID=$(printf '%s' "$LINE" | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/')
-          NAME=$(printf '%s' "$LINE" | sed -E 's/^[[:space:]]*//; s/ \(.*//')
-          echo "Using simulator: $NAME ($UDID)"
-          echo "TEST_DESTINATION=platform=iOS Simulator,id=$UDID" >> "$GITHUB_ENV"
-
       - name: Set the macOS destination
         if: matrix.platform == 'macOS'
         run: echo "TEST_DESTINATION=platform=macOS" >> "$GITHUB_ENV"
@@ -285,6 +316,13 @@ jobs:
           set -euo pipefail
           sudo DevToolsSecurity -enable
           DevToolsSecurity -status
+
+      # Idempotent: returns at once if the early boot completed; boots it if anything
+      # (a runner quirk, a crashed simulator service) left it shut down since.
+      - name: Make sure the simulator is booted
+        if: matrix.platform == 'iOS'
+        timeout-minutes: 10
+        run: xcrun simctl bootstatus "$SIM_UDID" -b
 
       # Telemetry stays DORMANT here: no App ID is injected, so the SDK is never
       # initialized and no connection is attempted. Deliberate — a test run must not
@@ -303,7 +341,10 @@ jobs:
             -only-testing:"${{ matrix.only_testing }}" \
             -resultBundlePath TestResults.xcresult \
             test 2>&1 | tee xcodebuild-test.log | \
-            grep -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:|^###" || true
+            grep --line-buffered -E "Test Case|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|error:|^###" || true
+          # --line-buffered: grep writing to a pipe block-buffers, so every filtered line
+          # used to reach the log at the END, all stamped with the same second — which
+          # made the job log useless for "when did this test stall".
           # `tee` through a pipeline hides xcodebuild's status, so read the log
           # instead of trusting the exit code of the last command in the pipe.
           if ! grep -q "TEST SUCCEEDED" xcodebuild-test.log; then

@@ -60,21 +60,29 @@ import XCTest
 extension XCTestCase {
 
     /// The app under test, launched the way that actually produces a window.
+    ///
+    /// Also tells the app it is under a UI suite (`FERRET_UI_TESTING`), so it skips the
+    /// notification permission prompt. An ENVIRONMENT variable, not a launch argument,
+    /// because tests assign `launchArguments = [...]` wholesale and would erase it.
     static func makeAppUnderTest() -> XCUIApplication {
+        let app: XCUIApplication
         #if os(macOS)
-        guard let url = builtMacAppURL else {
+        if let url = builtMacAppURL {
+            app = XCUIApplication(url: url)
+        } else {
             // Falling back to `XCUIApplication()` would reintroduce the windowless launch
             // and read as a broken product, so say plainly what went wrong instead.
             XCTFail("Could not locate FerretScanMac.app next to the test bundle at "
                     + "\(Bundle(for: self).bundleURL.path). The macOS UI suite must launch "
                     + "the app by URL — see AppUnderTest.swift for why.")
-            return XCUIApplication()
+            app = XCUIApplication()
         }
-        return XCUIApplication(url: url)
         #else
         // iOS launches the app-under-test normally; the defect above is macOS-only.
-        return XCUIApplication()
+        app = XCUIApplication()
         #endif
+        app.launchEnvironment["FERRET_UI_TESTING"] = "1"
+        return app
     }
 
     #if os(macOS)

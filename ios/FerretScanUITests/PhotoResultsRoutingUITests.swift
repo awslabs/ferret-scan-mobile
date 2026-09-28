@@ -18,28 +18,15 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
     func testPhotoScanResultsSurviveOntoTheScanTab() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launchArguments += ["-seedPhotos", "-reportEverything"]
         app.launch()
 
-        // The seeded scan completes and presents its dashboard OVER the sheet, so there are
-        // two things stacked above the tab. Dismiss until the tab bar is actually hittable
-        // rather than assuming a depth — and verify we got there, because an earlier version
-        // of this test asserted from the dashboard and passed by matching the "Scan Photos"
-        // BUTTON label, which proves nothing about the tab underneath.
-        // Unwind by tapping the one HITTABLE "Done" each time. Two exist — the dashboard's
-        // and the photo sheet's underneath it — and `app.buttons["Done"]` does not choose
-        // between them. Checking the tab bar instead does not work either: its buttons
-        // report `exists == true` while covered, so `waitForExistence` succeeds, the tap
-        // silently does nothing, and the test then asserts against the DASHBOARD. That is
-        // exactly how an earlier version of this test passed without inspecting the tab.
-        for _ in 0..<4 {
-            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-                .allElementsBoundByIndex
-            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
-            hittable.tap()
-            Thread.sleep(forTimeInterval: 2)
-        }
+        // The seeded scan presents its dashboard OVER the sheet, so two things are stacked
+        // above the tab. Verify we got past both, because an earlier version of this test
+        // asserted from the dashboard and passed by matching the "Scan Photos" BUTTON
+        // label, which proves nothing about the tab underneath.
+        unwindSeededPhotoScan(app)
 
         // Prove we are on the tab before reading anything off it.
         XCTAssertFalse(app.navigationBars["Dashboard"].exists,
@@ -47,19 +34,24 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Scan Photos"].exists,
                        "photo sheet still presented — the tab underneath was not reached")
         XCTAssertTrue(app.navigationBars["Ferret Scan"].exists, "not on the Scan tab")
-        Thread.sleep(forTimeInterval: 1)
 
-        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
-        print("### SCAN TAB AFTER PHOTO SCAN: \(texts.prefix(14))")
+        // What is on screen, computed ONLY inside failure messages (XCTAssert messages are
+        // autoclosures): enumerating every static text is one accessibility round-trip per
+        // element, which on a starved runner costs tens of seconds on the PASS path.
+        func onScreen() -> [String] {
+            Array(app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }.prefix(14))
+        }
 
         // THE assertion, on the results HEADER specifically (`resultsSourceTitle`), not on
-        // any string containing "photo". Before the fix this said the folder's name.
-        XCTAssertTrue(app.staticTexts["Photos"].exists,
+        // any string containing "photo". Before the fix this said the folder's name. Waited
+        // for briefly: it is the positive anchor the two absence checks below rely on.
+        XCTAssertTrue(app.staticTexts["Photos"].waitForExistence(timeout: 5),
                       "the results header does not name Photos after a photo scan — the "
-                      + "results went somewhere the tab cannot see. Saw: \(texts.prefix(14))")
-        XCTAssertFalse(texts.contains("FerretTestFiles"),
+                      + "results went somewhere the tab cannot see. Saw: \(onScreen())")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "FerretTestFiles"))
+                        .firstMatch.exists,
                        "the tab is still describing the remembered FOLDER after a photo "
-                       + "scan. Saw: \(texts.prefix(14))")
+                       + "scan. Saw: \(onScreen())")
 
         // And it must NOT still be offering the remembered folder as if nothing happened.
         XCTAssertFalse(app.staticTexts["Saved folder"].exists,
@@ -70,12 +62,12 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         // here — the same finding was revealable or not depending on how it was scanned.
         let review = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Review"))
             .firstMatch
-        if review.waitForExistence(timeout: 5) && review.isHittable {
+        if review.waitForExistence(timeout: 5) && review.waitForHittable(timeout: 10) {
             review.tap()
-            Thread.sleep(forTimeInterval: 3)
+            // Waited for, not slept-then-sampled once: a lower layer's Reveal All exists at
+            // hit=false, so existence proves nothing, and a push can outlast a fixed pause.
             let revealAll = app.buttons["Reveal All"]
-            _ = revealAll.waitForExistence(timeout: 8)
-            XCTAssertTrue(revealAll.isHittable,
+            XCTAssertTrue(revealAll.waitForHittable(timeout: 15),
                           "photo findings are not revealable from the shared list — the "
                           + "manual photo route did not install a reveal provider. Buttons: "
                           + "\(app.buttons.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }.prefix(12))")
@@ -92,7 +84,7 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     /// per-row actions and the AI second opinion with it, and keeps ONE reveal
     /// implementation rather than a third copy of the privacy invariants.
     func testTypeBreakdownReachesARevealableValue() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         // `-reportEverything` because the default is now high-risk-only and the demo
         // fixtures are mostly MEDIUM confidence — without it the seeded scan reports zero
         // findings and there is no breakdown to drill into.
@@ -105,8 +97,10 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         app.launch()
 
         // The seeded scan finishes and presents its dashboard, which is where the type
-        // breakdown lives.
-        XCTAssertTrue(app.staticTexts["Findings by Type"].waitForExistence(timeout: 30),
+        // breakdown lives. PRECONDITION, patient: the finder and the content scan run in
+        // detached tasks launch-idle does not wait for, and on CI one file has taken ~30s —
+        // so this is scan time, not the behaviour under test (asserted after the row tap).
+        XCTAssertTrue(app.staticTexts["Findings by Type"].waitForExistence(timeout: 120),
                       "the dashboard's type breakdown never appeared")
 
         // Rows are buttons labelled "<Type>, <count>". Matching on ", " alone ALSO matches
@@ -115,37 +109,30 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         // that has its own Reveal All, so the assertion below could pass without the type
         // breakdown working at all. Require a digit-suffixed count and exclude the tiles by
         // their known labels.
+        // ONE query with the same rule as before (has ", ", ends in a number, is not a tile),
+        // instead of resolving every button on the pass path one round-trip at a time.
         let tileWords = ["Files Scanned", "Total Findings", "High Risk", "Clean"]
-        let row = app.buttons.allElementsBoundByIndex.first { b in
-            let l = b.label
-            guard l.contains(", "), let last = l.split(separator: " ").last,
-                  Int(last) != nil else { return false }
-            return !tileWords.contains { l.contains($0) }
-        }
-        guard let row else {
+        let typeRow = NSCompoundPredicate(andPredicateWithSubpredicates:
+            [NSPredicate(format: "label CONTAINS %@", ", "),
+             NSPredicate(format: "label MATCHES %@", ".* [0-9]+")]
+            + tileWords.map { NSPredicate(format: "NOT (label CONTAINS %@)", $0) })
+        let row = app.buttons.matching(typeRow).firstMatch
+        guard row.waitForExistence(timeout: 10) else {
             return XCTFail("no type-breakdown row found; buttons were "
                            + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(16))")
         }
-        XCTAssertTrue(row.isHittable, "type row not hittable: \(row.label)")
-        print("### TAPPING TYPE ROW: \(row.label)")
+        XCTAssertTrue(row.waitForHittable(timeout: 10), "type row not hittable: \(row.label)")
         row.tap()
-        Thread.sleep(forTimeInterval: 3)
-
 
         // THE assertion: reveal is available right here, on the type list — and HITTABLE.
         // `exists` alone is not enough: "Reveal All" was already present in the tree at
         // hit=false before this change (from a layer below), so an existence check passes
-        // whether or not the type row leads anywhere.
+        // whether or not the type row leads anywhere. Waited for, not slept-then-sampled.
         let revealAll = app.buttons["Reveal All"]
-        _ = revealAll.waitForExistence(timeout: 8)
-        XCTAssertTrue(revealAll.isHittable,
+        XCTAssertTrue(revealAll.waitForHittable(timeout: 15),
                       "no Reveal All on the type list — the breakdown still cannot show a "
                       + "real value. Buttons: "
                       + "\(app.buttons.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }.prefix(12))")
-
-        // And it must be showing that type's findings, not everything.
-        let chips = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
-        print("### TYPE LIST CONTENTS: \(chips.prefix(14))")
     }
 
     /// Settings section order: things to CHOOSE first, things to READ last.
@@ -154,7 +141,7 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     /// setting, yet both sat above the detector list and Notifications — between a user and
     /// the options they opened Settings to change.
     func testInformationalSettingsSectionsComeLast() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         Thread.sleep(forTimeInterval: 3)
 
@@ -216,7 +203,7 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     /// the wrong place to look for a permission-shaped thing, and the gap bit hardest for a
     /// user who had DENIED Photos: the "Open Settings to allow" link lives in the setup sheet.
     func testSettingsCanReachWhatIsScanned() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         Thread.sleep(forTimeInterval: 3)
 
@@ -246,18 +233,11 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     /// the shared view model, and it was inconsistent: the Dashboard's file lists navigated
     /// the same row fine.
     func testPhotoRowInFilesModeOpensItsDetail() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launchArguments += ["-seedPhotos", "-reportEverything"]
         app.launch()
 
-        // Unwind the seeded scan's dashboard + sheet to reach the tab.
-        for _ in 0..<4 {
-            let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-                .allElementsBoundByIndex
-            guard let hittable = dones.first(where: { $0.isHittable }) else { break }
-            hittable.tap()
-            Thread.sleep(forTimeInterval: 2)
-        }
+        unwindSeededPhotoScan(app)
         XCTAssertTrue(app.navigationBars["Ferret Scan"].waitForExistence(timeout: 10),
                       "did not reach the Scan tab")
 
@@ -265,6 +245,7 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         let review = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Review"))
             .firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 8), "no Review control")
+        XCTAssertTrue(review.waitForHittable(timeout: 10), "Review control not tappable")
         review.tap()
         XCTAssertTrue(app.navigationBars["All Findings"].waitForExistence(timeout: 10),
                       "All Findings did not open")
@@ -283,12 +264,59 @@ final class PhotoResultsRoutingUITests: XCTestCase {
                       "no photo row in Files mode; cells were "
                       + "\(app.cells.allElementsBoundByIndex.map(\.label).prefix(8))")
         target.tap()
-        Thread.sleep(forTimeInterval: 2)
 
         // THE assertion: we left All Findings for a detail screen. Before the fix the tap
-        // did nothing and we stayed put.
-        XCTAssertFalse(app.navigationBars["All Findings"].exists,
-                       "tapping a photo row did nothing — the finding is unreachable. "
-                       + "Nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+        // did nothing and we stayed put. Waited for rather than sampled after a fixed pause:
+        // an absence checked once cannot tell "did not navigate" from "has not navigated
+        // YET", and a push on a loaded runner can outlast any fixed sleep.
+        XCTAssertTrue(app.navigationBars["All Findings"].waitForNonExistence(timeout: 10),
+                      "tapping a photo row did nothing — the finding is unreachable. "
+                      + "Nav bars: \(app.navigationBars.allElementsBoundByIndex.map(\.identifier))")
+    }
+
+    /// Dismiss a `-seedPhotos` launch down to the Scan tab.
+    ///
+    /// The seed builds its stack in stages, and the last stage is invisible to XCUITest's
+    /// launch-idle wait: the tab presents the Photo Scan sheet, the sheet's `onAppear`
+    /// starts a real engine scan in a DETACHED task, and only when that finishes does the
+    /// scan-complete handler present the Dashboard over the sheet. Idle tracks the main run
+    /// loop and animations, not background tasks — so on a slow runner `launch()` returns
+    /// before the Dashboard exists, and whatever the test does next races it.
+    ///
+    /// The old unwind sampled the stack once per pass and broke on "no hittable Done",
+    /// which lost that race in both directions. On CI it sampled mid-presentation — one
+    /// Done, covered by the incoming Dashboard — broke with ZERO taps, and every assertion
+    /// after it described the Dashboard. With the scan merely finishing late, it tapped the
+    /// sheet's Done first and dismissed the screen the results were about to land on.
+    ///
+    /// So: wait for the seed's LAST presentation before dismissing anything, then close
+    /// each layer through its OWN navigation bar's Done — which removes the "which of two
+    /// Done buttons" ambiguity by construction — and wait for that bar to be gone before
+    /// touching the next, since a dismissal animates too. Hittable, not merely existing:
+    /// a covered or still-sliding control reports `exists == true` and swallows the tap.
+    private func unwindSeededPhotoScan(_ app: XCUIApplication,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        guard app.navigationBars["Dashboard"].waitForExistence(timeout: 120) else {
+            XCTFail("the seeded photo scan never presented its dashboard", file: file, line: line)
+            return
+        }
+        for layer in ["Dashboard", "Scan Photos"] {
+            let bar = app.navigationBars[layer]
+            let done = bar.buttons["Done"]
+            let tappable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hittable == true"), object: done)
+            guard XCTWaiter().wait(for: [tappable], timeout: 30) == .completed else {
+                XCTFail("\(layer)'s Done never became tappable. Nav bars: "
+                        + "\(app.navigationBars.allElementsBoundByIndex.map(\.identifier))",
+                        file: file, line: line)
+                return
+            }
+            done.tap()
+            guard bar.waitForNonExistence(timeout: 30) else {
+                XCTFail("\(layer) was still presented after its Done was tapped",
+                        file: file, line: line)
+                return
+            }
+        }
     }
 }

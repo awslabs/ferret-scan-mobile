@@ -19,7 +19,7 @@ final class ShareAppUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     func testSharingTheAppKeepsSettingsPresented() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
 
         // Open Settings from the Home nav bar.
@@ -44,17 +44,22 @@ final class ShareAppUITests: XCTestCase {
 
         // The symptom was a FLASH: the sheet appeared for roughly one frame and was
         // gone. So assert it is STILL up after a delay, not merely that it appeared.
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        _ = app.otherElements["ActivityListView"].waitForExistence(timeout: 5)
-        sleep(3)
+        //
+        // Two separate budgets. PRECONDITION, patient: the sheet appears at all — its first
+        // presentation on a fresh simulator does share-extension discovery, which is slow
+        // on a starved runner, and a LATE sheet must not read as a flash (the old 5+3+5s
+        // budget made it one). In the buggy build the sheet exists for about one frame,
+        // so this either never observes it, or does and the next check catches it leaving.
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 60),
+                      "the share sheet never appeared (or flashed away before it could be observed)")
 
-        // THE ASSERTION: the share UI must actually be up. In the bug it flashes and
-        // disappears, so nothing share-like is on screen a second later.
-        let shareUIUp = app.otherElements["ActivityListView"].waitForExistence(timeout: 5)
-            || springboard.otherElements["ActivityListView"].waitForExistence(timeout: 5)
-            || app.buttons["Copy"].exists
-            || springboard.buttons["Copy"].exists
-        XCTAssertTrue(shareUIUp,
-                      "the share sheet is not on screen — it flashed and dismissed itself")
+        // THE ASSERTION: once up, it STAYS up. waitForNonExistence returning true means it
+        // left; the trailing exists guards a starved poll that times out without really
+        // evaluating, which would otherwise read as "still there".
+        XCTAssertFalse(sheet.waitForNonExistence(timeout: 3),
+                       "the share sheet flashed and dismissed itself")
+        XCTAssertTrue(sheet.exists,
+                      "the share sheet is not on screen 3s after it appeared — it dismissed itself")
     }
 }

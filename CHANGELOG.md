@@ -318,6 +318,73 @@ and this project adheres to
 
 ### Fixed
 
+- **The iOS UI gate is robust to a slow CI runner — suite-wide, not one test at a time.**
+  #86's own run failed a *different* test, `AllFindingsUITests.testSearchNarrowsFindings`,
+  and the history showed four distinct flaky tests. They were one class: fixed budgets
+  around engine work whose duration CI does not control. Every seed hook (`-seedLarge`,
+  `-seedDemo`, `-seedPhotos`, `-autoScan`, `-openAllFindings`, `-openDashboard`…) runs a real
+  scan in detached tasks that XCUITest's launch-idle does not wait for, and on CI one file
+  has taken ~30s and a `-seedLarge` scan more than 70s.
+
+  **The test fixes** separate the *precondition* (the seeded scan finished and the screen
+  opened — waited for patiently, 120–180s) from the *behaviour* (keeps its original short
+  budget, so a regression still fails fast and slowness can no longer read as one). Also:
+  sleep-then-sample checks became `waitForNonExistence`/`waitForHittable`; ambiguous
+  `app.buttons["Done"]` / `"More options"` taps are scoped to the owning navigation bar;
+  a Photo Scan test that swiped from mid-screen, and so could drag closed the very sheet it
+  asserts survives, now swipes the share sheet; a navigation assertion that could pass
+  **without navigating** (the root list's banner renders the same "2 findings") now asserts
+  the detail's own nav bar; a reveal/hide race and a reveal retry that could re-hide a
+  late-landing value were closed; pass-path accessibility-tree enumerations (one round-trip
+  per element) moved into failure messages. Two review walks with no product assertions —
+  one burned ~213s every run for a guaranteed skip — now run only with
+  `FERRET_WALKTHROUGH=1`. Local suite time 547s → 359s.
+
+  **Proof:** a temporary mutation delaying each file's scan by 2s (≈80s for `-seedLarge`)
+  reproduced the CI failure exactly on the old code — both AllFindings tests failed with
+  "All Findings did not open grouped by confidence", DashboardDrillIn with "Dashboard did not
+  open" — and the new code passed all six affected tests under it. Full iOS UI suite green
+  (25, 0 failures, the 2 gated walks skipped); iOS and macOS unit suites green.
+
+  **CI** (`tests-apple.yml`): the simulator cold-booted *inside* the test session — in the
+  failing run the runner took 47s to install and 77s to launch, and the first test started
+  3m35s in, so the alphabetically-first AllFindings tests met a starved simulator. It is now
+  booted right after checkout (`simctl bootstatus -b`), so the boot tail overlaps the build,
+  with an idempotent guard before the tests. The device is picked on the runtime matching
+  the iphonesimulator SDK (never a newer one): "first iPhone listed" was the **oldest**
+  runtime, iOS 26.2 against the 26.5 SDK, where a 157s main-thread stall in the export
+  hand-off was recorded. The log filter is `grep --line-buffered`, so test lines stop
+  arriving all stamped with the job's final second.
+
+  **App (DEBUG only):** the "no notification prompt under XCUITest" guard never worked on
+  iOS — it checked `XCTestConfigurationFilePath`, which is set in the test *runner*, not in an
+  app launched by `XCUIApplication`. The prompt came up on every fresh simulator, left the
+  scene inactive until the first tap, and was then dismissed by XCUITest tapping **"Allow"**
+  (seen in the CI xcresult). Every UI launch now goes through `makeAppUnderTest()`, which
+  sets `FERRET_UI_TESTING=1` in the launch environment (an environment variable survives
+  tests assigning `launchArguments` wholesale); both shells check it. Verified: a fresh
+  install shows no prompt.
+- **The iOS UI gate no longer flakes on the seeded photo scan.**
+  `PhotoResultsRoutingUITests` failed on `main` (run 35657003196) with the Dashboard and
+  the photo sheet both still presented after the unwind — and the xcresult showed the
+  unwind had tapped **nothing**: it sampled the stack 2s after launch, found one covered
+  "Done", and its `guard … else { break }` exited. The cause is in how `-seedPhotos`
+  builds its stack: the sheet's `onAppear` starts a real engine scan in a **detached
+  task**, and only its completion presents the Dashboard. XCUITest's launch-idle waits on
+  the main run loop and animations, not background tasks, so on a slower runner
+  `launch()` returns before the Dashboard exists and the unwind races it.
+
+  Reproduced locally by delaying the seed's completion 3s (a temporary DEBUG-only
+  mutation): **both** tests using the loop failed — the sibling
+  `testPhotoRowInFilesModeOpensItsDetail`, which flaked on #77, has the identical loop —
+  here via the mirror failure, tapping the sheet's Done before the results landed. With
+  the fix, both pass under the same mutation, and the full iOS UI suite is green at normal
+  timing. The shared `unwindSeededPhotoScan` helper waits for the seed's LAST
+  presentation, dismisses each layer through its own navigation bar's Done (ending the
+  "which of two Done buttons" guess), and waits for each bar to be gone. The row-opens
+  assertion in the sibling test now waits for All Findings to disappear instead of
+  checking once after a fixed 2s sleep, which could not tell "did not navigate" from
+  "has not navigated yet".
 - **`pre-commit` failed repo-wide on a clean tree (#69), for two unrelated reasons.**
   The ASH half was one missing entry in `.ash/.ash.yaml`. The `ferret-scan` half was a
   **detector change in the scanner itself**: v2.4.3 reports `API_KEY_OR_SECRET` at up to

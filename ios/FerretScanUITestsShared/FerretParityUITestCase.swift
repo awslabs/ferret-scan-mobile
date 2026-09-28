@@ -74,9 +74,19 @@ class FerretParityUITestCase: XCTestCase {
     @discardableResult
     func reachPhotoResults(_ app: XCUIApplication) -> Bool {
         #if os(iOS)
+        // iOS ALWAYS covers the seeded results with the Dashboard, but only once the
+        // DETACHED engine scan finishes — which XCUITest's launch-idle does not wait for,
+        // so it is runner speed, not the rule. The old 30s here ran out silently on a
+        // starved runner and carried on with the Dashboard still over the results, and
+        // `app.buttons["Done"].firstMatch` could pick the sheet's Done under it. So: wait
+        // patiently, close it through ITS OWN bar's Done, and wait until it is gone.
         let dashboard = app.navigationBars["Dashboard"]
-        if dashboard.waitForExistence(timeout: 30) {
-            app.buttons["Done"].firstMatch.tap()
+        if dashboard.waitForExistence(timeout: 120) {
+            let done = dashboard.buttons["Done"]
+            if done.waitForHittable(timeout: 30) {
+                done.tap()
+                _ = dashboard.waitForNonExistence(timeout: 30)
+            }
         }
         #endif
         if app.buttons["Reveal"].waitForExistence(timeout: 45) { return true }
@@ -126,14 +136,21 @@ extension XCTestCase {
     /// while the app is inactive (so a backgrounded app never caches raw values).
     /// Focus moves during a suite run, so a single attempt can silently no-op —
     /// which would look identical to the rule being broken.
+    ///
+    /// Looks BEFORE each retry: every reveal is a fresh engine re-scan, so an attempt can
+    /// land after its wait expired — and pressing the toggle again then would HIDE the
+    /// value it was waiting for. The marker wait is sized to that re-scan on a starved
+    /// runner rather than to the UI.
     @discardableResult
     func revealAll(in app: XCUIApplication, expecting marker: String) -> Bool {
-        for _ in 0..<3 {
+        let target = app.descendants(matching: .any)[marker]
+        for attempt in 0..<3 {
             app.activate()
+            if attempt > 0 && target.exists { return true }
             let reveal = app.buttons["Reveal"].firstMatch
             guard reveal.waitForExistence(timeout: 20) else { continue }
             reveal.activateElement()
-            if app.descendants(matching: .any)[marker].waitForExistence(timeout: 20) { return true }
+            if target.waitForExistence(timeout: 45) { return true }
         }
         return false
     }
@@ -147,5 +164,11 @@ extension XCUIElement {
         #else
         tap()
         #endif
+    }
+
+    /// Waits until the element can actually take a tap. A covered or still-sliding
+    /// control reports `exists == true` and silently swallows the tap.
+    func waitForHittable(timeout: TimeInterval) -> Bool {
+        wait(for: \.isHittable, toEqual: true, timeout: timeout)
     }
 }

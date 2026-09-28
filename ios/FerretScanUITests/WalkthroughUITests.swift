@@ -8,16 +8,32 @@ import XCTest
 /// A REVIEW harness, not a regression suite: it asserts only that each step got somewhere,
 /// and otherwise dumps the controls and text on each screen so dead ends, duplicated
 /// routes and unexplained jargon can be judged from the actual product rather than from
-/// reading SwiftUI. Excluded from CI along with the other UI suites.
+/// reading SwiftUI.
+///
+/// Mostly NOT in CI any more, although the target is a hard gate. The two print-only
+/// walks below skip unless `FERRET_WALKTHROUGH=1` (locally:
+/// `TEST_RUNNER_FERRET_WALKTHROUGH=1 xcodebuild test …` — xcodebuild strips the prefix
+/// and hands the variable to the runner). In CI one had no assertions at all, so it could
+/// fail only on infrastructure errors, and the other needs a real device's data: with no
+/// source on a fresh simulator it burned ~213s every run before its guaranteed skip, on a
+/// runner already starved enough to time out accessibility queries.
+/// `testEveryTabRendersAndRemainsNavigable` asserts, so it stays in the gate.
 final class WalkthroughUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
+    private func skipUnlessWalkthroughRequested() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FERRET_WALKTHROUGH"] == "1",
+                          "review harness: set FERRET_WALKTHROUGH=1 to run it")
+    }
+
+    /// ONE accessibility snapshot per screen. `allElementsBoundByIndex` + `.label` is a
+    /// round-trip per element — up to ~55 per call, ~9s for one Insights dump on CI —
+    /// for output nothing asserts on.
     private func dump(_ app: XCUIApplication, _ screen: String) {
         print("### SCREEN: \(screen)")
-        let texts = app.staticTexts.allElementsBoundByIndex.prefix(30).map(\.label).filter { !$0.isEmpty }
-        let buttons = app.buttons.allElementsBoundByIndex.prefix(25).map(\.label).filter { !$0.isEmpty }
-        for t in texts { print("###   text| \(t)") }
-        for b in buttons { print("###   btn > \(b)") }
+        let lines = app.debugDescription.split(separator: "\n")
+            .filter { $0.contains("StaticText") || $0.contains("Button") }
+        for line in lines.prefix(55) { print("###   \(line.trimmingCharacters(in: .whitespaces))") }
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
@@ -31,7 +47,8 @@ final class WalkthroughUITests: XCTestCase {
     /// value and unmask it? Reported as "does not really allow anyone to view the actual
     /// content", so this walks it and says what each step produced.
     func testDashboardTypeBreakdownReachesRealContent() throws {
-        let app = XCUIApplication()
+        try skipUnlessWalkthroughRequested()
+        let app = Self.makeAppUnderTest()
         app.launch()
         _ = app.buttons["ReviewFindings"].waitForExistence(timeout: 20)
 
@@ -108,7 +125,7 @@ final class WalkthroughUITests: XCTestCase {
     /// reviewing the flow by hand, so they stay, but each screen now has to prove it rendered
     /// something and that the tab bar survived the visit.
     func testEveryTabRendersAndRemainsNavigable() {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 20), "no tab bar")
 
@@ -132,8 +149,9 @@ final class WalkthroughUITests: XCTestCase {
     }
 
     /// The rest of the app: every tab and the main screens off them.
-    func testWalkEveryTab() {
-        let app = XCUIApplication()
+    func testWalkEveryTab() throws {
+        try skipUnlessWalkthroughRequested()
+        let app = Self.makeAppUnderTest()
         app.launch()
         Thread.sleep(forTimeInterval: 4)
 

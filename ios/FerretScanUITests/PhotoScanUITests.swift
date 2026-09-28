@@ -17,7 +17,7 @@ final class PhotoScanUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private func launchSeeded(_ extraArgs: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
+        let app = Self.makeAppUnderTest()
         app.launchArguments = ["-seedPhotos"] + extraArgs
         app.launch()
         return app
@@ -26,11 +26,29 @@ final class PhotoScanUITests: XCTestCase {
     /// After seeding, findings > 0 auto-presents the photo Dashboard as a
     /// full-screen cover over the Photo Scan sheet (production behavior). Dismiss
     /// it so the underlying results list can be exercised.
+    ///
+    /// Same shape as PhotoResultsRoutingUITests' unwind, for the same reasons: the
+    /// Dashboard arrives only when the seed's DETACHED engine scan finishes (launch-idle
+    /// does not wait for it, so the wait is patient); `app.buttons["Done"].firstMatch` is
+    /// ambiguous while the Dashboard is up (the Photo Scan sheet under it has a Done too),
+    /// so tap the Dashboard's OWN; and confirm it actually left — otherwise the callers'
+    /// "Scan Photos" check passes against the sheet still sitting UNDER the Dashboard.
     @discardableResult
-    private func dismissAutoDashboard(_ app: XCUIApplication) -> Bool {
+    private func dismissAutoDashboard(_ app: XCUIApplication,
+                                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let dashboard = app.navigationBars["Dashboard"]
-        guard dashboard.waitForExistence(timeout: 30) else { return false }
-        app.buttons["Done"].firstMatch.tap()
+        guard dashboard.waitForExistence(timeout: 120) else { return false }
+        let done = dashboard.buttons["Done"]
+        guard done.waitForHittable(timeout: 30) else {
+            XCTFail("the Dashboard's Done never became tappable", file: file, line: line)
+            return false
+        }
+        done.tap()
+        guard dashboard.waitForNonExistence(timeout: 30) else {
+            XCTFail("the Dashboard was still presented after its Done was tapped",
+                    file: file, line: line)
+            return false
+        }
         return true
     }
 
@@ -67,8 +85,10 @@ final class PhotoScanUITests: XCTestCase {
         XCTAssertTrue(dismissAutoDashboard(app), "Dashboard did not present")
         XCTAssertTrue(app.navigationBars["Scan Photos"].waitForExistence(timeout: 5))
 
-        // Overflow menu → Export Report.
-        app.buttons["More options"].firstMatch.tap()
+        // Overflow menu → Export Report. Scoped to the sheet's own bar: the Scan tab
+        // BEHIND the sheet now shows photo results too, so it has a "More options" of its
+        // own, and a tap on that one lands inside this sheet's Done button.
+        app.navigationBars["Scan Photos"].buttons["More options"].tap()
         let exportButton = app.buttons["Export Report"].firstMatch
         XCTAssertTrue(exportButton.waitForExistence(timeout: 5), "Export Report menu item missing")
         exportButton.tap()
@@ -82,13 +102,19 @@ final class PhotoScanUITests: XCTestCase {
         // Its Close/Cancel affordance is enough to confirm it opened; dismiss it.
         let shareSheetSignal = app.otherElements["ActivityListView"].firstMatch
         let closeButton = app.buttons["Close"].firstMatch
-        let appeared = shareSheetSignal.waitForExistence(timeout: 15) || closeButton.waitForExistence(timeout: 5)
+        // Patient: the PDF is rendered on the main thread BEFORE the share sheet presents,
+        // so this budget includes report generation on the runner, not just a transition.
+        let appeared = shareSheetSignal.waitForExistence(timeout: 60) || closeButton.waitForExistence(timeout: 5)
         XCTAssertTrue(appeared, "share sheet did not present after choosing a format")
         if closeButton.exists { closeButton.tap() }
         else if shareSheetSignal.exists {
-            // Dismiss by swiping down if no explicit Close is exposed.
-            app.swipeDown()
+            // Swipe the SHARE SHEET, not the app's centre. At the medium detent it leaves
+            // the Photo Scan sheet uncovered above it, so `app.swipeDown()` (which starts
+            // mid-screen) could drag closed the very sheet this test asserts survives —
+            // a false report of exactly the regression it guards.
+            shareSheetSignal.swipeDown()
         }
+        XCTAssertTrue(shareSheetSignal.waitForNonExistence(timeout: 10), "share sheet did not close")
 
         // The Photo Scan sheet must still be alive after the share sheet closes —
         // the crux of the fix (a nested `.sheet` here would have collapsed it).
@@ -103,7 +129,7 @@ final class PhotoScanUITests: XCTestCase {
         XCTAssertTrue(dismissAutoDashboard(app), "Dashboard did not present")
         XCTAssertTrue(app.navigationBars["Scan Photos"].waitForExistence(timeout: 5))
 
-        app.buttons["More options"].firstMatch.tap()
+        app.navigationBars["Scan Photos"].buttons["More options"].tap()
         let reset = app.buttons["Reset Scan"].firstMatch
         XCTAssertTrue(reset.waitForExistence(timeout: 5), "Reset Scan menu item missing")
         reset.tap()
@@ -145,7 +171,10 @@ final class PhotoScanUITests: XCTestCase {
     /// platform-guarded, so iPhone must honour it too.
     func testSourcePhotoHiddenUntilRevealedOnIOS() {
         let app = launchSeeded()
-        dismissAutoDashboard(app)
+        // Asserted, not ignored: with the Dashboard late or still up, the row below still
+        // "exists" (the list stays in the tree under it), the tap hits the Dashboard, and
+        // the test fails as a false PRIVACY regression.
+        XCTAssertTrue(dismissAutoDashboard(app), "Dashboard did not present")
         let header = app.buttons["PhotoHeader_Photo 1"].firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 30), "seeded photo row missing")
         header.tap()

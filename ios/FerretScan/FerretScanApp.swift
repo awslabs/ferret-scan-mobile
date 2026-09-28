@@ -72,8 +72,16 @@ struct FerretScanApp: App {
         // Request notification permission (badge + reminder). Same XCUITest suppression
         // as FerretScanMacApp: a permission modal is a focus thief, and a UI suite should
         // not depend on whether the container has already answered it.
+        //
+        // `XCTestConfigurationFilePath` alone never matched here: iOS sets it in the TEST
+        // RUNNER, not in an app launched by `XCUIApplication`. The prompt therefore came up
+        // on every fresh simulator, left the scene inactive until the first tap, and was
+        // then dismissed by XCUITest's default handler tapping "Allow" (seen in CI run
+        // 36424070243). `FERRET_UI_TESTING` is set by the UI suites' shared launch
+        // factory, `makeAppUnderTest()`.
         #if DEBUG
-        let underXCUITest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let env = ProcessInfo.processInfo.environment
+        let underXCUITest = env["FERRET_UI_TESTING"] == "1" || env["XCTestConfigurationFilePath"] != nil
         #else
         let underXCUITest = false
         #endif
