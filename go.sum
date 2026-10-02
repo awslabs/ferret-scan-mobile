@@ -1,5 +1,5 @@
-github.com/awslabs/ferret-scan/v2 v2.5.0 h1:5fDTaNzDGxdCeh8Knntz2iYuJp6F8XVup1WGACknHVs=
-github.com/awslabs/ferret-scan/v2 v2.5.0/go.mod h1:KehLBuh7LLFqxlKvMuj2zwffI9Xaj2R5hlVBk6Uqz+w=
+github.com/awslabs/ferret-scan/v2 v2.5.2 h1:NzIjhA+zpEG8y236M77dzYrzyXdGxxyYNvRwgijdV5c=
+github.com/awslabs/ferret-scan/v2 v2.5.2/go.mod h1:KehLBuh7LLFqxlKvMuj2zwffI9Xaj2R5hlVBk6Uqz+w=
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/fatih/color v1.19.0 h1:Zp3PiM21/9Ld6FzSKyL5c/BULoe/ONr9KlbYVOfG8+w=
