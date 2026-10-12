@@ -134,6 +134,22 @@ and this project adheres to
 
 ### Changed
 
+- **Engine v2.5.3 everywhere — and the drift Dependabot's #87 reintroduced is closed.**
+  #87 (v2.5.0 → v2.5.2) moved only `go.mod`/`go.sum`, which is all a `gomod` updater can
+  touch, so `main` shipped engine 2.5.2 while the pre-commit `rev:` and the pinned hook
+  binary (`additional_dependencies: ["ferret-scan==…"]`) still ran 2.5.0, and the committed
+  `EngineVersion.swift` still said v2.5.0. This moves all four surfaces to **v2.5.3** together.
+  Upstream's 34 commits since v2.5.0 touch neither `pkg/scan` (the API the facade uses) nor
+  the scannable-extension set, so no file type arrives iconless; the detection-relevant ones
+  are the widened `fix(secrets)` credential reach, whose effect the goldens measure. Locally:
+  `go mod verify`, the facade suite and both tripwires (I-9 fd, rationale-stays-value-free)
+  pass on v2.5.3. The Swift suites and the rebind run in CI — this Mac currently has no Xcode
+  installed — and `EngineVersion.swift` was written to exactly what the build phase emits for
+  a tagged requirement (`version` = the tag, empty `sha`/`short`).
+
+  **Process note:** Dependabot's engine PRs will keep arriving with only `go.mod`/`go.sum`.
+  Before merging one, also bump the two pre-commit lines and `EngineVersion.swift` (or let a
+  build regenerate it) — the four-surface rule this file already documents.
 - **Engine bumped to ferret-scan v2.5.0** (was v2.4.3, skipping v2.4.4/v2.4.5), and this
   time all three version surfaces move together: `go.mod`, the pre-commit `rev:`, **and
   the hook's actual binary** — upstream's hook entry is a stub whose scanner comes from an
