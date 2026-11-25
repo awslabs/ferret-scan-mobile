@@ -53,6 +53,7 @@ final class ValidatorMetadataTests: XCTestCase {
             "INSURANCE_MEMBER_ID", "MRN", "MEDICARE_MBI", "NPI", "DEA_NUMBER",
             "OTP_SECRET", "OTPAUTH_URI", "RECOVERY_CODES",
             "US_STREET_ADDRESS", "PO_BOX", "US_RURAL_ROUTE", "US_MILITARY_ADDRESS",
+            "BR_CPF", "CL_RUT", "AR_CUIL", "CA_SIN", "MX_CURP",
         ]
         for type in newTypes {
             XCTAssertNotNil(FindingTypeNames.map[type],
