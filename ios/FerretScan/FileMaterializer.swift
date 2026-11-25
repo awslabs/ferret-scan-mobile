@@ -22,9 +22,32 @@ enum FileMaterializer {
         let cleanup: () -> Void
     }
 
+    /// Pure decision: is a file with these iCloud resource values certainly
+    /// fully on local disk? Non-ubiquitous: yes. Ubiquitous: only when the
+    /// downloading status is `.current`. Unknown (nil): no.
+    static func isFullyLocal(isUbiquitous: Bool?,
+                             status: URLUbiquitousItemDownloadingStatus?) -> Bool {
+        guard let isUbiquitous else { return false }
+        return isUbiquitous ? status == .current : true
+    }
+
+    /// Whether `url` is confirmed fully local, so scanning the raw path cannot
+    /// read a partial placeholder. Any resource-lookup failure counts as not
+    /// confirmed. A reachable file whose volume does not report the
+    /// ubiquitous key (nil, as on ordinary local volumes) is not in iCloud.
+    static func isConfirmedLocal(_ url: URL) -> Bool {
+        guard (try? url.checkResourceIsReachable()) == true,
+              let v = try? url.resourceValues(forKeys: [
+                  .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+              ]) else { return false }
+        return isFullyLocal(isUbiquitous: v.isUbiquitousItem ?? false,
+                            status: v.ubiquitousItemDownloadingStatus)
+    }
+
     /// Materialize `source` (a security-scoped URL) into an app-owned temp copy.
     /// The caller must already hold the folder's security scope. Returns nil on
-    /// failure (caller falls back to the raw path).
+    /// failure. The caller may fall back to the raw path only when
+    /// `isConfirmedLocal` is true; otherwise the file must be reported unreadable.
     static func materialize(_ source: URL) -> Materialized? {
         let coordinator = NSFileCoordinator()
         var coordError: NSError?

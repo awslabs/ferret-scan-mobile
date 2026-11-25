@@ -4,6 +4,7 @@
 import SwiftUI
 import PhotosUI
 import Vision
+import ImageIO
 
 /// One scanned photo: its findings plus the image itself (so the UI can show a
 /// thumbnail and let the user open the full picture to see where a finding is).
@@ -461,6 +462,31 @@ final class PhotoOCRScanner: ObservableObject {
     }
 #endif
 
+    /// Largest image FILE (bytes) read for OCR. Larger files are reported as
+    /// could-not-scan instead of being loaded whole into memory.
+    private static let maxImageFileBytes = 64 * 1024 * 1024
+    /// Longest edge (pixels) the OCR bitmap is decoded at. Bigger images are
+    /// downsampled by ImageIO while decoding, so a huge image never expands to a
+    /// full-size bitmap in memory (6144 px ≈ 150 MB as RGBA).
+    private static let maxOCRPixelSize = 6144
+
+    /// Read an image file for OCR with bounded memory: size check first, then a
+    /// size-capped CGImageSource decode. Returns nil when it cannot be scanned.
+    private static func readImageFile(_ url: URL) -> (data: Data, cgImage: CGImage)? {
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+              size <= maxImageFileBytes,
+              let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxOCRPixelSize,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return nil }
+        return (data, cg)
+    }
+
     /// Scan image FILES (the Mac-native photo inputs: drag-and-drop and the
     /// image open panel — docs/macos-design.md §4 §2.3.1). Reads each file's
     /// bytes and runs the EXACT pipeline `scan(items:)` uses — cache-keyed OCR,
@@ -479,6 +505,7 @@ final class PhotoOCRScanner: ObservableObject {
         results = []
         scannedCount = 0
         noTextCount = 0
+        unreadableCount = 0
         cleanLabels = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
@@ -493,6 +520,7 @@ final class PhotoOCRScanner: ObservableObject {
         scanTask = Task {
             var collected: [PhotoResult] = []
             var noText = 0
+            var unreadable = 0
             var scanned = 0
             var clean: [String] = []
 
@@ -507,15 +535,18 @@ final class PhotoOCRScanner: ObservableObject {
                 // read like every other security-scoped source (a no-op when the
                 // URL isn't scoped).
                 let scoped = url.startAccessingSecurityScopedResource()
-                let data = try? Data(contentsOf: url)
+                let loaded = Self.readImageFile(url)
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                guard let data,
-                      let image = PlatformImage(data: data),
-                      let cgImage = image.cgImageCompat else {
-                    noText += 1
+                // Counted as UNREADABLE (loud), never as "no text"/clean: an
+                // oversized, undecodable or unreadable file was not scanned.
+                guard let loaded,
+                      let image = PlatformImage(data: loaded.data) else {
+                    unreadable += 1
                     self.progress = Double(idx + 1) / Double(total)
                     continue
                 }
+                let data = loaded.data
+                let cgImage = loaded.cgImage
 
                 if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
                                                   checks: checks, sensitivity: sensitivity) {
@@ -539,6 +570,7 @@ final class PhotoOCRScanner: ObservableObject {
             self.scannedCount = scanned
             self.cleanLabels = clean
             self.noTextCount = noText
+            self.unreadableCount = unreadable
             self.isScanning = false
             // Same anonymous, bucketed completion event as scan(items:).
             let high = collected.reduce(0) { $0 + $1.findings.high }

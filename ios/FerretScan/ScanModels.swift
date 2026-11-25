@@ -623,8 +623,10 @@ enum Scanner {
 }
 
 /// Scan a file after materializing it locally (so File Provider / iCloud
-/// placeholders are fully downloaded first). Falls back to the raw path if
-/// materialization fails. Returns nil only if the scan itself returns nothing.
+/// placeholders are fully downloaded first). If materialization fails, falls back
+/// to the raw path ONLY when the file is confirmed fully local; otherwise returns
+/// nil (a partial placeholder must not be scanned as if complete). Also nil if
+/// the scan itself returns nothing.
 ///
 /// nonisolated free function so it can run on a detached background task.
 func scanMaterialized(path: String, checks: [String], showMatch: Bool = false) -> FileFindings? {
@@ -633,7 +635,8 @@ func scanMaterialized(path: String, checks: [String], showMatch: Bool = false) -
         defer { m.cleanup() }
         return Scanner.scan(paths: [m.localURL.path], checks: checks, showMatch: showMatch).first
     }
-    // Fallback: scan in place (works for already-local files).
+    // Fallback: scan in place, but only for a file confirmed fully local.
+    guard FileMaterializer.isConfirmedLocal(src) else { return nil }
     return Scanner.scan(paths: [path], checks: checks, showMatch: showMatch).first
 }
 
@@ -655,6 +658,9 @@ func scanMaterializedStrict(path: String, checks: [String]) -> ScanOutcome {
         if let r = Scanner.scanStrict(path: m.localURL.path, checks: checks) { return .scanned(r) }
         return .unreadable
     }
+    // Fallback to the raw path only for a file confirmed fully local; an
+    // undownloaded placeholder is reported unreadable, never scanned as partial.
+    guard FileMaterializer.isConfirmedLocal(src) else { return .unreadable }
     if let r = Scanner.scanStrict(path: path, checks: checks) { return .scanned(r) }
     return .unreadable
 }
