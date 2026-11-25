@@ -629,9 +629,10 @@ enum Scanner {
 /// the scan itself returns nothing.
 ///
 /// nonisolated free function so it can run on a detached background task.
-func scanMaterialized(path: String, checks: [String], showMatch: Bool = false) -> FileFindings? {
+func scanMaterialized(path: String, checks: [String], showMatch: Bool = false,
+                      scratchRoot: URL = FileManager.default.temporaryDirectory) -> FileFindings? {
     let src = URL(fileURLWithPath: path)
-    if let m = FileMaterializer.materialize(src) {
+    if let m = FileMaterializer.materialize(src, under: scratchRoot) {
         defer { m.cleanup() }
         return Scanner.scan(paths: [m.localURL.path], checks: checks, showMatch: showMatch).first
     }
@@ -651,9 +652,10 @@ enum ScanOutcome {
 
 /// Strict variant of `scanMaterialized`: distinguishes a real (possibly empty)
 /// scan from a read/decode failure. `nonisolated` for detached background use.
-func scanMaterializedStrict(path: String, checks: [String]) -> ScanOutcome {
+func scanMaterializedStrict(path: String, checks: [String],
+                            scratchRoot: URL = FileManager.default.temporaryDirectory) -> ScanOutcome {
     let src = URL(fileURLWithPath: path)
-    if let m = FileMaterializer.materialize(src) {
+    if let m = FileMaterializer.materialize(src, under: scratchRoot) {
         defer { m.cleanup() }
         if let r = Scanner.scanStrict(path: m.localURL.path, checks: checks) { return .scanned(r) }
         return .unreadable

@@ -271,6 +271,26 @@ final class ScanViewModel: ObservableObject {
         }
     }
 
+    /// Remove ONE view model's scratch copies: everything under its own root.
+    ///
+    /// The per-instance paths (deinit, reset, picking a new folder) used to call the
+    /// global sweep above, which deleted every `scan-*` directory, including the
+    /// in-flight copy of a scan another view model was running (the photo
+    /// dashboard VM, a second window). That file then read as "Could not be read".
+    /// The process-wide moments (launch, backgrounding, terminate) still use the
+    /// global sweep, and it still covers these roots because they share the
+    /// `scan-` prefix.
+    nonisolated static func purgeScratch(root: URL) {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// This view model's own scratch root, `tmp/scan-vm-<UUID>`. Every file it
+    /// materializes goes under here, so `purgeScratch(root:)` removes only its
+    /// copies. An immutable Sendable `let`, so `deinit` can read it; the scan
+    /// tasks copy it into a local before going detached, like `checks`.
+    let scratchRoot: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("scan-vm-\(UUID().uuidString)", isDirectory: true)
+
     /// Delete leftover exported reports (`FerretScan-Report-*`) from the temp dir.
     /// Reports are normally deleted the moment the share sheet closes
     /// (ReportGenerator.cleanup); this is the crash/kill backstop and is called
@@ -280,7 +300,10 @@ final class ScanViewModel: ObservableObject {
         let tmp = FileManager.default.temporaryDirectory
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: tmp, includingPropertiesForKeys: nil)) ?? []
-        for url in entries where url.lastPathComponent.hasPrefix(ReportGenerator.reportPrefix) {
+        // Reports live in their own directory now; top-level `FerretScan-Report-*`
+        // files are swept too, for leftovers from builds before that move.
+        for url in entries where url.lastPathComponent.hasPrefix(ReportGenerator.reportPrefix)
+            || url.lastPathComponent == ReportGenerator.reportsDirectoryName {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -359,7 +382,7 @@ final class ScanViewModel: ObservableObject {
         // LifecycleToken.cancel() is thread-safe, so it's fine from a
         // nonisolated deinit.
         lifecycleObservers.forEach { $0.cancel() }
-        ScanViewModel.purgeScratch()
+        ScanViewModel.purgeScratch(root: scratchRoot)
     }
 
     /// The task running the content scan, held so it can be cancelled mid-flight.
@@ -393,7 +416,7 @@ final class ScanViewModel: ObservableObject {
         filesFailedToScan = 0
         listingTruncated = false
         unlistedFiles = 0
-        ScanViewModel.purgeScratch()
+        ScanViewModel.purgeScratch(root: scratchRoot)
     }
 
     /// Scan configuration, supplied by ScanSettings. Held so re-scans (after
@@ -422,7 +445,7 @@ final class ScanViewModel: ObservableObject {
         findingsByPath = [:]
         aiVerdicts = [:]        // results replaced → stale AI overlays must not carry over
         aiUnchecked = []
-        ScanViewModel.purgeScratch()
+        ScanViewModel.purgeScratch(root: scratchRoot)
         errorMessage = nil
         scan()
     }
@@ -553,6 +576,7 @@ final class ScanViewModel: ObservableObject {
 
         let paths = documents.map(\.path).filter { !$0.hasPrefix("photo:") }
         let checks = self.checks
+        let scratchRoot = self.scratchRoot
         let policy = self.policy
         let total = paths.count
         let scanStart = Date()
@@ -575,7 +599,7 @@ final class ScanViewModel: ObservableObject {
                 // (user tapped Cancel). Partial results stay visible.
                 if Task.isCancelled { break }
                 let outcome: ScanOutcome = await Task.detached {
-                    scanMaterializedStrict(path: path, checks: checks)
+                    scanMaterializedStrict(path: path, checks: checks, scratchRoot: scratchRoot)
                 }.value
                 switch outcome {
                 case .scanned(let r0):
@@ -676,12 +700,14 @@ final class ScanViewModel: ObservableObject {
         guard let folder else { return }
         Telemetry.send(.revealUsed)   // event only — never what was revealed
         let checks = self.checks
+        let scratchRoot = self.scratchRoot
         let policy = self.policy
         Task {
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
             let scanned = await Task.detached {
-                scanMaterialized(path: path, checks: checks, showMatch: true)
+                scanMaterialized(path: path, checks: checks, showMatch: true,
+                                 scratchRoot: scratchRoot)
             }.value
             // If the app left the foreground while this reveal was in flight, the
             // scenePhase handler already ran its mask over the (then-still-masked)

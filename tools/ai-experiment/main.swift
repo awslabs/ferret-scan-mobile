@@ -5,7 +5,7 @@
 // powers the app's AI second opinion — WITHOUT the simulator, for a fast loop.
 //
 // Build + run (macOS 26+, Apple Intelligence enabled, M-series):
-//   swiftc -O tools/ai-experiment/main.swift -o /tmp/aiexp && /tmp/aiexp
+//   out="$(mktemp -d)/aiexp" && swiftc -O tools/ai-experiment/main.swift -o "$out" && "$out"
 //
 // Runs several prompt/architecture variants over a labeled corpus and prints,
 // per variant: accuracy (test-vs-real), coherence (reason matches judgment),

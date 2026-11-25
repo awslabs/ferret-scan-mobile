@@ -70,7 +70,7 @@ enum ReportGenerator {
             }
         }
         let content = lines.joined(separator: "\n")
-        let dir = FileManager.default.temporaryDirectory
+        let dir = reportsDirectory()
         let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).csv")
         try? content.write(to: url, atomically: true, encoding: .utf8)
         // At-rest hardening parity with every other on-disk artifact (scratch
@@ -130,7 +130,7 @@ enum ReportGenerator {
                            spacer: { y += $0 })
         }
 
-        let dir = FileManager.default.temporaryDirectory
+        let dir = reportsDirectory()
         let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
         try? data.write(to: url)
         FileProtection.harden(directory: dir, file: url)   // parity with CSV + other at-rest artifacts
@@ -151,7 +151,7 @@ enum ReportGenerator {
         let margin: CGFloat = 50
         let contentWidth = pageRect.width - margin * 2
 
-        let dir = FileManager.default.temporaryDirectory
+        let dir = reportsDirectory()
         let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
 
         var mediaBox = pageRect
@@ -315,6 +315,24 @@ enum ReportGenerator {
     /// Filename prefix shared by every generated report, so a crash-time sweep
     /// (ScanViewModel.purgeScratch) can find and delete leftovers.
     static let reportPrefix = "FerretScan-Report-"
+
+    /// Where generated reports are written: a dedicated `FerretScan-Reports`
+    /// directory under temp, created on demand.
+    ///
+    /// Reports used to be written straight into the temp directory, and
+    /// `FileProtection.harden(directory:file:)` was called with that directory, so
+    /// every export marked the WHOLE temp dir backup-excluded and, on macOS,
+    /// chmod-ed it to 0700. Hardening only this directory keeps the same posture
+    /// for the reports without changing the temp dir that everything else shares.
+    /// The launch sweep (`ScanViewModel.purgeLeftoverReports`) removes it.
+    static let reportsDirectoryName = "FerretScan-Reports"
+
+    static func reportsDirectory() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(reportsDirectoryName, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
 
     /// Delete generated report files once the share sheet is done with them.
     /// Reports contain masked-only data, but they still describe where sensitive

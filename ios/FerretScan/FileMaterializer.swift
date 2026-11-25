@@ -48,7 +48,13 @@ enum FileMaterializer {
     /// The caller must already hold the folder's security scope. Returns nil on
     /// failure. The caller may fall back to the raw path only when
     /// `isConfirmedLocal` is true; otherwise the file must be reported unreadable.
-    static func materialize(_ source: URL) -> Materialized? {
+    ///
+    /// `root` is where the per-file `scan-<UUID>` directory is created. A
+    /// `ScanViewModel` passes its own scratch root so purging one view model's
+    /// copies cannot delete another's in-flight file; the default is the shared
+    /// temp directory.
+    static func materialize(_ source: URL,
+                            under root: URL = FileManager.default.temporaryDirectory) -> Materialized? {
         let coordinator = NSFileCoordinator()
         var coordError: NSError?
         var copied: URL?
@@ -56,7 +62,7 @@ enum FileMaterializer {
         // .forUploading triggers a download of non-materialized items and gives
         // us a snapshot URL guaranteed to have the full contents.
         coordinator.coordinate(readingItemAt: source, options: [.forUploading], error: &coordError) { readURL in
-            let dest = FileManager.default.temporaryDirectory
+            let dest = root
                 .appendingPathComponent("scan-\(UUID().uuidString)", isDirectory: true)
                 .appendingPathComponent(source.lastPathComponent)
             do {
