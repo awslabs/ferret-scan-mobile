@@ -116,15 +116,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # Read the pin out of scripts/bind.sh instead of repeating it here. gomobile is
-        # a build-time code generator for a shipped binary, so which version ran is
-        # security-relevant (that is why bind.sh pins it at all) — and a second copy of
-        # the version string in CI is a copy that can silently drift from the one the
-        # Makefile uses locally.
-        pin_re='s/^X_MOBILE_REF="\$\{X_MOBILE_REF:-(.+)\}"$/\1/p'
-        ref="$(sed -nE "$pin_re" scripts/bind.sh | head -n1)"
+        # Take the version from go.mod (the same source scripts/bind.sh now uses via
+        # `go tool gomobile`) instead of repeating it here, so CI cannot drift from the
+        # version `go mod verify` checks.
+        ref="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
         if [ -z "$ref" ]; then
-          echo "::error file=scripts/bind.sh::cannot read the X_MOBILE_REF default"
+          echo "::error file=go.mod::cannot read the golang.org/x/mobile version"
           exit 1
         fi
         echo "==> gomobile/gobind @ $ref"
