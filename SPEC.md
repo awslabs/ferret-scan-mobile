@@ -45,29 +45,32 @@ The detection logic is **never reimplemented per platform.** Each app only:
 | Path | What | Notes |
 |---|---|---|
 | `mobile-shared/` | gomobile facade: `finder.go`, `scan.go` (+ tests) | Exports `FindDocuments`, `ScanDocuments`, `CheckNames`. String-JSON in/out. Byte-identical consumption on both apps. The **only** Go committed here. |
-| `scripts/bind.sh` | Pulls the pinned engine + injects `mobile-shared/` + `gomobile bind` | Compile-time engine. Nothing from upstream is committed. See §8. |
-| `scripts/check-engine-lock.sh` | Guards `engine.lock` integrity (SHA well-formed + version comment present + upstream tag↔SHA cross-check) | Run by `bind.sh`, both Makefiles' `verify`, and the iOS preBuildScript. See §8. |
+| `scripts/bind.sh` | Pins the x/mobile bind package, then runs `gomobile bind` on this module's `./mobile-shared` (`ios`, `android` or `macos`) | The engine is an ordinary versioned dependency in `go.mod`/`go.sum`; nothing from upstream is committed or copied. See §8. |
+| `scripts/check-third-party.sh` | Fails when `THIRD-PARTY` disagrees with the Go modules `./mobile-shared` links (missing, extra, or a different version than `go.mod` resolves) | Run by the Go job in `tests-apple.yml`. The engine pin itself is checked by `go mod verify` (the Makefiles' `verify` target). See §8. |
 | `ios/` | SwiftUI app | `FerretScan/*.swift`, `project.yml` (xcodegen), tests. |
 | `android/` | Jetpack Compose app | `app/src/main/java/com/awslabs/ferretscan/*.kt`, Gradle. |
 | `Makefile.ios` | `verify` → `bind.sh ios` → `build-ios/Mobile.xcframework` → xcodegen → xcodebuild | `framework`/`project` depend on `verify`. |
 | `Makefile.android` | `verify` → `bind.sh android` → `android/libs/mobile.aar` → Gradle | `aar` depends on `verify`. |
-| `.engine/`, `build-ios/`, `android/libs/`, `*/DerivedData/` | Build artifacts + fetched engine checkout | gitignored. |
+| `build-ios/`, `build-macos/`, `android/libs/`, `*/DerivedData/` | Build artifacts | gitignored. |
 
 ### Build
 
 ```bash
-# The engine pin lives in engine.lock (a full 40-hex commit SHA); no env needed.
-# Override for local/dev with: export UPSTREAM_REF=<full-sha>
+# The engine pin lives in go.mod/go.sum (ordinary Go module dependency); no env needed.
 
 # iOS  (needs: full Xcode, gomobile, gobind, xcodegen)
 make -f Makefile.ios all        # bind → generate → build → run in Simulator
+
+# macOS  (needs: full Xcode, gomobile, gobind, xcodegen)
+make -f Makefile.macos all      # bind → generate → build → run on this Mac
 
 # Android  (needs: Android SDK/NDK, gomobile, gobind, gradle)
 make -f Makefile.android all    # bind → assemble → install → launch
 ```
 
-Prereqs: `go install golang.org/x/mobile/cmd/gomobile@latest`,
-`go install golang.org/x/mobile/cmd/gobind@latest`, `gomobile init`,
+Prereqs: install the `gomobile` and `gobind` CLIs at the x/mobile version pinned in
+`scripts/bind.sh` (`X_MOBILE_REF`) — never `@latest` (see the header of
+`Makefile.ios` for the exact commands) — then `gomobile init` and
 `brew install xcodegen`.
 
 ---
@@ -324,7 +327,7 @@ still outstanding, see **Open gap** above.
 
 ## 6. Testing
 
-- **Go facade**: `mobile-shared/*_test.go` import the engine, so they must run **inside the pinned engine checkout** — `scripts/bind.sh` copies them into `.engine/mobile/` but only runs `gomobile bind`, which excludes `_test.go`. Run them manually: `( cd .engine && go test ./mobile )` after a bind, or add a make/CI step. Engine-level tests belong upstream.
+- **Go facade**: `mobile-shared/*_test.go` run in this module with `go test ./mobile-shared/` (the Go job in `tests-apple.yml` runs them on every PR). Engine-level tests belong upstream.
 - **iOS**: `xcodebuild ... test` — unit (`DocumentFinderTests`, `ScannerTests`, `DocumentOrganizerTests`, `FindingsOrganizerTests`, `DuplicateFindingsTests`, `MaskValuesTests`, `RealDocScanTests`) + UI (`NavigationUITests`, `RevealUITests`, `GroupingUITests`, `AllFindingsUITests`, `DashboardDrillInUITests`, `PhotoScanUITests`). `RevealUITests` can be timing-flaky (reveal re-scan latency); re-run before treating as a real failure. `PhotoScanUITests` drives the photo flow via the DEBUG `-seedPhotos` hook (§2.10) — the system PhotosPicker is out-of-process and can't be UI-driven — and guards the regression where completing a photo scan must show results, not tear the sheet down to Home.
 - **Android**: run with `./gradlew :app:testDebugUnitTest` (207 unit tests). `AIVerifierTest.kt` + `AiOverlayStateTest.kt` pin the on-device AI second opinion (§2.13): the RAISE-ONLY mapping (exhaustively — no assessment on any engine band ever lowers it), the coherence guard (a judgment whose reason contradicts its direction → UNSURE), the injection fence (`sanitize` strips control/newline/separator chars + caps length), the content-key cache identity, JSON verdict parsing (unknown/malformed → null, JSON-in-text tolerated, coherence applied), and the overlay's effect on state (a HIGH_RISK verdict raises the effective band + counts, LIKELY_TEST never lowers, dropping a verdict reverts to the engine band, the finding count is never changed). `PhotoScannerTest.kt` pins the photo/OCR pure helpers — the `photo:<FNV-1a>` content identity matches the iOS `stableHash` reference values byte-for-byte (so the same image dedups identically cross-platform), distinct text yields distinct identities, and the session OCR cache is length-sensitive, cap-bounded (oldest-evicted), and cleared on wipe. `FileHealthTiersTest.kt` pins the four-tier File Health accessors — the invariant that `filesWithHigh + filesWithFindingsNoHigh == filesWithHits` (the red high-risk and orange other-findings segments partition the files-with-hits set exactly, no double-count/gap), including the hide-low-confidence case. `HomeLandingDataTest.kt` covers the Home-landing derivation (recent-scans dedup/newest-per-location/cap-3, Overall == Insights active-findings parity, `ThreatLevel.from` count priority, shared `relativeTime` buckets, and the risk-donut segment math: proportional/contiguous arcs, zero-band omission, ring closure under float rounding). `TelemetryBucketTest.kt` is a port of the iOS `TelemetryBucketTests` (same probes, same expected strings) so both platforms are pinned to ONE bucketing contract: counts are coarsened before they could be sent, the tier is a property of the KEY so a call site cannot pick the finer scale for a sensitive count, and no exact large count escapes (probed to `Int.MAX_VALUE`). `TelemetryContentSafetyTest.kt` pins the two properties that make telemetry acceptable in a tool that reads private files: the API cannot express scan content (no `Param`/`Choice` subclass may declare a `String`; the entire producible value space is enumerated and asserted small, short and free of path/file/secret shapes), and the SDK is dormant by default (exactly one `TelemetryDeck.start()`, behind the App-ID gate; the AAR's auto-start provider stays removed; no real App ID in the build script). Both were mutation-tested — adding a String param, dropping the App-ID gate, and restoring the auto-start provider each fail. `ManifestPermissionsTest.kt` + `MaskedByDefaultUiTest.kt` are **source-reading** guards for contracts that no other test can fail: the manifest's permission posture (POST_NOTIFICATIONS and MANAGE_EXTERNAL_STORAGE stay declared; INTERNET / ACCESS_NETWORK_STATE stay `tools:node="remove"`d — permission lines have been lost in a merge twice) and the masked-by-default rendering contract (the aggregated All-Results findings row binds `masked` and never references `matchText`, since that list has no reveal affordance; the per-file row's rendering uses of `matchText` are all gated on `revealed`). `QuickScanTest.kt` covers the Quick-Scan model — the safety-critical `ScanSource.DirectPath.deletable == false` invariant (a real-user-file source is never routed through a delete path), the Deep-scan opt-in defaulting off, and the preset/resolution value contracts (the SAF seed-URI construction uses `android.net.Uri`, so it is verified in instrumented tests, not the JVM set). `ReportBuilderTest.kt` covers the export formatter — most importantly the masked-only invariant (a finding carrying a raw value must never emit it) plus the CSV columns/escaping/formula-injection guard and the PDF model. `FindingKeyTest.kt` (LazyColumn key uniqueness — now that `Finding.id` folds in `ordinal`), `RememberFolderTest.kt` (remember-last-folder privacy contract), `DocumentOrganizerTest.kt` + `FindingsOrganizerTest.kt` + `DuplicateFindingsTest.kt` (Kotlin ports of the iOS organizer/duplicate tests, same fixtures + assertions), `InsightsStoreTest.kt` (dedup across rescans of a folder, per-folder new-count, trend cumulative math, 200-cap oldest-first, JSON round-trip, and the trend chart's `axisTicks` "nice" Y-axis math — zero-based, uniformly-spaced, 1/2/5×10ⁿ ceiling ≥ max, never empty), `ResultsFiltererTest.kt` (finding-level type/confidence/verdict narrowing + file-health filters clean/hide-clean/high-risk/with-findings + worst-first order + search). Real `org.json` is on the unit-test classpath (`testImplementation("org.json:json")`) because the `android.jar` stub is non-functional under JVM tests. The Scanner-driven half of the iOS `DuplicateFindingsTests` needs the Go engine, so it lives upstream / in instrumented tests, not the JVM unit set (§6 engine note).
 - **When adding a feature to one platform, add its test to both.**

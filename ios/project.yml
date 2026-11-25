@@ -23,7 +23,7 @@ packages:
     url: https://github.com/TelemetryDeck/SwiftSDK
     # Pinned by REVISION (not a version tag): tags are mutable, and the generated
     # .xcodeproj's Package.resolved is gitignored (xcodegen), so this commit SHA
-    # is the one durable, committable pin — same discipline as engine.lock.
+    # is the one durable, committable pin — same discipline as the engine pin in go.mod/go.sum.
     # SDK version: 2.14.2 (the release this revision corresponds to).
     # To adopt a newer SDK: bump the revision + update the version comment.
     revision: 58f436299d3f6710bcedc18aff26480aaf1879fc

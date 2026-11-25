@@ -98,6 +98,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # THIRD-PARTY must list exactly the Go modules ./mobile-shared links, at the
+      # versions go.mod resolves. Fails on drift after an engine or dependency bump.
+      - name: THIRD-PARTY matches go.mod
+        run: scripts/check-third-party.sh
+
       # No gomobile needed: these are ordinary Go tests against mobile-shared,
       # including the I-9 leak-surface tripwire that says whether the engine still
       # writes a file path to a log fd, and on which one.

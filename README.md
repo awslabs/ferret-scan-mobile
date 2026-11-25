@@ -103,10 +103,12 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | Path | What |
 |---|---|
 | `mobile-shared/` | gomobile facade: `FindDocuments`, `ScanDocuments`, `CheckNames` (JSON in/out). The only Go here. |
-| `scripts/bind.sh` | Runs `gomobile bind ./mobile-shared` for iOS/Android |
+| `scripts/bind.sh` | Runs `gomobile bind ./mobile-shared` for iOS, macOS and Android |
+| `scripts/check-third-party.sh` | CI check that `THIRD-PARTY` matches the Go modules `go.mod` links |
 | `ios/` | SwiftUI app (`FerretScan/`, `project.yml`) |
+| `macos/` | native macOS SwiftUI app (`FerretScanMac/`, plus unit and UI tests); its Xcode project is generated from `ios/project.yml` |
 | `android/` | Jetpack Compose app |
-| `Makefile.ios`, `Makefile.android` | build pipelines |
+| `Makefile.ios`, `Makefile.macos`, `Makefile.android` | build pipelines |
 | `go.mod` / `go.sum` | the pinned engine version every build resolves to (`go mod verify` checks it) |
 | `THIRD-PARTY` | attribution + license texts for the Go modules linked into the binding |
 
@@ -134,15 +136,16 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 
 | Need | Why | Install |
 |---|---|---|
-| **Go 1.26** | builds the engine + `mobile-shared/` facade | [go.dev/dl](https://go.dev/dl/) (matches the engine's pinned `.go-version`) |
-| **`gomobile` + `gobind`** | binds Go to `.xcframework` / `.aar` | `go install golang.org/x/mobile/cmd/gomobile@latest` and `…/gobind@latest`, then `gomobile init` |
+| **Go 1.27** | builds the engine + `mobile-shared/` facade | [go.dev/dl](https://go.dev/dl/) (the `go` line in [`go.mod`](go.mod)) |
+| **`gomobile` + `gobind`** | binds Go to `.xcframework` / `.aar` | `go install` both CLIs **pinned** to the x/mobile version in `scripts/bind.sh` (never `@latest`: the CLI generates the shipped binary); exact commands are in the header of [`Makefile.ios`](Makefile.ios). Then `gomobile init` |
 | `git` | Go module fetches | preinstalled on macOS |
 
 Ensure the Go bin dir is on `PATH`: `export PATH="$PATH:$(go env GOPATH)/bin"`.
 
-**iOS additionally needs:** full **Xcode** (not just Command Line Tools — the build
+**iOS and macOS additionally need:** full **Xcode** (not just Command Line Tools — the build
 runs `xcodebuild` and the Simulator) and **xcodegen** (`brew install xcodegen`,
-generates the `.xcodeproj` from `project.yml`).
+generates the `.xcodeproj` from `project.yml`). The macOS app builds and runs
+directly on this Mac (no Simulator); see [`Makefile.macos`](Makefile.macos).
 
 **Android additionally needs:** **JDK 17** (`brew install --cask corretto@17` — the
 version the Android Gradle Plugin requires; if a committed
@@ -159,6 +162,9 @@ NDK with `gomobile init`. Env: `ANDROID_HOME`, `ANDROID_NDK_HOME`. See
 ```bash
 # iOS
 make -f Makefile.ios all       # verify → bind → xcodegen → build → run in Simulator
+
+# macOS
+make -f Makefile.macos all     # verify → bind → xcodegen → build → run on this Mac
 
 # Android
 make -f Makefile.android all   # verify → bind → assemble → install → launch
@@ -191,6 +197,9 @@ make -f Makefile.ios test
 #  xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScan \
 #    -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' test)
 
+# macOS — unit tests run natively on this Mac:
+make -f Makefile.macos test
+
 # Android — JVM unit tests + instrumented tests (engine runs in the Android runtime)
 cd android && ./gradlew test            # unit (e.g. FindingKeyTest, RememberFolderTest)
 make -f Makefile.android test           # instrumented (needs a device/emulator)
@@ -198,25 +207,42 @@ make -f Makefile.android test           # instrumented (needs a device/emulator)
 
 ## Security scanning (pre-commit)
 
-`.pre-commit-config.yaml` runs security SAST + secret scanning on commit. It is
-**fully auto-managed** — the only host requirement is
-[`pre-commit`](https://pre-commit.com) (`brew install pre-commit`); every scanner
-is fetched and pinned by pre-commit itself, no brew/Gradle/`go install` needed.
+`.pre-commit-config.yaml` runs checks on commit. The only host requirement is
+[`pre-commit`](https://pre-commit.com) (`brew install pre-commit`); each hook is
+fetched at the version the config pins.
 
-| Hook | Covers | Rulesets |
-| --- | --- | --- |
-| [Gitleaks](https://github.com/gitleaks/gitleaks) | repo-wide secret scanning (API keys, tokens, credentials) | built-in |
-| [Semgrep](https://semgrep.dev) | SAST for Swift, Kotlin, Go | `p/swift`, `p/kotlin`, `p/golang`, `p/secrets` (free registry) |
+| Hook | Covers |
+| --- | --- |
+| [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) | large files, JSON/YAML validity, private keys, test file names, no direct commits to `main`/`master` |
+| [pip-audit](https://github.com/pypa/pip-audit) | Python requirements (only runs if a `requirements.txt` changes) |
+| [ASH](https://github.com/awslabs/automated-security-helper) (`ash-simple-scan`) | Automated Security Helper scan |
+| [ferret-scan](https://github.com/awslabs/ferret-scan) | sensitive-data scan of the staged files, using the same engine this app ships |
+| [cfn-lint](https://github.com/aws-cloudformation/cfn-lint), [tflint](https://github.com/terraform-linters/tflint) | CloudFormation / Terraform linting (`.tf` files only for tflint) |
+| [LicenseCheck](https://github.com/FHPythonUtils/LicenseCheck) | license compliance, per `licensecheck.toml` |
 
 ```bash
 pre-commit install            # activate the git hook (one time per clone)
 pre-commit run --all-files    # scan the whole repo on demand
-pre-commit autoupdate         # bump pinned tool versions
 ```
 
-Notes: Semgrep's Swift support is beta (Kotlin/Go are solid). For a dedicated Go
-SAST tool, add [`gosec`](https://github.com/securego/gosec) as a local hook — it
-has no auto-managed pre-commit hook, so it needs `go install`.
+**External contributors: the `ferret-scan` hook needs a file you do not have.** It is
+configured with `--config .devsecops/ferret-scan.yaml`, which is gitignored (it holds
+internal-URL patterns), and ferret-scan exits 1 on every file when that path is
+missing. Skip that one hook, for example `SKIP=ferret-scan git commit`, or drop the
+`--config` argument in a local, uncommitted edit so it falls back to the root
+[`ferret.yaml`](ferret.yaml). The other hooks run as normal.
+
+Do not run `pre-commit autoupdate`: it would move the LicenseCheck hook past
+2025.1.0 (deliberately held, reasons are in the config) and the ferret-scan `rev:`
+on its own, which has to move together with `go.mod` (see
+[CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Unsigned, untrusted builds
+
+Nothing here is signed or notarized. Builds you make from source are unsigned and
+untrusted. macOS Gatekeeper
+will block an unsigned app on first launch. Run only builds you made yourself
+from source you have read, and do not run a build someone else hands you.
 
 ## Status
 
