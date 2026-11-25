@@ -38,6 +38,16 @@ and this project adheres to
 
 ### Added
 
+- **Repo hygiene** (iOS and macOS scope). `SECURITY.md`, bug and feature issue
+  templates (blank issues disabled, each repeating the never-include-real-sensitive-data
+  warning), a pull request template and `.github/CODEOWNERS` (`@rustic`,
+  `@sectoramen`). `scripts/check-third-party.sh`, run by the Go job in
+  `tests-apple.yml`, fails when `THIRD-PARTY` lists a Go module at a different version
+  than `go.mod` resolves, omits a linked module, or lists one that is no longer linked.
+  Dependabot now also watches the pre-commit hooks, excluding the LicenseCheck hook
+  (held at 2025.1.0 on purpose) and the engine pins, which move with `go.mod`; a
+  comment records that the TelemetryDeck SPM pin has no Dependabot support.
+
 - **Dependabot now watches the Go module, so an engine release cannot go unnoticed.**
   `.github/dependabot.yml` covered `github-actions` only, which left the one dependency
   that decides what the app detects — `github.com/awslabs/ferret-scan/v2` — with nothing
@@ -364,6 +374,23 @@ and this project adheres to
   discloses the anonymous-statistics exception.
 
 ### Fixed
+
+- **`THIRD-PARTY` matched an older Go closure than `go.mod` links.** Versions were
+  stale (pdfcpu v0.14.0 against v0.16.4, plus mscfb, hhrutter/tiff, x/crypto, x/image,
+  x/sys, x/text, go-colorable, go-isatty, go-runewidth, regenerated against engine
+  v2.6.1), `go.yaml.in/yaml/v3` and `xdg-go/stringprep` were linked but missing, and
+  `hhrutter/pkcs7`, `hhrutter/lzw`, `pkg/errors` and `gopkg.in/yaml.v2` were listed
+  although `go list -deps ./mobile-shared` no longer reaches them. Fixed; the new
+  check keeps it from drifting again.
+- **Docs still described the retired `engine.lock` build.** `SPEC.md` (repo layout,
+  build, Go test instructions), `CONTRIBUTING.md` (engine bump procedure: `go.mod`
+  plus the pre-commit `rev:` and `additional_dependencies` pin plus `EngineVersion.swift`
+  on both platforms) and a comment in `ios/project.yml` now describe the go.mod pin.
+  `README.md` now says Go 1.27, no longer advises `gomobile@latest`, lists the
+  pre-commit hooks that exist (Gitleaks and Semgrep were never configured), explains
+  that external contributors must skip the `ferret-scan` hook (it needs the gitignored
+  `.devsecops/ferret-scan.yaml`), adds macOS to Layout and prerequisites, and gains an
+  "Unsigned, untrusted builds" section.
 
 - **The iOS UI gate is robust to a slow CI runner — suite-wide, not one test at a time.**
   #86's own run failed a *different* test, `AllFindingsUITests.testSearchNarrowsFindings`,

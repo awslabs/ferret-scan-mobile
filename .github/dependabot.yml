@@ -90,3 +90,37 @@ updates:
       # generator: a bump changes the tool that produces the shipped XCFramework and
       # should be a deliberate, reviewed change.
       - dependency-name: golang.org/x/mobile
+
+  # The pre-commit hook revs (.pre-commit-config.yaml).
+  #
+  # Three exclusions, each deliberate:
+  #   - FHPythonUtils/LicenseCheck is held at 2025.1.0 on purpose. 2026.x crashes
+  #     without a pyproject.toml and exits 3 on a project with zero dependencies
+  #     (reasons are in the comment above that hook). A bump PR would just be
+  #     closed; do not let it be opened.
+  #   - awslabs/ferret-scan (the hook rev) and its `ferret-scan` PyPI pin in
+  #     additional_dependencies are one third of a three-way pin with go.mod and
+  #     EngineVersion.swift. Bumped alone they recreate the drift that pin exists
+  #     to prevent, so the engine moves only through the gomod entry above plus a
+  #     hand edit of the other pins.
+  - package-ecosystem: pre-commit
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      hooks:
+        patterns: ["*"]
+    ignore:
+      # Dependabot names a pre-commit dependency by its full repo URL.
+      - dependency-name: "https://github.com/FHPythonUtils/LicenseCheck"
+      - dependency-name: "https://github.com/awslabs/ferret-scan"
+      - dependency-name: "ferret-scan"
+
+  # NOT COVERED, check by hand: the TelemetryDeck SPM pin in ios/project.yml
+  # (`packages.TelemetryDeck.revision`). Dependabot's swift ecosystem reads
+  # Package.swift / Package.resolved, and this repo has neither: XcodeGen
+  # generates the project and the generated Package.resolved is gitignored. When
+  # reviewing a release, compare the pinned revision with the SDK's latest tag
+  # and follow the bump steps in the comment beside it.

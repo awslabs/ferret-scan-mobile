@@ -1,0 +1,47 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never include real sensitive data** (real PII, credentials, keys, card numbers, or
+        files from your device) in this issue, in logs or in screenshots. Use synthetic
+        examples. **Do not report security vulnerabilities here**: see
+        [SECURITY.md](https://github.com/awslabs/ferret-scan-mobile/blob/main/SECURITY.md).
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [iOS, macOS, Android]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App and engine version
+      description: Shown on the About screen.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic test data only.
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-sensitive-data
+    attributes:
+      label: Confirmation
+      options:
+        - label: This issue contains no real sensitive data and is not a security vulnerability.
+          required: true

@@ -80,10 +80,16 @@ Build and test:
 - Android: `make -f Makefile.android` targets; tests via `./gradlew test` (from `android/`).
 - Pre-commit hooks (secret detection + SAST) run on every commit — install
   [pre-commit](https://pre-commit.com) and run `pre-commit install`.
-- **Bumping the engine pin:** edit **both** the SHA **and** the `# Engine version:
-  vN.N.N` comment in `engine.lock` — the `verify` target (run automatically before
-  every build, and on its own via `make -f Makefile.android verify`) fails if the
-  comment is missing or its tag doesn't resolve to the pinned SHA (SPEC §8).
+- **Bumping the engine pin:** the engine is an ordinary Go module, so the pin is
+  `go.mod`/`go.sum` (`go get github.com/awslabs/ferret-scan/v2@<tag>`; the
+  `verify` target, `go mod verify`, runs before every build). The same version is
+  also written in three more places that must move together, or the scanner that
+  gates commits and the engine that ships disagree: the `ferret-scan` hook `rev:`
+  **and** its `additional_dependencies: ["ferret-scan==X.Y.Z"]` in
+  `.pre-commit-config.yaml`, and `EngineVersion.swift` for both platforms
+  (`ios/FerretScan/Generated/` and `macos/FerretScanMac/Generated/`). Then run
+  `scripts/check-third-party.sh` and, if it fails, update the Go list in
+  `THIRD-PARTY` (see its header).
 
 ## Finding contributions to work on
 

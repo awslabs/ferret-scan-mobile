@@ -1,0 +1,39 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never include real sensitive data** (real PII, credentials, keys, card numbers, or
+        files from your device) in this request. Use synthetic examples. Detection logic
+        belongs to the [ferret-scan](https://github.com/awslabs/ferret-scan) engine, so
+        requests to detect something new go there.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [iOS, macOS, Android, All]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-sensitive-data
+    attributes:
+      label: Confirmation
+      options:
+        - label: This request contains no real sensitive data.
+          required: true
