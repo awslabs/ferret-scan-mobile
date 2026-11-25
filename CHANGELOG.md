@@ -13,6 +13,24 @@ and this project adheres to
 
 ### Security
 
+- **Apple CI toolchain pinned; the macOS release states its real sandbox state.**
+  Every macOS job runs on `macos-26` instead of `macos-latest`. A new composite action,
+  `.github/actions/setup-apple-toolchain`, selects Xcode 26.6 and fails if its build is
+  not 17F113. It also installs xcodegen 2.46.0 from the release zip, checked against its
+  sha256, instead of an unpinned `brew install`. Checkout in the Apple and Go workflows no
+  longer leaves the token in `.git/config` (`persist-credentials: false`).
+- **The macOS release build runs in the App Sandbox again.** It was built with
+  `CODE_SIGNING_ALLOWED=NO`, so no entitlements were embedded. A dispatched run measured
+  `Signature=adhoc`, `flags=0x20002(adhoc,linker-signed)` and no
+  `com.apple.security.app-sandbox`, which means the app ran with the user's full file
+  access, while its README said the sandbox was unaffected. The release now ad-hoc signs
+  (`CODE_SIGN_IDENTITY "-"`, the identity `ios/project.yml` already sets). This uses no
+  certificate, team or notarization, so the build is still untrusted. A new
+  `Verify signature and App Sandbox` step runs `codesign --verify --deep --strict` and
+  fails the build unless the app carries `app-sandbox` and
+  `files.user-selected.read-write`. The tester README and draft release notes say the
+  build is ad-hoc signed and untrusted, with the sandbox enforced.
+
 - **Facade hardening.** `ScanDocuments` now sets `DisableConfigDiscovery`, so an ambient
   `ferret.yaml`/`.ferret-scan.yaml` in the process working directory can no longer
   change what is detected. It also passes a 256 MiB `MaxLiveBytes`, and caps the request

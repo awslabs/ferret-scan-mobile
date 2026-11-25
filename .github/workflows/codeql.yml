@@ -61,7 +61,7 @@ jobs:
   # ── Swift: the iOS app. Needs a manual build (see header). ─────────────────
   analyze-swift:
     name: Analyze (swift)
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       security-events: write
@@ -71,6 +71,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -93,9 +98,6 @@ jobs:
       # build; running it before `codeql init` keeps it out of the Swift trace.
       - name: Build the gomobile framework
         run: ./scripts/bind.sh ios
-
-      - name: Install xcodegen
-        run: brew install xcodegen
 
       # The project autobuild could not find. Generated, never committed.
       - name: Generate the Xcode project
@@ -142,6 +144,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
