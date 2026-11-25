@@ -239,10 +239,13 @@ on its own, which has to move together with `go.mod` (see
 
 ## Unsigned, untrusted builds
 
-Nothing here is signed or notarized. Builds you make from source are unsigned and
-untrusted. macOS Gatekeeper
-will block an unsigned app on first launch. Run only builds you made yourself
-from source you have read, and do not run a build someone else hands you.
+Nothing here is signed with a certificate or notarized, so every build is
+untrusted. The macOS build is ad-hoc signed (`CODE_SIGN_IDENTITY "-"`), which
+uses no certificate and vouches for nobody. It is there only so macOS embeds the
+app's entitlements and enforces the App Sandbox; CI fails a release build that
+lacks them. macOS Gatekeeper will still block the app on first launch. Run only
+builds you made yourself from source you have read, and do not run a build
+someone else hands you.
 
 ## Status
 
