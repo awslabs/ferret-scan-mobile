@@ -43,6 +43,12 @@ enum FindingTypeNames {
         "OTP_SECRET": "One-Time Code Secret",
         "OTPAUTH_URI": "Authenticator (otpauth) URI",
         "RECOVERY_CODES": "Recovery Codes",
+        // Americas national IDs (NATIONAL_ID validator, engine v2.6.0+)
+        "BR_CPF": "Brazil CPF",
+        "CL_RUT": "Chile RUT",
+        "AR_CUIL": "Argentina CUIL",
+        "CA_SIN": "Canada SIN",
+        "MX_CURP": "Mexico CURP",
         // Physical address (PHYSICAL_ADDRESS validator)
         "US_STREET_ADDRESS": "Street Address",
         "PO_BOX": "PO Box",

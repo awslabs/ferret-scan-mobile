@@ -37,7 +37,7 @@ repos:
       - id: ash-simple-scan
 
   - repo: https://github.com/awslabs/ferret-scan
-    rev: v2.5.3
+    rev: v2.6.1
     hooks:
       - id: ferret-scan
         name: Ferret Scan Security Check
@@ -47,7 +47,7 @@ repos:
         # said v2.3.2 (see CHANGELOG). Overriding with an exact version makes the
         # gate reproducible. THIRD line to bump on every engine adoption, with
         # rev: above and go.mod.
-        additional_dependencies: ["ferret-scan==2.5.3"]
+        additional_dependencies: ["ferret-scan==2.6.1"]
         args:
           [
             "--pre-commit-mode",

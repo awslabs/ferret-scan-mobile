@@ -134,6 +134,12 @@ and this project adheres to
 
 ### Changed
 
+- **Engine v2.6.1 on all four surfaces, closing the drift #93 reintroduced.**
+  #93 (v2.5.3 → v2.6.0) moved only `go.mod`/`go.sum`, so `main` shipped engine 2.6.0 while
+  the pre-commit `rev:`, the pinned hook binary and both `EngineVersion.swift` files still
+  said 2.5.3. This moves all four to **v2.6.1** together. `go mod verify` and the facade
+  suite pass; the Swift suites and the rebind run in CI.
+
 - **Engine v2.5.3 everywhere — and the drift Dependabot's #87 reintroduced is closed.**
   #87 (v2.5.0 → v2.5.2) moved only `go.mod`/`go.sum`, which is all a `gomod` updater can
   touch, so `main` shipped engine 2.5.2 while the pre-commit `rev:` and the pinned hook
