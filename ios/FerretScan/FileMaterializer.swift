@@ -33,12 +33,14 @@ enum FileMaterializer {
 
     /// Whether `url` is confirmed fully local, so scanning the raw path cannot
     /// read a partial placeholder. Any resource-lookup failure counts as not
-    /// confirmed.
+    /// confirmed. A reachable file whose volume does not report the
+    /// ubiquitous key (nil, as on ordinary local volumes) is not in iCloud.
     static func isConfirmedLocal(_ url: URL) -> Bool {
-        guard let v = try? url.resourceValues(forKeys: [
-            .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
-        ]) else { return false }
-        return isFullyLocal(isUbiquitous: v.isUbiquitousItem,
+        guard (try? url.checkResourceIsReachable()) == true,
+              let v = try? url.resourceValues(forKeys: [
+                  .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+              ]) else { return false }
+        return isFullyLocal(isUbiquitous: v.isUbiquitousItem ?? false,
                             status: v.ubiquitousItemDownloadingStatus)
     }
 
