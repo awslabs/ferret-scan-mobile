@@ -13,6 +13,21 @@ and this project adheres to
 
 ### Security
 
+- **Scratch and report temp hygiene (iOS/macOS).** Each `ScanViewModel` now
+  materializes into its own `tmp/scan-vm-<UUID>` root. Its deinit, reset and
+  new-folder purges remove only that root, so one view model (for example the photo
+  dashboard) can no longer delete another's in-flight copy and turn the file into
+  "Could not be read". Launch, background and terminate still sweep every `scan-*`
+  directory. Exported reports are written to `tmp/FerretScan-Reports/` and hardened
+  there, instead of marking the whole temp directory backup-excluded and, on macOS,
+  chmod 0700. The launch sweep removes that directory.
+- **Self-scan covers `scripts/` again.** `ferret.yaml` now excludes the seed script by
+  name (`seed-sim-testdata.sh`) instead of the whole `scripts/` directory, so
+  `bind.sh` and `check-third-party.sh` are scanned. Both have 0 findings on v2.6.1.
+- **Seed script hardening.** `scripts/seed-sim-testdata.sh` stops with an error when
+  there is no booted simulator or app container. Before, it ran
+  `mkdir -p /Documents/...` at the filesystem root. It also passes the temp path to
+  Python as an argument instead of splicing it into the source.
 - **Apple CI toolchain pinned; the macOS release states its real sandbox state.**
   Every macOS job runs on `macos-26` instead of `macos-latest`. A new composite action,
   `.github/actions/setup-apple-toolchain`, selects Xcode 26.6 and fails if its build is

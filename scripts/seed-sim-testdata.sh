@@ -27,8 +27,18 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 seed_files() {
-  local docs
-  docs="$(xcrun simctl get_app_container booted "$BUNDLE_ID" data 2>/dev/null)/Documents/FerretTestFiles"
+  local container docs
+  # Resolve the container on its own line so a failure is caught. Appending to
+  # the substitution in one string hid xcrun's exit status: with no booted
+  # simulator or app installed, docs became /Documents/FerretTestFiles and
+  # mkdir -p ran against the filesystem root.
+  if ! container="$(xcrun simctl get_app_container booted "$BUNDLE_ID" data 2>/dev/null)" \
+     || [ -z "$container" ] || [ ! -d "$container" ]; then
+    echo "error: no data container for $BUNDLE_ID on a booted simulator." >&2
+    echo "       Boot a simulator and install the app (xcodebuild ... run) first." >&2
+    exit 1
+  fi
+  docs="$container/Documents/FerretTestFiles"
   mkdir -p "$docs"
 
   cat > "$docs/contacts.csv" <<'EOF'
@@ -87,7 +97,10 @@ EOF
   # still finds the SSN, so you get a finding instead of the clean-looking case.
   local partial="$WORK/partial"
   mkdir -p "$partial"
-  python3 -c "open('$partial/notes.txt','w').write('SSN 449-87-4100 ' + 'padding '*200)"
+  # Path passed as an argument, never spliced into the Python source: a quote
+  # in $TMPDIR would otherwise break (or inject into) the program.
+  python3 -c 'import sys; open(sys.argv[1], "w").write("SSN 449-87-4100 " + "padding " * 200)' \
+    "$partial/notes.txt"
   (cd "$partial" && zip -9 -q unreadable-payroll.docx notes.txt)
   cp "$partial/unreadable-payroll.docx" "$docs/"
 
