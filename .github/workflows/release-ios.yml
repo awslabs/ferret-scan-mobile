@@ -68,7 +68,7 @@ jobs:
   build:
     name: Build (Release, telemetry injected)
     needs: tests
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
@@ -95,6 +95,11 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -134,9 +139,6 @@ jobs:
       - name: Build the gomobile framework
         if: steps.cache-framework.outputs.cache-hit != 'true'
         run: ./scripts/bind.sh ios
-
-      - name: Install xcodegen
-        run: brew install xcodegen
 
       - name: Generate the Xcode project
         run: cd ios && xcodegen generate

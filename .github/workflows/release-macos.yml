@@ -29,19 +29,18 @@
 # NOT DONE HERE: Developer ID signing + notarization (needs a certificate in
 # secrets). This builds Release to prove injection and catch Release-only breakage.
 #
-# WHAT THAT MEANS FOR A TESTER, measured rather than assumed. The artifact is
-# ad-hoc signed (CODE_SIGN_IDENTITY "-", TeamIdentifier not set), so a download
-# carries com.apple.quarantine and Gatekeeper REJECTS it:
-#     spctl -a -t exec FerretScanMac.app   ->  rejected
-#     xcrun stapler validate ...           ->  no ticket stapled
-# It runs fine once the quarantine flag is removed, which is the documented step
-# for internal testing (verified end to end):
+# WHAT THAT MEANS FOR A TESTER. Nothing in this project is signed: the build runs
+# with CODE_SIGNING_ALLOWED=NO and CODE_SIGN_IDENTITY="", so the artifact is
+# unsigned and untrusted (at most the linker's own ad-hoc signature on the arm64
+# binary, which carries no identity). A download carries com.apple.quarantine and
+# Gatekeeper REJECTS it; it runs once the quarantine flag is removed:
 #     xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
 #     open /path/to/FerretScanMac.app
-# Sandbox, entitlements and telemetry all work under ad-hoc signing — only
-# Gatekeeper's download check is at stake. Do NOT hand this build to anyone outside
-# the testing group: asking a user to strip quarantine is exactly the habit
-# notarization exists to prevent.
+# Entitlements are embedded by code signing, so the App Sandbox can be absent from
+# this artifact. The "Report signature and App Sandbox state" step measures it on
+# every build and the README.txt and release notes state the result. Do NOT hand
+# this build to anyone outside the testing group: asking a user to strip
+# quarantine is exactly the habit notarization exists to prevent.
 
 name: macOS Release Build
 
@@ -75,8 +74,13 @@ jobs:
   build:
     name: Build (Release, telemetry injected)
     needs: tests
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
+    outputs:
+      # "yes" or "no": whether the built app carries the App Sandbox entitlement.
+      # Measured on the artifact by the "Report signature and App Sandbox state"
+      # step, so the release notes state what this build does, not what it should.
+      sandbox: ${{ steps.sandbox.outputs.sandbox }}
 
     steps:
       - name: Record why this run happened
@@ -90,6 +94,11 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -126,9 +135,6 @@ jobs:
       - name: Build the gomobile framework (macOS)
         if: steps.cache-framework.outputs.cache-hit != 'true'
         run: ./scripts/bind.sh macos
-
-      - name: Install xcodegen
-        run: brew install xcodegen
 
       - name: Generate the Xcode project
         run: cd ios && xcodegen generate
@@ -216,32 +222,67 @@ jobs:
         if: always()
         run: rm -f ios/Config/Local.xcconfig
 
+      # Nothing in this project is signed: no certificate, no Developer ID, no
+      # notarization, and the build runs with CODE_SIGNING_ALLOWED=NO. Entitlements
+      # are embedded by code signing, so the App Sandbox may well be ABSENT from
+      # this artifact. Measure it instead of assuming, put the result in the job
+      # summary and the tester README, and pass it to the release notes.
+      #
+      # Report-only on purpose: signing is out of scope for now, so a missing
+      # sandbox is a fact to disclose, not a reason to fail the build.
+      - name: Report signature and App Sandbox state
+        id: sandbox
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          SIG=$(codesign -dv "$APP" 2>&1 || true)
+          echo "$SIG"
+          ENT=$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)
+          if printf '%s' "$ENT" | grep -q 'com.apple.security.app-sandbox'; then
+            SANDBOX=yes
+            echo "App Sandbox entitlement: PRESENT"
+          else
+            SANDBOX=no
+            echo "::warning title=No App Sandbox::The built FerretScanMac.app carries no com.apple.security.app-sandbox entitlement, so it runs WITHOUT the App Sandbox. Expected while the build is unsigned; disclosed in README.txt and the release notes."
+          fi
+          echo "sandbox=$SANDBOX" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Signature and sandbox"
+            echo
+            echo "Signing: none (unsigned, untrusted build; no certificate, not notarized)."
+            echo "App Sandbox entitlement in the built app: **$SANDBOX**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Package the bundle OURSELVES with ditto, and upload the zip.
       #
       # Uploading the .app directory directly (what this did) produces a download
       # that often will not launch: the artifact service re-zips the tree and does
       # not preserve the executable bit or symlinks, so the unpacked bundle has a
       # non-executable main binary and a mangled Frameworks layout. `ditto -c -k
-      # --keepParent` is the macOS-native archiver and keeps both, along with the
-      # code signature. Verified end to end: ditto-zip -> unzip -> the binary is
-      # still -rwxr-xr-x, the signature still validates, and the app launches.
+      # --keepParent` is the macOS-native archiver and keeps both, along with any
+      # linker signature on the binary. Verified end to end: ditto-zip -> unzip ->
+      # the binary is still -rwxr-xr-x and the app launches.
       - name: Package the app for download
+        env:
+          SANDBOX: ${{ steps.sandbox.outputs.sandbox }}
         run: |
           set -euo pipefail
           APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
           OUT="dist"
           mkdir -p "$OUT"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/FerretScanMac.zip"
-          # Ship the Gatekeeper step WITH the download — this build is ad-hoc
-          # signed and not notarized, so a downloaded copy is quarantined and
-          # Gatekeeper refuses it until the flag is cleared.
+          # Ship the Gatekeeper step WITH the download — this build is unsigned
+          # and not notarized, so a downloaded copy is quarantined and Gatekeeper
+          # refuses it until the flag is cleared.
           cat > "$OUT/README.txt" <<'TXT'
-          Ferret Scan for macOS — unsigned test build
-          ===========================================
+          Ferret Scan for macOS — unsigned, untrusted test build
+          ======================================================
 
-          This build is ad-hoc signed and NOT notarized, so macOS quarantines it
-          after download and refuses to open it ("cannot be opened because the
-          developer cannot be verified", or it may appear damaged).
+          This build is UNSIGNED (no certificate, no Developer ID) and NOT
+          notarized. Nothing vouches for who built it. macOS quarantines it after
+          download and refuses to open it ("cannot be opened because the developer
+          cannot be verified", or it may appear damaged). Only run a build whose
+          source and pipeline you trust; verify it against checksums.txt.
 
           To run it:
 
@@ -251,10 +292,6 @@ jobs:
             3. Open it:
                  open /path/to/FerretScanMac.app
 
-          Everything works normally afterwards — the App Sandbox, the entitlements
-          and the on-device scan are unaffected. Only Gatekeeper's download check
-          is at stake.
-
           FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
           testing group: telling people to strip quarantine is the habit that
           notarization exists to prevent. A notarized build needs a Developer ID
@@ -262,6 +299,12 @@ jobs:
 
           Scanning happens entirely on your Mac. Files never leave the device.
           TXT
+          # Measured on this artifact by the previous step, not assumed.
+          if [ "$SANDBOX" = "yes" ]; then
+            printf '\nApp Sandbox: this build carries the App Sandbox entitlement.\n' >> "$OUT/README.txt"
+          else
+            printf "\nApp Sandbox: this build does NOT carry the App Sandbox entitlement,\nbecause entitlements are only embedded when an app is signed. It runs with\nyour user account's full file access. Point it only at folders you mean\nto scan.\n" >> "$OUT/README.txt"
+          fi
           ls -lh "$OUT"
           # Heredoc, not printf: the summary is markdown containing backticks, and a
           # quoted heredoc passes them through verbatim with no shell quoting games.
@@ -270,7 +313,7 @@ jobs:
 
           Artifact **FerretScanMac-Release-unsigned** contains `FerretScanMac.zip` and `README.txt`.
 
-          This build is unsigned/un-notarized, so after unzipping run:
+          This build is unsigned, untrusted and not notarized, so after unzipping run:
 
           ```
           xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
@@ -291,7 +334,7 @@ jobs:
   # the build job — which runs third-party toolchains and compiles the engine —
   # keeps a read-only token.
   #
-  # DRAFT and PRERELEASE, deliberately. The artifact is ad-hoc signed and not
+  # DRAFT and PRERELEASE, deliberately. The artifact is unsigned and not
   # notarized, so a downloaded copy is quarantined and Gatekeeper refuses it until
   # the flag is cleared. That is fine for a named testing group and wrong for a
   # public download, so the release is created unpublished: a human decides whether
@@ -316,6 +359,7 @@ jobs:
       - name: Attach it to a draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SANDBOX: ${{ needs.build.outputs.sandbox }}
           # Via env, never interpolated into the script: a tag name is
           # attacker-controllable by anyone who can push a tag.
           TAG: ${{ github.ref_name }}
@@ -329,11 +373,12 @@ jobs:
           cat checksums.txt
 
           NOTES=$(cat <<'TXT'
-          ## macOS — unsigned test build
+          ## macOS — unsigned, untrusted test build
 
-          `FerretScanMac.zip` is an **ad-hoc signed, un-notarized** build for
-          internal testing. macOS quarantines a downloaded copy and refuses to open
-          it until the flag is cleared:
+          `FerretScanMac.zip` is an **unsigned, un-notarized** build for internal
+          testing: no certificate, no Developer ID, nothing that vouches for who
+          built it. macOS quarantines a downloaded copy and refuses to open it until
+          the flag is cleared:
 
           ```
           unzip FerretScanMac.zip
@@ -341,9 +386,7 @@ jobs:
           open FerretScanMac.app
           ```
 
-          Everything else works normally — the App Sandbox, the entitlements and the
-          on-device scan are unaffected; only Gatekeeper's download check is at
-          stake. Verify the download against `checksums.txt`.
+          Verify the download against `checksums.txt` before running it.
 
           **Not for distribution outside the testing group.** A build anyone can
           open without this step needs a Developer ID certificate and notarization,
@@ -352,6 +395,12 @@ jobs:
           Scanning happens entirely on the user's Mac. Files never leave the device.
           TXT
           )
+          # Measured on the artifact by the build job, not assumed.
+          if [ "$SANDBOX" = "yes" ]; then
+            NOTES="$NOTES"$'\n\n'"**App Sandbox:** present in this build."
+          else
+            NOTES="$NOTES"$'\n\n'"**App Sandbox: not present in this build.** Entitlements are only embedded when an app is signed, so it runs with the user's full file access."
+          fi
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG already exists — updating its assets."

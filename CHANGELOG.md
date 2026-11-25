@@ -13,6 +13,16 @@ and this project adheres to
 
 ### Security
 
+- **Apple CI toolchain pinned; the macOS release states its real sandbox state.**
+  Every macOS job runs on `macos-26` instead of `macos-latest`. A new composite action,
+  `.github/actions/setup-apple-toolchain`, selects Xcode 26.6 and fails if its build is
+  not 17F113. It also installs xcodegen 2.46.0 from the release zip, checked against its
+  sha256, instead of an unpinned `brew install`. Checkout in the Apple and Go workflows no
+  longer leaves the token in `.git/config` (`persist-credentials: false`). The macOS release
+  build stays unsigned. A new step reports whether the App Sandbox entitlement is in the
+  artifact, and the tester README and draft release notes state that result. They no
+  longer claim the build is ad-hoc signed or that the sandbox is unaffected.
+
 - **Facade hardening.** `ScanDocuments` now sets `DisableConfigDiscovery`, so an ambient
   `ferret.yaml`/`.ferret-scan.yaml` in the process working directory can no longer
   change what is detected. It also passes a 256 MiB `MaxLiveBytes`, and caps the request

@@ -30,7 +30,8 @@ Working list of outstanding and proposed work. Feature tiers/status live in
   - **CI: `tests-apple.yml`** runs the iOS + macOS unit suites and the Go tests on
     every PR. Nothing ran them before, which is how several of the above shipped.
   - **macOS release lane packages a launchable download** (`ditto` zip + README with
-    the quarantine step); ad-hoc signed, internal-testing only.
+    the quarantine step); unsigned and untrusted, internal-testing only. The
+    release job reports whether the App Sandbox entitlement made it into the build.
 
 - **UX / navigation redesign** — 3-tab shell (Home / Scan / Insights) with a
   persistent Home landing (risk cards + "Scan Something" launch pad + recent

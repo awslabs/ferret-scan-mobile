@@ -91,6 +91,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -114,7 +116,7 @@ jobs:
 
   apple-tests:
     name: ${{ matrix.suite }} tests (${{ matrix.platform }})
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     # Only the macOS UI suite is soft — see its matrix entry for why.
     continue-on-error: ${{ matrix.soft_fail }}
@@ -190,6 +192,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
 
       # Pick the simulator FIRST, and start booting it now.
       #
@@ -297,9 +304,6 @@ jobs:
             echo "::error::macOS SDK $SDK is too old — FoundationModels needs the 26 SDK. Pin a newer Xcode on the runner."
             exit 1
           fi
-
-      - name: Install xcodegen
-        run: brew install xcodegen
 
       # The project is generated, not committed, so a new test file only joins its
       # target after this runs — a real trap: a build can "succeed" while silently

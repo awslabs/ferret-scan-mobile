@@ -1,0 +1,87 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Apple toolchain every macOS job uses, pinned in ONE place: the Xcode release
+# and the xcodegen release. Run it right after checkout, before anything calls
+# xcrun/xcodebuild (scripts/bind.sh does), because the Xcode it selects is written
+# to $GITHUB_ENV and only applies to LATER steps.
+#
+# Why pin instead of taking the runner's default:
+#   - `macos-latest` plus the image's default Xcode moves under us. A new image can
+#     change the compiler, the SDK and the simulator runtimes with no commit here,
+#     and a release build would quietly differ from the one the tests ran on.
+#   - `brew install xcodegen` installed whatever Homebrew had that day, unverified,
+#     in jobs that later read repository secrets.
+#
+# Bumping: change the inputs' defaults below. For Xcode, take the path AND build
+# number from the runner image's software list
+# (github.com/actions/runner-images, images/macos/macos-26-arm64-Readme.md). For
+# xcodegen, take the sha256 from the release asset's digest
+# (`gh release view <tag> -R yonaskolb/XcodeGen --json assets`) and check it
+# against a local download. Both checks below fail the job on a mismatch, so a
+# moved or replaced toolchain stops the build instead of changing it.
+
+name: Set up the Apple toolchain
+description: Selects the pinned Xcode and installs the checksum-verified xcodegen.
+
+inputs:
+  xcode-app:
+    description: Path of the Xcode app on the runner image.
+    required: false
+    default: /Applications/Xcode_26.6.app
+  xcode-build:
+    description: Expected `xcodebuild -version` build number for that app.
+    required: false
+    default: 17F113
+  xcodegen-version:
+    description: XcodeGen release tag.
+    required: false
+    default: "2.46.0"
+  xcodegen-sha256:
+    description: sha256 of that release's xcodegen.zip asset.
+    required: false
+    default: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+
+runs:
+  using: composite
+  steps:
+    - name: Select the pinned Xcode
+      shell: bash
+      env:
+        XCODE_APP: ${{ inputs.xcode-app }}
+        XCODE_BUILD: ${{ inputs.xcode-build }}
+      run: |
+        set -euo pipefail
+        DEV="$XCODE_APP/Contents/Developer"
+        if [ ! -d "$DEV" ]; then
+          echo "::error title=Pinned Xcode missing::$XCODE_APP is not on this runner image. Pick a new pin from the image's software list."
+          ls -d /Applications/Xcode*.app || true
+          exit 1
+        fi
+        echo "DEVELOPER_DIR=$DEV" >> "$GITHUB_ENV"
+        VERSION_OUT=$(DEVELOPER_DIR="$DEV" xcodebuild -version)
+        echo "$VERSION_OUT"
+        GOT=$(printf '%s\n' "$VERSION_OUT" | awk '/^Build version/ {print $3}')
+        if [ "$GOT" != "$XCODE_BUILD" ]; then
+          echo "::error title=Xcode build mismatch::$XCODE_APP reports build $GOT, pinned $XCODE_BUILD."
+          exit 1
+        fi
+
+    - name: Install the pinned xcodegen
+      shell: bash
+      env:
+        XCODEGEN_VERSION: ${{ inputs.xcodegen-version }}
+        XCODEGEN_SHA256: ${{ inputs.xcodegen-sha256 }}
+      run: |
+        set -euo pipefail
+        DEST="$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION"
+        ZIP="$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION.zip"
+        curl -fsSL --retry 3 -o "$ZIP" \
+          "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+        echo "$XCODEGEN_SHA256  $ZIP" | shasum -a 256 -c -
+        mkdir -p "$DEST"
+        # The zip holds xcodegen/bin and xcodegen/share; the binary finds its
+        # SettingPresets in ../share relative to itself, so keep the layout.
+        unzip -q "$ZIP" -d "$DEST"
+        echo "$DEST/xcodegen/bin" >> "$GITHUB_PATH"
+        "$DEST/xcodegen/bin/xcodegen" --version
