@@ -20,6 +20,50 @@ final class DocumentFinderTests: XCTestCase {
         try text.data(using: .utf8)!.write(to: dir.appendingPathComponent(name))
     }
 
+    /// A capped listing must surface as truncated, with the unlisted count derived
+    /// from the exact totals, so the UI can never present it as a full scan.
+    func testTruncatedResponseIsSurfaced() {
+        let json = """
+        {"root":"/x","documents":[{"path":"/x/a.txt","name":"a.txt","ext":".txt","size":1,"sizeHuman":"1 B","modTimeUnix":0}],
+         "skippedFiles":[],"totalFiles":10,"skipped":2,"errors":[],"error":"",
+         "truncated":true,"truncationNote":"documents capped"}
+        """
+        let r = DocumentFinder.decode(json)
+        XCTAssertTrue(r.truncated)
+        XCTAssertEqual(r.documents.count, 1)
+        XCTAssertEqual(r.unlistedFiles, 7, "10 total - 2 skipped - 1 listed")
+    }
+
+    /// Only the skipped/error lists were cut: still truncated, but no scannable
+    /// file is missing.
+    func testTruncatedSkippedListHasNoUnlistedFiles() {
+        let json = """
+        {"documents":[],"skippedFiles":[],"totalFiles":5,"skipped":5,"truncated":true}
+        """
+        let r = DocumentFinder.decode(json)
+        XCTAssertTrue(r.truncated)
+        XCTAssertEqual(r.unlistedFiles, 0)
+    }
+
+    /// A pre-cap engine response (no `truncated` key) and an untruncated one both
+    /// decode as complete.
+    func testMissingOrFalseTruncatedIsComplete() {
+        XCTAssertFalse(DocumentFinder.decode(#"{"documents":[],"totalFiles":0,"skipped":0}"#).truncated)
+        let r = DocumentFinder.decode(#"{"documents":[],"totalFiles":3,"skipped":0,"truncated":false}"#)
+        XCTAssertFalse(r.truncated)
+        XCTAssertEqual(r.unlistedFiles, 0, "never report unlisted files when not truncated")
+    }
+
+    @MainActor
+    func testViewModelNoticeWording() {
+        let vm = ScanViewModel()
+        XCTAssertNil(vm.listingTruncatedNotice)
+        vm.listingTruncated = true
+        XCTAssertEqual(vm.listingTruncatedNotice, "Folder listing was cut short — results are partial")
+        vm.unlistedFiles = 3
+        XCTAssertEqual(vm.listingTruncatedNotice, "Folder too large — 3 files not scanned, results are partial")
+    }
+
     func testFindsScannableAndSkipsBinary() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

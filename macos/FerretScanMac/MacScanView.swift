@@ -418,6 +418,12 @@ struct MacScanView: View {
                             .foregroundStyle(.orange)
                             .lineLimit(2)
                     }
+                    if let notice = vm.listingTruncatedNotice {
+                        Label(notice, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer()
                 Label("Dashboard", systemImage: "chevron.right")
@@ -510,6 +516,13 @@ struct MacScanView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if vm.totalFindings == 0 && vm.filesNotFullyExamined > 0 {
                             Label("No findings — \(pluralized(vm.filesNotFullyExamined, "file")) not fully examined",
+                                  systemImage: "clock.badge.exclamationmark")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.orange)
+                        } else if vm.totalFindings == 0 && (vm.listingTruncated || vm.filesFailedToScan > 0) {
+                            // Files that were never listed, or could not be read, also
+                            // contribute zero findings — not a clean result.
+                            Label("No findings — results are partial",
                                   systemImage: "clock.badge.exclamationmark")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.orange)

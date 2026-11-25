@@ -86,6 +86,17 @@ struct FindResult {
     var totalFiles: Int = 0
     var skipped: Int = 0
     var fatalError: String? = nil
+    /// The facade capped a list (documents, skipped files or errors), so `documents`
+    /// does NOT hold every scannable file in the folder. `totalFiles` and `skipped`
+    /// stay exact. A truncated listing must never be presented as a full scan.
+    var truncated: Bool = false
+
+    /// Scannable files the facade counted but did not list, so they will not be
+    /// scanned. Zero when not truncated, or when only the skipped/error lists were cut.
+    var unlistedFiles: Int {
+        guard truncated else { return 0 }
+        return max(0, totalFiles - skipped - documents.count)
+    }
 }
 
 /// Swift-side facade over the Go `MobileFindDocuments` function.
@@ -118,7 +129,9 @@ enum DocumentFinder {
         return decode(respJSON)
     }
 
-    private static func decode(_ json: String) -> FindResult {
+    /// Internal rather than private only so DocumentFinderTests can feed it a
+    /// truncated response without creating 50,000 files. Call `find`.
+    static func decode(_ json: String) -> FindResult {
         guard let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return FindResult(fatalError: "Could not decode finder response.")
@@ -128,6 +141,7 @@ enum DocumentFinder {
         result.totalFiles = obj["totalFiles"] as? Int ?? 0
         result.skipped = obj["skipped"] as? Int ?? 0
         if let e = obj["error"] as? String, !e.isEmpty { result.fatalError = e }
+        result.truncated = obj["truncated"] as? Bool ?? false
 
         // `name` is the ONE untrusted string here — it comes from whoever wrote the
         // file, and every screen renders it. `.displaySafe` strips bidi/zero-width

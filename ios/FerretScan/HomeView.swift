@@ -407,6 +407,11 @@ struct HomeView: View {
         if vm.filesNotFullyExamined > 0 {
             parts.append("\(pluralized(vm.filesNotFullyExamined, "file")) not fully examined")
         }
+        if vm.listingTruncated {
+            parts.append(vm.unlistedFiles > 0
+                ? "\(pluralized(vm.unlistedFiles, "file")) not scanned (folder too large)"
+                : "folder listing cut short")
+        }
         if vm.filesVerifiedClean > 0 { parts.append("\(vm.filesVerifiedClean) clean") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
