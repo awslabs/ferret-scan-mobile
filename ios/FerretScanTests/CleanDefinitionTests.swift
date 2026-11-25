@@ -451,11 +451,13 @@ import PDFKit
 @MainActor
 final class ReportPDFClaimTests: XCTestCase {
 
-    private func renderPDFText(sensitivity: FindingSensitivity) throws -> String {
+    private func renderPDFText(sensitivity: FindingSensitivity,
+                               listingNotice: String? = nil) throws -> String {
         // Zero findings — the only state that makes a clean CLAIM.
         let items = ReportGenerator.items(format: .pdf, folderName: "TestFolder",
                                           documents: [], findingsByPath: [:],
-                                          sensitivity: sensitivity)
+                                          sensitivity: sensitivity,
+                                          listingNotice: listingNotice)
         let url = try XCTUnwrap(items.compactMap { $0 as? URL }.first,
                                "items(format: .pdf) returned no file URL")
         let doc = try XCTUnwrap(PDFDocument(url: url), "rendered file is not a readable PDF")
@@ -496,6 +498,17 @@ final class ReportPDFClaimTests: XCTestCase {
         XCTAssertFalse(text.contains("No sensitive data found"))
         XCTAssertTrue(text.localizedCaseInsensitiveContains("low"),
                       "text was: \(text.prefix(400))")
+    }
+
+    /// A truncated folder listing must not print the all-clear, even at full coverage,
+    /// and the report must say what was missed.
+    func testTruncatedListingPDFIsPartialNotClean() throws {
+        let notice = "Folder too large — 7 files not scanned, results are partial"
+        let text = try renderPDFText(sensitivity: .everything, listingNotice: notice)
+        XCTAssertFalse(text.contains("No sensitive data found"),
+                       "a truncated scan printed the all-clear; text was: \(text.prefix(400))")
+        XCTAssertTrue(text.contains("results are partial"), "text was: \(text.prefix(400))")
+        XCTAssertTrue(text.contains("7 files not scanned"), "text was: \(text.prefix(400))")
     }
 }
 

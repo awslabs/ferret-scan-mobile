@@ -274,7 +274,8 @@ struct PhotoScanContent: View {
                 exportItems = ReportGenerator.items(
                     format: format, folderName: dashboardVM.folderName,
                     documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath,
-                    sensitivity: scanner.sensitivity)
+                    sensitivity: scanner.sensitivity,
+                    listingNotice: dashboardVM.listingTruncatedNotice)
             }
             // Present the share sheet imperatively via UIKit, NOT a nested .sheet:
             // this view is itself a sheet and already hosts .fullScreenCover(s); a

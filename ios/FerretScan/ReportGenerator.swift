@@ -33,16 +33,19 @@ enum ReportGenerator {
     ///   makes the compiler name every call site instead.
     static func items(format: ReportFormat, folderName: String,
                       documents: [FoundDocument], findingsByPath: [String: FileFindings],
-                      sensitivity: FindingSensitivity) -> [Any] {
+                      sensitivity: FindingSensitivity,
+                      listingNotice: String?) -> [Any] {
         switch format {
         case .pdf:
             return [generatePDF(folderName: folderName, documents: documents,
-                                findingsByPath: findingsByPath, sensitivity: sensitivity)]
+                                findingsByPath: findingsByPath, sensitivity: sensitivity,
+                                listingNotice: listingNotice)]
         case .csv:
             return [generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
         case .both:
             return [generatePDF(folderName: folderName, documents: documents,
-                                findingsByPath: findingsByPath, sensitivity: sensitivity),
+                                findingsByPath: findingsByPath, sensitivity: sensitivity,
+                                listingNotice: listingNotice),
                     generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
         }
     }
@@ -87,7 +90,8 @@ enum ReportGenerator {
     #if canImport(UIKit)
     static func generatePDF(folderName: String, documents: [FoundDocument],
                             findingsByPath: [String: FileFindings],
-                            sensitivity: FindingSensitivity) -> URL {
+                            sensitivity: FindingSensitivity,
+                            listingNotice: String?) -> URL {
         Telemetry.send(.reportExported, [.flag(.pdf, true)])
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
@@ -117,7 +121,7 @@ enum ReportGenerator {
                 return h
             }
 
-            drawReportBody(sensitivity: sensitivity,
+            drawReportBody(sensitivity: sensitivity, listingNotice: listingNotice,
                            folderName: folderName, documents: documents,
                            findingsByPath: findingsByPath,
                            newPage: newPage, checkPageBreak: checkPageBreak,
@@ -140,7 +144,8 @@ enum ReportGenerator {
     /// gives the same top-left-origin layout math as UIKit.
     static func generatePDF(folderName: String, documents: [FoundDocument],
                             findingsByPath: [String: FileFindings],
-                            sensitivity: FindingSensitivity) -> URL {
+                            sensitivity: FindingSensitivity,
+                            listingNotice: String?) -> URL {
         Telemetry.send(.reportExported, [.flag(.pdf, true)])
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
@@ -180,7 +185,7 @@ enum ReportGenerator {
             return boundingRect.height
         }
 
-        drawReportBody(sensitivity: sensitivity,
+        drawReportBody(sensitivity: sensitivity, listingNotice: listingNotice,
                        folderName: folderName, documents: documents,
                        findingsByPath: findingsByPath,
                        newPage: beginPage, checkPageBreak: checkPageBreak,
@@ -202,6 +207,7 @@ enum ReportGenerator {
     /// renderer supplies the primitives, so the two PDFs cannot drift.
     private static func drawReportBody(
         sensitivity: FindingSensitivity,
+        listingNotice: String?,
         folderName: String, documents: [FoundDocument],
         findingsByPath: [String: FileFindings],
         newPage: () -> Void,
@@ -247,11 +253,27 @@ enum ReportGenerator {
             spacer(10)
         }
 
-        if filesWithFindings.isEmpty {
+        // Coverage gaps, stated in the report itself so a partial scan never prints
+        // as clean: files never listed (folder too large), files offered but with no
+        // result (unreadable), and files the engine did not fully examine.
+        let unreadable = max(0, documents.count - findingsByPath.count)
+        let notExamined = findingsByPath.values.filter { $0.notFullyExamined }.count
+        var gaps: [String] = []
+        if let listingNotice { gaps.append(listingNotice) }
+        if unreadable > 0 { gaps.append("\(pluralized(unreadable, "file")) couldn’t be read") }
+        if notExamined > 0 { gaps.append("\(pluralized(notExamined, "file")) not fully examined") }
+
+        if filesWithFindings.isEmpty && gaps.isEmpty {
             _ = drawBody(sensitivity.cleanHeadline + ".", 12, .green)
             if let caveat = sensitivity.cleanCaveat {
                 _ = drawBody(caveat, 10, .secondary)
             }
+        } else if filesWithFindings.isEmpty {
+            _ = drawBody("No findings — results are partial.", 12, .label)
+        }
+        for gap in gaps {
+            checkPageBreak(20)
+            _ = drawBody("Coverage: \(gap).", 10, .secondary)
         }
     }
 

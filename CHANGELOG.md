@@ -23,6 +23,12 @@ and this project adheres to
   it runs `go tool gomobile` and builds gobind from the version in go.mod/go.sum, so
   `go mod verify` covers the code generator. The Android CI action reads the same
   version from go.mod.
+- **A truncated folder listing is shown as partial on iOS and macOS.** The app now reads
+  the finder's `truncated` flag. The risk banner and Home's summary say how many files
+  were not scanned, and the results bar shows "No findings — results are partial"
+  instead of the green clean headline. That bar also no longer calls a scan clean
+  when files could not be read. The exported PDF does the same, and lists each coverage
+  gap: files not listed, files that couldn't be read, and files not fully examined.
 
 ### Fixed
 

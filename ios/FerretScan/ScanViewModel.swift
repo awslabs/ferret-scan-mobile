@@ -25,6 +25,22 @@ final class ScanViewModel: ObservableObject {
     /// failure). Non-zero ⇒ the scan results are PARTIAL — surfaced so a scan
     /// failure is never silently counted as a clean file. Reset each content scan.
     @Published var filesFailedToScan: Int = 0
+    /// The folder listing hit a facade cap, so `documents` is not every scannable
+    /// file and the results are PARTIAL. Set by the finder, reset with the folder.
+    @Published var listingTruncated: Bool = false
+    /// Scannable files counted but not listed (so never scanned); see
+    /// `FindResult.unlistedFiles`. Zero when only the skipped/error lists were cut.
+    @Published var unlistedFiles: Int = 0
+
+    /// One-line partial-coverage notice for a truncated listing, or nil. Shared by
+    /// the iOS and macOS banners and Home's summary so all three say the same thing.
+    var listingTruncatedNotice: String? {
+        guard listingTruncated else { return nil }
+        if unlistedFiles > 0 {
+            return "Folder too large — \(pluralized(unlistedFiles, "file")) not scanned, results are partial"
+        }
+        return "Folder listing was cut short — results are partial"
+    }
 
     /// The Insights store to keep in sync when AI adjusts a finding's confidence,
     /// so history matches the dashboard. Weak — the store owns its own lifetime;
@@ -375,6 +391,8 @@ final class ScanViewModel: ObservableObject {
         lastDelta = nil
         errorMessage = nil
         filesFailedToScan = 0
+        listingTruncated = false
+        unlistedFiles = 0
         ScanViewModel.purgeScratch()
     }
 
@@ -478,6 +496,8 @@ final class ScanViewModel: ObservableObject {
             self.skippedFiles = result.skippedFiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             self.totalFiles = result.totalFiles
             self.skipped = result.skipped
+            self.listingTruncated = result.truncated
+            self.unlistedFiles = result.unlistedFiles
             self.errorMessage = result.fatalError
             self.isScanning = false
 
