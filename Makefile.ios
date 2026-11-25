@@ -13,12 +13,8 @@
 # Prerequisites (one-time):
 #   - Xcode (full, from the App Store) + `xcode-select -s /Applications/Xcode.app/...`
 #   - brew install xcodegen
-#   Install the gomobile/gobind CLIs PINNED to the same x/mobile pseudo-version
-#   bind.sh pins the library to (do NOT use @latest — the CLI generates the
-#   XCFramework, so an unpinned/compromised tool would trojan the shipped binary):
-#     V=v0.0.0-20260709172247-6129f5bee9d5
-#     go install golang.org/x/mobile/cmd/gomobile@$V
-#     go install golang.org/x/mobile/cmd/gobind@$V
+#   - Nothing to install for gomobile/gobind: scripts/bind.sh runs `go tool gomobile` and
+#     builds gobind from the x/mobile version locked in go.mod/go.sum.
 #
 # The Go engine is NOT in this repo. It is an ordinary versioned Go module
 # dependency (see go.mod), and `scripts/bind.sh` binds this module directly.

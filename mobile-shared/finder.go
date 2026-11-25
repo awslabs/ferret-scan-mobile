@@ -83,7 +83,21 @@ type findResponse struct {
 	Skipped      int           `json:"skipped"`      // count of skipped files
 	Errors       []string      `json:"errors"`       // per-path access errors (non-fatal)
 	Error        string        `json:"error"`        // fatal error; empty on success
+	// Truncated is true when a list above was capped, so Documents/SkippedFiles/Errors
+	// do NOT hold everything found. TotalFiles and Skipped stay exact counts. A consumer
+	// must treat a truncated response as incomplete, never as a full inventory.
+	Truncated      bool   `json:"truncated"`
+	TruncationNote string `json:"truncationNote,omitempty"`
 }
+
+// Caps on the lists in findResponse, so a huge tree cannot grow the response (and the
+// process) without bound. Counts keep counting past the cap; only list entries stop.
+// Variables, not constants, so tests can lower them instead of creating 50k files.
+var (
+	maxFindDocuments    = 50000
+	maxFindSkippedFiles = 10000
+	maxFindErrors       = 1000
+)
 
 // FindDocuments walks the directory in the request and returns, as a JSON
 // string, every file ferret-scan is able to scan. It never panics across the
@@ -133,9 +147,14 @@ func FindDocuments(reqJSON string) (out string) {
 	// extension list, so the finder stays in lockstep with what the engine can
 	// actually process. It wraps the same router call with preprocessors enabled,
 	// so binary docs (PDF/DOCX/XLSX/images...) count.
+	var omittedDocs, omittedSkipped, omittedErrors int
 	consider := func(path string, fi os.FileInfo) {
 		resp.TotalFiles++
 		if ok, reason := scan.CanProcessFile(path); ok {
+			if len(resp.Documents) >= maxFindDocuments {
+				omittedDocs++
+				return
+			}
 			resp.Documents = append(resp.Documents, document{
 				Path:        path,
 				Name:        fi.Name(),
@@ -146,6 +165,10 @@ func FindDocuments(reqJSON string) (out string) {
 			})
 		} else {
 			resp.Skipped++
+			if len(resp.SkippedFiles) >= maxFindSkippedFiles {
+				omittedSkipped++
+				return
+			}
 			resp.SkippedFiles = append(resp.SkippedFiles, skippedFile{
 				Path:      path,
 				Name:      fi.Name(),
@@ -157,6 +180,17 @@ func FindDocuments(reqJSON string) (out string) {
 		}
 	}
 
+	// Say so explicitly when a cap cut a list; runs on every return after the walk.
+	markTruncated := func() {
+		if omittedDocs+omittedSkipped+omittedErrors == 0 {
+			return
+		}
+		resp.Truncated = true
+		resp.TruncationNote = fmt.Sprintf(
+			"lists were capped: %d documents, %d skipped files and %d errors omitted (totalFiles and skipped remain exact counts)",
+			omittedDocs, omittedSkipped, omittedErrors)
+	}
+
 	// Single-file root: report just that file.
 	if !info.IsDir() {
 		consider(root, info)
@@ -165,6 +199,10 @@ func FindDocuments(reqJSON string) (out string) {
 
 	walkErr := filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
+			if len(resp.Errors) >= maxFindErrors {
+				omittedErrors++
+				return nil
+			}
 			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", path, err))
 			return nil // keep walking past unreadable entries
 		}
@@ -197,6 +235,7 @@ func FindDocuments(reqJSON string) (out string) {
 		resp.Error = fmt.Sprintf("walk failed: %v", walkErr)
 	}
 
+	markTruncated()
 	return marshal(resp)
 }
 

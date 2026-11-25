@@ -11,6 +11,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Facade hardening.** `ScanDocuments` now sets `DisableConfigDiscovery`, so an ambient
+  `ferret.yaml`/`.ferret-scan.yaml` in the process working directory can no longer
+  change what is detected. It also passes a 256 MiB `MaxLiveBytes`, and caps the request
+  at 10,000 paths and the `FindDocuments` lists at 50,000 documents, 10,000 skipped
+  files and 1,000 errors. Both responses gain `truncated` and `truncationNote`; a capped
+  response is explicitly marked incomplete (`totalFiles` and `skipped` stay exact).
+  `scripts/bind.sh` no longer runs `go get` or reads an env-overridable `X_MOBILE_REF`;
+  it runs `go tool gomobile` and builds gobind from the version in go.mod/go.sum, so
+  `go mod verify` covers the code generator. The Android CI action reads the same
+  version from go.mod.
+
 ### Fixed
 
 - **Apple hardening (iOS/macOS).** A failed materialization no longer falls back to

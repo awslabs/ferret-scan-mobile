@@ -96,7 +96,29 @@ type scanResponse struct {
 	TotalFindings int          `json:"totalFindings"`
 	FilesWithHits int          `json:"filesWithHits"`
 	Error         string       `json:"error"` // fatal error; empty on success
+	// Truncated is true when a facade cap cut the request short, so Results does NOT
+	// cover everything asked for. A consumer must treat a truncated response as
+	// incomplete, never as "clean". TruncationNote says what was cut and by how much.
+	Truncated      bool   `json:"truncated"`
+	TruncationNote string `json:"truncationNote,omitempty"`
 }
+
+// Facade limits. A mobile process has a hard memory ceiling and the request comes
+// across a bind boundary, so every unbounded input needs a bound.
+
+// maxScanPaths caps len(scanRequest.Paths). Each path costs a result entry in the
+// response; beyond this the request is cut and the response says so. A variable so a
+// test can lower it.
+var maxScanPaths = 10000
+
+const (
+	// scanMaxLiveBytes is passed to the engine as FileOptions.MaxLiveBytes: the cap on
+	// extracted content held in memory at once (a large container can extract to many
+	// times its own size). 256 MiB leaves headroom under the per-app memory limit that
+	// iOS enforces on a foreground app on current devices, while staying well above
+	// ordinary documents. The engine default is unlimited.
+	scanMaxLiveBytes int64 = 256 << 20
+)
 
 // findingLess is the TOTAL order that gives finding identity its stability.
 //
@@ -179,13 +201,21 @@ func ScanDocuments(reqJSON string) (out string) {
 		checks = []string{"all"}
 	}
 
+	paths := req.Paths
+	if len(paths) > maxScanPaths {
+		resp.Truncated = true
+		resp.TruncationNote = fmt.Sprintf("request had %d paths; only the first %d were scanned and %d were NOT scanned",
+			len(paths), maxScanPaths, len(paths)-maxScanPaths)
+		paths = paths[:maxScanPaths]
+	}
+
 	// One context for the whole request. The engine's public API takes a
 	// context.Context but does not currently observe cancellation; the mobile
 	// clients cancel by abandoning the call, so Background is correct and honest
 	// here rather than a TODO.
 	ctx := context.Background()
 
-	for _, path := range req.Paths {
+	for _, path := range paths {
 		fr := fileResult{Path: path, Name: baseName(path), Findings: []finding{}}
 
 		// Public API. Preprocessors (PDF/DOCX/XLSX/image extraction) are enabled
@@ -195,6 +225,11 @@ func ScanDocuments(reqJSON string) (out string) {
 			Checks:    checks,
 			Explain:   true,
 			LogWriter: io.Discard, // never emit progress/payload to logs
+			// Built-in defaults only. Without this the engine discovers a config
+			// from the process working directory, so detection would depend on an
+			// ambient file rather than on what this app ships.
+			DisableConfigDiscovery: true,
+			MaxLiveBytes:           scanMaxLiveBytes,
 		})
 		if err != nil {
 			fr.Error = err.Error()

@@ -24,17 +24,19 @@ set -euo pipefail
 TARGET="${1:?usage: bind.sh ios|android|macos}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-GOBIN="$(go env GOPATH)/bin"
-export PATH="$PATH:$GOBIN"
-
-# The x/mobile LIBRARY is a normal go.mod dependency now, but pin the bind package
-# explicitly anyway: it is a build-time code generator for the shipped binary, so an
-# unpinned fetch is the one input that could change what ships with no signal. Keep
-# the output visible and let a failure fail the build. To adopt a newer x/mobile,
-# bump X_MOBILE_REF and rebuild.
-X_MOBILE_REF="${X_MOBILE_REF:-v0.0.0-20260709172247-6129f5bee9d5}"
-echo "==> Pinning golang.org/x/mobile/bind@$X_MOBILE_REF"
-( cd "$REPO_ROOT" && go get "golang.org/x/mobile/bind@$X_MOBILE_REF" )
+# gomobile and gobind come from the golang.org/x/mobile version in go.mod/go.sum (go.mod
+# has a `tool` directive for gomobile), so `go mod verify` covers the code generator
+# that produces the shipped binary and there is no second, env-overridable pin to drift.
+# Nothing is fetched at bind time: `go tool`/`go build` use the module graph as locked.
+#
+# gomobile looks up `gobind` on PATH. Build it from the same locked module into a
+# throwaway directory placed FIRST on PATH, so a stale gobind in $GOPATH/bin can never
+# be the one that runs.
+GOBIND_DIR="$(mktemp -d)"
+trap 'rm -rf "$GOBIND_DIR"' EXIT
+( cd "$REPO_ROOT" && go build -o "$GOBIND_DIR/gobind" golang.org/x/mobile/cmd/gobind )
+export PATH="$GOBIND_DIR:$PATH"
+echo "==> gomobile/gobind from go.mod: $(cd "$REPO_ROOT" && go list -m golang.org/x/mobile)"
 
 # Say which detection engine produced this artifact. The pin is in go.mod, but the
 # build log is where someone looks when asking "what is in this AAR?".
@@ -50,7 +52,7 @@ case "$TARGET" in
   ios)
     OUT="$REPO_ROOT/build-ios/Mobile.xcframework"
     rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
-    ( cd "$REPO_ROOT" && gomobile bind -target=ios -o "$OUT" ./mobile-shared )
+    ( cd "$REPO_ROOT" && go tool gomobile bind -target=ios -o "$OUT" ./mobile-shared )
     echo "==> Built $OUT"
     ;;
   macos)
@@ -66,7 +68,7 @@ case "$TARGET" in
     OUT="$REPO_ROOT/build-macos/Mobile.xcframework"
     MACOS_MIN="${MACOS_MIN:-14.0}"
     rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
-    ( cd "$REPO_ROOT" && gomobile bind -target=macos -macosversion "$MACOS_MIN" -o "$OUT" ./mobile-shared )
+    ( cd "$REPO_ROOT" && go tool gomobile bind -target=macos -macosversion "$MACOS_MIN" -o "$OUT" ./mobile-shared )
     echo "==> Built $OUT"
     ;;
   android)
@@ -82,7 +84,7 @@ case "$TARGET" in
     ANDROID_TARGET="${GOMOBILE_TARGET:-android}"
     echo "==> Target ABIs: $ANDROID_TARGET"
     rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
-    ( cd "$REPO_ROOT" && gomobile bind -target="$ANDROID_TARGET" -androidapi "$API" -javapkg="$JAVA_PKG" -o "$OUT" ./mobile-shared )
+    ( cd "$REPO_ROOT" && go tool gomobile bind -target="$ANDROID_TARGET" -androidapi "$API" -javapkg="$JAVA_PKG" -o "$OUT" ./mobile-shared )
     echo "==> Built $OUT"
     ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;

@@ -84,11 +84,9 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["github.com/awslabs/ferret-scan/v2"]
     ignore:
-      # scripts/bind.sh runs `go get golang.org/x/mobile/bind@$X_MOBILE_REF` on
-      # EVERY build, so it rewrites this pin back on the next `make framework` —
-      # a dependabot bump here would be silently reverted, reopened, reverted.
-      # Moving x/mobile is a three-part change dependabot cannot make: bump
-      # X_MOBILE_REF in bind.sh, and reinstall the gomobile AND gobind CLIs at the
-      # same ref (Makefile.ios prerequisites), because the CLI generates the
-      # XCFramework and must match the library it binds.
+      # scripts/bind.sh takes gomobile/gobind from the x/mobile version in go.mod
+      # (`go tool gomobile`), so a bump here is no longer reverted by the build. The
+      # ignore is kept until someone decides to let dependabot move the code
+      # generator: a bump changes the tool that produces the shipped XCFramework and
+      # should be a deliberate, reviewed change.
       - dependency-name: golang.org/x/mobile
