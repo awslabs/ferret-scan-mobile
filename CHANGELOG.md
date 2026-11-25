@@ -27,7 +27,8 @@ and this project adheres to
   the finder's `truncated` flag. The risk banner and Home's summary say how many files
   were not scanned, and the results bar shows "No findings — results are partial"
   instead of the green clean headline. That bar also no longer calls a scan clean
-  when files could not be read.
+  when files could not be read. The exported PDF does the same, and lists each coverage
+  gap: files not listed, files that couldn't be read, and files not fully examined.
 
 ### Fixed
 

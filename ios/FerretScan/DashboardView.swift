@@ -119,7 +119,8 @@ struct DashboardView: View {
                 exportItems = ReportGenerator.items(
                     format: format, folderName: vm.folderName,
                     documents: vm.documents, findingsByPath: vm.findingsByPath,
-                    sensitivity: vm.sensitivity)
+                    sensitivity: vm.sensitivity,
+                    listingNotice: vm.listingTruncatedNotice)
             }
         }
         // This sheet is hosted above ContentView's blur and can drill into a

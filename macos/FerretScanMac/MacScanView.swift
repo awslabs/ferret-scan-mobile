@@ -80,7 +80,8 @@ struct MacScanView: View {
                 exportItems = ReportGenerator.items(
                     format: format, folderName: vm.folderName,
                     documents: vm.documents, findingsByPath: vm.findingsByPath,
-                    sensitivity: vm.sensitivity)
+                    sensitivity: vm.sensitivity,
+                    listingNotice: vm.listingTruncatedNotice)
             }
             .alert("Couldn’t read that folder",
                    isPresented: Binding(get: { vm.errorMessage != nil },
