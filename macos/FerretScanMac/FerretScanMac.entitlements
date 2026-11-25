@@ -7,9 +7,10 @@
 	     OS-enforcing the app's no-standing-access privacy model. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
-	<!-- Read-only suffices: scans never modify user files; report exports go
-	     through NSSavePanel, which grants its own per-file write. -->
-	<key>com.apple.security.files.user-selected.read-only</key>
+	<!-- Read-write: a sandboxed app needs user-selected.read-write for
+	     NSSavePanel to grant the report export a writable destination. Scans
+	     themselves never modify user files. This supersedes read-only. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
 	<!-- "Remember last folder" (opt-in, default off) persists the grant as an
 	     app-scoped security bookmark. -->

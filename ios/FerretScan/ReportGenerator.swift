@@ -413,11 +413,21 @@ private struct MacSharePresenter: NSViewRepresentable {
         panel.nameFieldStringValue = source.lastPathComponent
         panel.canCreateDirectories = true
         let complete: (NSApplication.ModalResponse) -> Void = { response in
-            if response == .OK, let dest = panel.url {
-                try? FileManager.default.removeItem(at: dest)
-                try? FileManager.default.copyItem(at: source, to: dest)
+            let next = { saveNext(urls, index: index + 1, over: window, context: context) }
+            guard response == .OK, let dest = panel.url else { next(); return }
+            do {
+                // The panel already asked the user to confirm replacing `dest`.
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: source, to: dest)
+                next()
+            } catch {
+                // Surface the failure and keep the temp report: it is the only
+                // copy of the export, so do not delete it when the save failed.
+                context.coordinator.keptReports.append(source)
+                reportExportFailure(error, source: source, over: window, then: next)
             }
-            saveNext(urls, index: index + 1, over: window, context: context)
         }
         if let window {
             panel.beginSheetModal(for: window, completionHandler: complete)
@@ -426,14 +436,39 @@ private struct MacSharePresenter: NSViewRepresentable {
         }
     }
 
+    /// Tell the user a report could not be saved (an alert, like the other
+    /// failure surfaces), then continue with the next file.
+    private func reportExportFailure(_ error: Error, source: URL, over window: NSWindow?,
+                                     then next: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Couldn’t save the report"
+        alert.informativeText = "\(error.localizedDescription)\n\nThe report was kept at \(source.path)."
+        alert.addButton(withTitle: "OK")
+        if let window {
+            alert.beginSheetModal(for: window) { _ in next() }
+        } else {
+            alert.runModal()
+            next()
+        }
+    }
+
     private func finish(_ context: Context) {
-        ReportGenerator.cleanup(items)
+        // Never delete a temp report whose save failed.
+        let kept = context.coordinator.keptReports
+        ReportGenerator.cleanup(items?.filter { item in
+            guard let url = item as? URL else { return true }
+            return !kept.contains(url)
+        })
+        context.coordinator.keptReports = []
         items = nil
         context.coordinator.isPresenting = false
     }
 
     final class Coordinator {
         var isPresenting = false
+        /// Temp reports that failed to save; `finish` must not delete these.
+        var keptReports: [URL] = []
         var retainedPicker: NSSharingServicePicker?
     }
 }

@@ -280,13 +280,27 @@ final class ScanSettings: ObservableObject {
         let options: URL.BookmarkResolutionOptions = []
         #endif
         var isStale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: data,
-            options: options,
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else { return nil }
-        if isStale { saveBookmark(for: url) }
+        let url: URL
+        do {
+            url = try URL(
+                resolvingBookmarkData: data,
+                options: options,
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+        } catch {
+            // Hard resolve failure (folder deleted, volume gone, corrupt data):
+            // the bookmark can never work again, so drop it instead of keeping
+            // it forever.
+            forgetBookmark()
+            return nil
+        }
+        if isStale {
+            // Re-creating bookmark data needs the security scope to be active.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            saveBookmark(for: url)
+        }
         return url
     }
 

@@ -11,6 +11,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Apple hardening (iOS/macOS).** A failed materialization no longer falls back to
+  scanning the raw path unless the file is confirmed fully local (an undownloaded iCloud
+  placeholder is now reported unreadable). The macOS app has the
+  `user-selected.read-write` entitlement (replacing read-only) so report export can write,
+  and a failed export now shows an alert and keeps the temp report instead of silently
+  deleting it. Stale folder bookmarks are refreshed while the security scope is held, and
+  dead bookmarks are forgotten. Image files for the Mac photo scan are size-checked and
+  decoded through ImageIO with a pixel cap; unreadable or oversized images are counted as
+  could-not-scan, never clean. Swift is not compiled locally; CI runs the suites.
+
 ### Added
 
 - **Dependabot now watches the Go module, so an engine release cannot go unnoticed.**
