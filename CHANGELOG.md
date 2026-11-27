@@ -235,6 +235,24 @@ and this project adheres to
 
 ### Changed
 
+- **Engine v2.6.2 on all five surfaces.** `go.mod`/`go.sum`, the pre-commit `rev:`, the
+  pinned hook binary (`ferret-scan==2.6.2`) and both `EngineVersion.swift` files move
+  together, and `THIRD-PARTY` follows the one transitive module the bump moves
+  (`xdg-go/stringprep` 1.0.4 → 1.0.5; `scripts/check-third-party.sh` passes). Upstream
+  v2.6.2 is fixes only: passport MRZ check digit, French national phone numbers, the
+  registry DE IBAN and AWS documentation account held at LOW, redaction of a value inside
+  a longer token, report metadata fields, web and CLI output. The facade exposes the same
+  20 validator IDs as v2.6.1, so no `CheckInfo`/`FindingTypeNames` entries are needed, and
+  the golden docx (`RealDocScanTests`) scans identically finding for finding: 75 =
+  63 HIGH / 3 MEDIUM / 9 LOW.
+- **The golden-docx pin is re-derived and pins all three bands.** `RealDocScanTests`
+  pinned 75 findings / 64 HIGH from engine v2.3.2; #95's bump to v2.6.1 did not re-derive
+  it, and the test skips in CI (the fixture only exists locally), so the first local run
+  after the bump failed with HIGH 63 ≠ 64. Measured with the engine CLI at v2.3.2, v2.4.1,
+  v2.5.3, v2.6.1 and v2.6.2: the total is 75 throughout; v2.6.1 moved eight metadata
+  findings down one band (seven MEDIUM → LOW, one AUTHOR_INFO HIGH → MEDIUM). The Swift
+  decode matches the engine exactly, so nothing is lost in this layer. MEDIUM and LOW are
+  now pinned too, because a band shift can leave the total unchanged.
 - **Engine v2.6.1 on all four surfaces, closing the drift #93 reintroduced.**
   #93 (v2.5.3 → v2.6.0) moved only `go.mod`/`go.sum`, so `main` shipped engine 2.6.0 while
   the pre-commit `rev:`, the pinned hook binary and both `EngineVersion.swift` files still
