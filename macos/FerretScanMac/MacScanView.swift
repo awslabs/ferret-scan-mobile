@@ -31,6 +31,8 @@ struct MacScanView: View {
     @State private var deltaBanner: String?
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
+    /// Set when the report file could not be written; drives the failure alert.
+    @State private var reportWriteError: ReportWriteError?
     /// A Dashboard intent arrived while the cold-launch finder was still
     /// running; chain a content scan when that finder completes.
     @State private var pendingContentScanAfterFind = false
@@ -77,12 +79,18 @@ struct MacScanView: View {
             }
             .shareSheet(items: $exportItems)
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
-                exportItems = ReportGenerator.items(
-                    format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath,
-                    sensitivity: vm.sensitivity,
-                    listingNotice: vm.listingTruncatedNotice)
+                do {
+                    exportItems = try ReportGenerator.items(
+                        format: format, folderName: vm.folderName,
+                        documents: vm.documents, findingsByPath: vm.findingsByPath,
+                        sensitivity: vm.sensitivity,
+                        listingNotice: vm.listingTruncatedNotice)
+                } catch {
+                    // No file was written, so there is nothing to save: say so.
+                    reportWriteError = ReportWriteError(error)
+                }
             }
+            .reportWriteFailureAlert($reportWriteError)
             .alert("Couldn’t read that folder",
                    isPresented: Binding(get: { vm.errorMessage != nil },
                                         set: { if !$0 { vm.errorMessage = nil } })) {

@@ -24,6 +24,8 @@ struct ContentView: View {
     /// Drives the PDF / CSV / Both format chooser before an export share sheet
     /// (parity with Android's export format picker).
     @State private var showingExportChooser = false
+    /// Set when the report file could not be written; drives the failure alert.
+    @State private var reportWriteError: ReportWriteError?
     @State private var obscureContent = false
     /// Set only by a user-initiated content scan on THIS (Scan) tab, so the
     /// post-scan dashboard auto-opens for those — and never pops unexpectedly for
@@ -127,12 +129,18 @@ struct ContentView: View {
             // the UIKit helper keeps it independent of all of them.
             .shareSheet(items: $exportItems)
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
-                exportItems = ReportGenerator.items(
-                    format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath,
-                    sensitivity: vm.sensitivity,
-                    listingNotice: vm.listingTruncatedNotice)
+                do {
+                    exportItems = try ReportGenerator.items(
+                        format: format, folderName: vm.folderName,
+                        documents: vm.documents, findingsByPath: vm.findingsByPath,
+                        sensitivity: vm.sensitivity,
+                        listingNotice: vm.listingTruncatedNotice)
+                } catch {
+                    // No file was written, so there is nothing to share: say so.
+                    reportWriteError = ReportWriteError(error)
+                }
             }
+            .reportWriteFailureAlert($reportWriteError)
             .alert("Couldn’t read that folder",
                    isPresented: Binding(get: { vm.errorMessage != nil },
                                         set: { if !$0 { vm.errorMessage = nil } })) {

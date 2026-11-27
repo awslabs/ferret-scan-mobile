@@ -35,6 +35,8 @@ struct DashboardView: View {
     @State private var showAllTypes = false
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
+    /// Set when the report file could not be written; drives the failure alert.
+    @State private var reportWriteError: ReportWriteError?
     @State private var showResetConfirmation = false
 
     /// Counted, never `documents.count - filesWithHits`: that subtraction treats
@@ -116,12 +118,18 @@ struct DashboardView: View {
             // dismisses itself immediately.
             .shareSheet(items: $exportItems)
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
-                exportItems = ReportGenerator.items(
-                    format: format, folderName: vm.folderName,
-                    documents: vm.documents, findingsByPath: vm.findingsByPath,
-                    sensitivity: vm.sensitivity,
-                    listingNotice: vm.listingTruncatedNotice)
+                do {
+                    exportItems = try ReportGenerator.items(
+                        format: format, folderName: vm.folderName,
+                        documents: vm.documents, findingsByPath: vm.findingsByPath,
+                        sensitivity: vm.sensitivity,
+                        listingNotice: vm.listingTruncatedNotice)
+                } catch {
+                    // No file was written, so there is nothing to share: say so.
+                    reportWriteError = ReportWriteError(error)
+                }
             }
+            .reportWriteFailureAlert($reportWriteError)
         }
         // This sheet is hosted above ContentView's blur and can drill into a
         // file detail that reveals raw values — cover it when inactive.

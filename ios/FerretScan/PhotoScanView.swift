@@ -63,6 +63,8 @@ struct PhotoScanContent: View {
     @State private var showingDashboard = false
     @State private var exportItems: [Any]?
     @State private var showingExportChooser = false
+    /// Set when the report file could not be written; drives the failure alert.
+    @State private var reportWriteError: ReportWriteError?
     /// A reveal-everything pass is in flight (each photo re-derives from its
     /// cached OCR text), so the toolbar toggle can show progress.
     @State private var isRevealingAll = false
@@ -271,12 +273,18 @@ struct PhotoScanContent: View {
             .exportFormatChooser(isPresented: $showingExportChooser) { format in
                 // Export the photo dashboard's data (same source the dashboard
                 // reads), so the report matches what the user sees.
-                exportItems = ReportGenerator.items(
-                    format: format, folderName: dashboardVM.folderName,
-                    documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath,
-                    sensitivity: scanner.sensitivity,
-                    listingNotice: dashboardVM.listingTruncatedNotice)
+                do {
+                    exportItems = try ReportGenerator.items(
+                        format: format, folderName: dashboardVM.folderName,
+                        documents: dashboardVM.documents, findingsByPath: dashboardVM.findingsByPath,
+                        sensitivity: scanner.sensitivity,
+                        listingNotice: dashboardVM.listingTruncatedNotice)
+                } catch {
+                    // No file was written, so there is nothing to share: say so.
+                    reportWriteError = ReportWriteError(error)
+                }
             }
+            .reportWriteFailureAlert($reportWriteError)
             // Present the share sheet imperatively via UIKit, NOT a nested .sheet:
             // this view is itself a sheet and already hosts .fullScreenCover(s); a
             // sibling .sheet collides with them and tears this whole view down when

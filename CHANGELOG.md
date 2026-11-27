@@ -65,6 +65,15 @@ and this project adheres to
 
 ### Fixed
 
+- **A report that could not be written is reported, not shared (iOS/macOS).**
+  `ReportGenerator.generatePDF` and `generateCSV` swallowed the write error (`try?`)
+  and returned the URL anyway, so a full disk or an unwritable temp directory handed
+  the share sheet, or the Mac save panel, a path to a file that did not exist.
+  `ReportGenerator.items` now throws `ReportWriteError`; every URL it returns names a
+  file that exists, and a PDF & CSV export whose second file fails removes the first
+  again instead of sharing half an export. All four export surfaces (Scan, Dashboard,
+  Photo scan, Mac scan) show one shared alert naming the file type and the system's
+  reason. The `Report.exported` telemetry event is sent only after the file exists.
 - **Apple hardening (iOS/macOS).** A failed materialization no longer falls back to
   scanning the raw path unless the file is confirmed fully local (an undownloaded iCloud
   placeholder is now reported unreadable). The macOS app has the
