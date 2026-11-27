@@ -454,10 +454,10 @@ final class ReportPDFClaimTests: XCTestCase {
     private func renderPDFText(sensitivity: FindingSensitivity,
                                listingNotice: String? = nil) throws -> String {
         // Zero findings — the only state that makes a clean CLAIM.
-        let items = ReportGenerator.items(format: .pdf, folderName: "TestFolder",
-                                          documents: [], findingsByPath: [:],
-                                          sensitivity: sensitivity,
-                                          listingNotice: listingNotice)
+        let items = try ReportGenerator.items(format: .pdf, folderName: "TestFolder",
+                                              documents: [], findingsByPath: [:],
+                                              sensitivity: sensitivity,
+                                              listingNotice: listingNotice)
         let url = try XCTUnwrap(items.compactMap { $0 as? URL }.first,
                                "items(format: .pdf) returned no file URL")
         let doc = try XCTUnwrap(PDFDocument(url: url), "rendered file is not a readable PDF")

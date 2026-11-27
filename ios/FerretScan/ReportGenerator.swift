@@ -18,6 +18,54 @@ enum ReportFormat: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Why an export produced no report. `ReportGenerator.items(format:…)` throws this
+/// instead of returning a URL whose file was never written.
+///
+/// Before this existed, both writers did `try? … write(…)` and returned the URL
+/// regardless, so a full disk or an unwritable temp directory handed the share
+/// sheet (or the Mac save panel) a path to a file that did not exist, and the
+/// export failed silently or shared nothing. The Mac save step already alerts
+/// when its COPY fails (#96); this is the same contract for the WRITE.
+struct ReportWriteError: Error, Equatable {
+    enum Artifact: String { case pdf = "PDF", csv = "CSV" }
+
+    /// Which file could not be written; nil only for an error `items` did not raise itself.
+    let artifact: Artifact?
+    /// The system's own reason, display-safe. nil when the API gave none
+    /// (CoreGraphics reports a failed PDF context only as nil).
+    let reason: String?
+
+    init(_ artifact: Artifact?, underlying: Error?) {
+        self.artifact = artifact
+        let text = underlying?.localizedDescription.displaySafe ?? ""
+        self.reason = text.isEmpty ? nil : text
+    }
+
+    /// Normalize whatever `items` threw: its own error passes through unchanged.
+    init(_ error: Error) {
+        if let own = error as? ReportWriteError {
+            self = own
+        } else {
+            self = ReportWriteError(nil, underlying: error)
+        }
+    }
+
+    /// Alert title.
+    var title: String {
+        guard let artifact else { return "Couldn’t create the report" }
+        return "Couldn’t create the \(artifact.rawValue) report"
+    }
+
+    /// Alert body. Only the system's text can name anything, and that is at most
+    /// the report file's own name; no finding value or scanned path is ever here.
+    /// Platform-neutral: iOS shares the report, macOS saves it through a panel.
+    var message: String {
+        let next = "No report was created. Check the free storage on this device and try again."
+        guard let reason else { return next }
+        return "\(reason)\n\n\(next)"
+    }
+}
+
 enum ReportGenerator {
     /// Build the share-sheet items for the chosen format. Callers set these as the
     /// `exportItems` that drive the share sheet; cleanup() deletes them afterward.
@@ -31,29 +79,41 @@ enum ReportGenerator {
     ///   high-risk-only scan. `.everything` is the ONE level whose headline makes the
     ///   unqualified claim, so the "safe default" was the unsafe one. A required parameter
     ///   makes the compiler name every call site instead.
+    /// - Parameter directory: where the files go; production uses the dedicated
+    ///   reports directory. Tests pass an unwritable location to exercise the failure path.
+    /// - Throws: `ReportWriteError` when a file could not be written. Every URL returned
+    ///   names a file that exists. `.both` is one export: if its second file fails, the
+    ///   first is removed again, so a caller never shares half an export.
     static func items(format: ReportFormat, folderName: String,
                       documents: [FoundDocument], findingsByPath: [String: FileFindings],
                       sensitivity: FindingSensitivity,
-                      listingNotice: String?) -> [Any] {
-        switch format {
-        case .pdf:
-            return [generatePDF(folderName: folderName, documents: documents,
-                                findingsByPath: findingsByPath, sensitivity: sensitivity,
-                                listingNotice: listingNotice)]
-        case .csv:
-            return [generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
-        case .both:
-            return [generatePDF(folderName: folderName, documents: documents,
-                                findingsByPath: findingsByPath, sensitivity: sensitivity,
-                                listingNotice: listingNotice),
-                    generateCSV(folderName: folderName, findingsByPath: findingsByPath)]
+                      listingNotice: String?,
+                      directory: URL = ReportGenerator.reportsDirectory()) throws -> [Any] {
+        var produced: [URL] = []
+        do {
+            if format != .csv {
+                produced.append(try generatePDF(folderName: folderName, documents: documents,
+                                                findingsByPath: findingsByPath,
+                                                sensitivity: sensitivity,
+                                                listingNotice: listingNotice,
+                                                in: directory))
+            }
+            if format != .pdf {
+                produced.append(try generateCSV(folderName: folderName,
+                                                findingsByPath: findingsByPath,
+                                                in: directory))
+            }
+        } catch {
+            cleanup(produced)
+            throw error
         }
+        return produced
     }
 
     // MARK: - CSV
 
-    static func generateCSV(folderName: String, findingsByPath: [String: FileFindings]) -> URL {
-        Telemetry.send(.reportExported, [.flag(.csv, true)])
+    static func generateCSV(folderName: String, findingsByPath: [String: FileFindings],
+                            in directory: URL = ReportGenerator.reportsDirectory()) throws -> URL {
         var lines = ["File,Finding Type,Confidence,Score,Line,Masked Value,Detector,Assessment"]
         for (_, file) in findingsByPath.sorted(by: { $0.value.name < $1.value.name }) {
             for f in file.findings {
@@ -70,13 +130,18 @@ enum ReportGenerator {
             }
         }
         let content = lines.joined(separator: "\n")
-        let dir = reportsDirectory()
-        let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).csv")
-        try? content.write(to: url, atomically: true, encoding: .utf8)
+        let url = directory.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).csv")
+        do {
+            try content.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            throw ReportWriteError(.csv, underlying: error)
+        }
         // At-rest hardening parity with every other on-disk artifact (scratch
         // copies, Insights): complete file protection + backup-excluded. Reports
         // are masked-only and short-lived, but should match the same baseline.
-        FileProtection.harden(directory: dir, file: url)
+        FileProtection.harden(directory: directory, file: url)
+        // Counted only once the file exists: a failed write is not an export.
+        Telemetry.send(.reportExported, [.flag(.csv, true)])
         return url
     }
 
@@ -91,8 +156,8 @@ enum ReportGenerator {
     static func generatePDF(folderName: String, documents: [FoundDocument],
                             findingsByPath: [String: FileFindings],
                             sensitivity: FindingSensitivity,
-                            listingNotice: String?) -> URL {
-        Telemetry.send(.reportExported, [.flag(.pdf, true)])
+                            listingNotice: String?,
+                            in directory: URL = ReportGenerator.reportsDirectory()) throws -> URL {
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
         let contentWidth = pageRect.width - margin * 2
@@ -130,10 +195,14 @@ enum ReportGenerator {
                            spacer: { y += $0 })
         }
 
-        let dir = reportsDirectory()
-        let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
-        try? data.write(to: url)
-        FileProtection.harden(directory: dir, file: url)   // parity with CSV + other at-rest artifacts
+        let url = directory.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
+        do {
+            try data.write(to: url)
+        } catch {
+            throw ReportWriteError(.pdf, underlying: error)
+        }
+        FileProtection.harden(directory: directory, file: url)   // parity with CSV + other at-rest artifacts
+        Telemetry.send(.reportExported, [.flag(.pdf, true)])     // only once the file exists
         return url
     }
 
@@ -145,17 +214,19 @@ enum ReportGenerator {
     static func generatePDF(folderName: String, documents: [FoundDocument],
                             findingsByPath: [String: FileFindings],
                             sensitivity: FindingSensitivity,
-                            listingNotice: String?) -> URL {
-        Telemetry.send(.reportExported, [.flag(.pdf, true)])
+                            listingNotice: String?,
+                            in directory: URL = ReportGenerator.reportsDirectory()) throws -> URL {
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
         let margin: CGFloat = 50
         let contentWidth = pageRect.width - margin * 2
 
-        let dir = reportsDirectory()
-        let url = dir.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
+        let url = directory.appendingPathComponent("\(reportPrefix)\(sanitize(folderName)).pdf")
 
         var mediaBox = pageRect
-        guard let ctx = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else { return url }
+        // CoreGraphics gives no error object: a path it cannot create is a nil context.
+        guard let ctx = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+            throw ReportWriteError(.pdf, underlying: nil)
+        }
         var y: CGFloat = 0
         var pageOpen = false
 
@@ -195,7 +266,13 @@ enum ReportGenerator {
 
         if pageOpen { NSGraphicsContext.current = nil; ctx.endPDFPage() }
         ctx.closePDF()
-        FileProtection.harden(directory: dir, file: url)
+        // closePDF() is where the bytes land, and it does not report failure either;
+        // the file's existence is the only evidence the write succeeded.
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ReportWriteError(.pdf, underlying: nil)
+        }
+        FileProtection.harden(directory: directory, file: url)
+        Telemetry.send(.reportExported, [.flag(.pdf, true)])     // only once the file exists
         return url
     }
     #endif
@@ -529,6 +606,21 @@ extension View {
             Button("CSV Data") { onPick(.csv) }
             Button("Both (PDF & CSV)") { onPick(.both) }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// The alert every export surface shows when `ReportGenerator.items` throws.
+    /// One modifier, like `exportFormatChooser`, so the four surfaces (Scan,
+    /// Dashboard, Photo scan, Mac scan) report a failed write the same way.
+    /// Set the binding from the chooser's `catch`; the alert clears it.
+    func reportWriteFailureAlert(_ error: Binding<ReportWriteError?>) -> some View {
+        alert(Text(error.wrappedValue?.title ?? "Couldn’t create the report"),
+              isPresented: Binding(get: { error.wrappedValue != nil },
+                                   set: { if !$0 { error.wrappedValue = nil } }),
+              presenting: error.wrappedValue) { _ in
+            Button("OK", role: .cancel) { error.wrappedValue = nil }
+        } message: { failure in
+            Text(failure.message)
         }
     }
 }
