@@ -63,14 +63,25 @@ final class RealDocScanTests: XCTestCase {
         print("SWIFT-DECODE byType: \(byType)")
 
         // ── Engine-version-dependent counts (NOW IDENTICAL on iOS AND macOS) ──────
-        // 75 (64 HIGH, 10 MEDIUM, 1 LOW) as of ferret-scan v2.3.2 — a real release
-        // tag, re-measured on the bump from the previous pseudo-version pin
-        // (v2.3.1-0.20260812030445-aed06783cae7) and UNCHANGED by it, on both
-        // platforms. The count was 78 at v2.3.0; the drop is a measured PERSON_NAME
-        // recall loss from upstream #282's surname allowlist, NOT something the bump
-        // to v2.3.2 caused — see the git history of this file for the
-        // "Ashley Borden" analysis. Treat any movement here as an engine-behaviour
-        // change to investigate before adjusting the number.
+        // 75 (63 HIGH, 3 MEDIUM, 9 LOW) as of ferret-scan v2.6.1, re-derived with the
+        // engine CLI (`cmd --file <docx> --format json --confidence all`) at v2.3.2,
+        // v2.4.1, v2.5.3 and v2.6.1 on the same fixture. The TOTAL is 75 on every one
+        // of those versions; only v2.6.1 moves confidence bands, and only for metadata
+        // findings: APPLICATION_INFO, COMPANY_INFO, DOCUMENT_COMMENTS, TEMPLATE_INFO and
+        // the four IMAGE_SOFTWARE rows drop from MEDIUM to LOW, and one AUTHOR_INFO drops
+        // from HIGH to MEDIUM (64/10/1 before). The API_KEY_OR_SECRET finding moved from
+        // line 129 to 125 with the same band. The Swift decode reported the identical
+        // 75 = 63/3/9 and by-type breakdown, so nothing was lost in this layer.
+        //
+        // All three bands are pinned, not just the total: the v2.6.1 shift kept the total
+        // at 75, so a total-only assertion would have passed while 8 findings changed
+        // band. Before v2.6.1 the pin was 75 (64/10/1) from v2.3.2; the count was 78 at
+        // v2.3.0, a measured PERSON_NAME recall loss from upstream #282's surname
+        // allowlist (see this file's history for the "Ashley Borden" analysis). Treat any
+        // movement here as an engine-behaviour change to investigate before adjusting the
+        // numbers. This test skips in CI (no fixture), so an engine bump MUST re-derive
+        // these locally; #95 bumped to v2.6.1 without doing so and the stale pin sat
+        // undetected until the next local run.
         //
         // HISTORY — why both platforms now agree at 75. The P0 canary first showed
         // macOS at 68, and it was ROOT-CAUSED (docs/backlog.md, docs/macos-design.md §5.4):
@@ -89,11 +100,15 @@ final class RealDocScanTests: XCTestCase {
         //     ("TMPDIR", app-temp) at launch (os.Setenv updates Go's OWN env view,
         //     unlike a C setenv after runtime start). Now os.CreateTemp resolves to
         //     a writable path in BOTH the sandboxed and non-sandboxed case.
-        // On an engine bump, re-derive from the engine (`go run ./cmd --file <path>
-        // --format json --show-match`) and CHECK WHICH findings changed.
+        // On an engine bump, re-derive from the engine (`go install
+        // github.com/awslabs/ferret-scan/v2/cmd@<version>`, then `cmd --file <path>
+        // --format json --confidence all`, run from outside this repo so its ferret.yaml is
+        // not picked up) and CHECK WHICH findings changed before touching these numbers.
         XCTAssertEqual(file.findingCount, 75,
             "docx count regressed — if macOS, confirm configureScratchDir() ran (sandbox temp fix)")
-        XCTAssertEqual(file.high, 64, "HIGH count lost")
+        XCTAssertEqual(file.high, 63, "HIGH count changed — re-derive from the engine CLI, see above")
+        XCTAssertEqual(file.medium, 3, "MEDIUM count changed — re-derive from the engine CLI, see above")
+        XCTAssertEqual(file.low, 9, "LOW count changed — re-derive from the engine CLI, see above")
 
         // ── Engine-version-INDEPENDENT invariants (BOTH platforms — the canary) ───
         // These are the real subject of this test: whatever the engine reports, the
