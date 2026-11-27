@@ -9,7 +9,7 @@ module github.com/awslabs/ferret-scan-mobile
 
 go 1.27
 
-require github.com/awslabs/ferret-scan/v2 v2.6.1
+require github.com/awslabs/ferret-scan/v2 v2.6.2
 
 // The gomobile/gobind CLIs generate the shipped XCFramework, and CI pins them to
 // the SAME x/mobile version this module requires (tests-apple.yml reads it via
@@ -32,7 +32,7 @@ require (
 	github.com/richardlehane/mscfb v1.0.9 // indirect
 	github.com/richardlehane/msoleps v1.0.6 // indirect
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
-	github.com/xdg-go/stringprep v1.0.4 // indirect
+	github.com/xdg-go/stringprep v1.0.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
