@@ -55,13 +55,18 @@ struct RootTabView: View {
                                  sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                 vm.selectFolder(demo)
-            } else if !vm.hasFolder, let restored = settings.resolveBookmark() {
-                vm.applySettings(recursive: settings.recursive,
-                                 includeHidden: settings.includeHidden,
-                                 checks: settings.enabledChecks,
-                                 sensitivity: settings.sensitivity,
+            } else if !vm.hasFolder {
+                // Every remembered folder, so the restored offer covers what the device
+                // scan covers. An empty list is ignored by selectFolders.
+                let restored = settings.resolveBookmarks()
+                if !restored.isEmpty {
+                    vm.applySettings(recursive: settings.recursive,
+                                     includeHidden: settings.includeHidden,
+                                     checks: settings.enabledChecks,
+                                     sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
-                vm.selectFolder(restored, restored: true)
+                    vm.selectFolders(restored, restored: true)
+                }
             }
             consumeShortcut()
             // DEBUG launch hooks: jump straight to a tab for screenshots/UI tests.

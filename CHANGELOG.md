@@ -86,6 +86,24 @@ and this project adheres to
 
 ### Added
 
+- **Several remembered folders, and tiles that open the picker where downloads live
+  (iOS, #78).** The app kept one folder bookmark, so granting a second folder silently
+  replaced the first and Scan My Device covered only the last pick. iOS gives an app no
+  way to discover Downloads, iCloud Drive or "On My iPhone" (the user must pick a folder
+  in the system picker, which returns a security-scoped URL), so the way to cover more
+  of the device is to keep every grant. `ScanSettings` now stores a list of bookmarks
+  (`folderBookmarks`; the legacy `lastFolderBookmark` is migrated once), the setup sheet
+  lists the granted folders with a remove control and offers Downloads / iCloud Drive /
+  On My iPhone tiles that open the picker at that location (`directoryURL`, a hint the
+  picker is documented to ignore when it cannot show it; each tile also says where to
+  look), and Scan My Device, the launch restore and the Quick Action cover every
+  remembered folder in one pass. `ScanViewModel` holds a list of roots; the security
+  scope of every root is held while files are read, a root that cannot be read is named
+  in the skipped list while the others' files are listed (the "Couldn't read that
+  folder" alert fires only when no root could be read), and a multi-folder scan is
+  recorded in Insights under a location key built from the sorted paths, so a later scan
+  of one folder alone does not report the others' findings as resolved. The macOS picker
+  still replaces the folder and restores the most recent one.
 - **Repo hygiene** (iOS and macOS scope). `SECURITY.md`, bug and feature issue
   templates (blank issues disabled, each repeating the never-include-real-sensitive-data
   warning), a pull request template and `.github/CODEOWNERS` (`@rustic`,

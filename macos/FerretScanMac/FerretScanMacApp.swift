@@ -173,7 +173,7 @@ struct FerretScanMacApp: App {
         // Settings dismissal" trigger has no dismissal moment here — MacRootView
         // debounces settings changes instead.
         Settings {
-            SettingsView(settings: settings, currentFolder: vm.folder)
+            SettingsView(settings: settings, currentFolders: vm.folders)
                 .frame(minWidth: 560, minHeight: 620)
         }
     }

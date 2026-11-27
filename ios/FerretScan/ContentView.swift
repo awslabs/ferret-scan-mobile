@@ -120,7 +120,7 @@ struct ContentView: View {
                     vm.scanContents()
                 }
             }) {
-                SettingsView(settings: settings, currentFolder: vm.folder)
+                SettingsView(settings: settings, currentFolders: vm.folders)
             }
             // UIKit-presented, NOT a nested `.sheet`. This host already owns five
             // `.sheet` modifiers (skipped, all-findings, dashboard, photo scan,

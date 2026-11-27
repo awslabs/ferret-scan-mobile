@@ -100,7 +100,7 @@ struct HomeView: View {
                     vm.scan(thenScanContents: true)
                 }
             }) {
-                SettingsView(settings: settings, currentFolder: vm.folder)
+                SettingsView(settings: settings, currentFolders: vm.folders)
             }
             // NOTE: Home no longer presents a photo scan. Its only trigger was the launch
             // pad's iOS branch, which became unreachable when the tiles were removed from
@@ -443,12 +443,12 @@ struct HomeView: View {
     /// True when at least one source is unavailable, so the coverage line should offer
     /// setup rather than merely describe the gap.
     private var isMissingASource: Bool {
-        !PhotoLibraryAccess.current.canScan || settings.resolveBookmark() == nil
+        !PhotoLibraryAccess.current.canScan || settings.resolveBookmarks().isEmpty
     }
 
     private var deviceScanCoverage: String {
         let photos = PhotoLibraryAccess.current.canScan
-        let files = settings.resolveBookmark() != nil
+        let files = !settings.resolveBookmarks().isEmpty
 
         // Deliberately NOT the folder's lastPathComponent. iOS names picked containers
         // things like "File Provider Storage", so the old copy read

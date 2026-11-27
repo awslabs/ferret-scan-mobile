@@ -160,11 +160,14 @@ struct FerretScanApp: App {
                 localizedSubtitle: nil,
                 icon: UIApplicationShortcutIcon(systemImageName: "chart.line.uptrend.xyaxis")),
         ]
-        if settings.rememberLastFolder && settings.resolveBookmark() != nil {
+        let remembered = settings.rememberLastFolder ? settings.resolveBookmarks() : []
+        if !remembered.isEmpty {
             shortcuts.insert(
                 UIApplicationShortcutItem(
                     type: "com.awslabs.ferretscan.scanLastFolder",
-                    localizedTitle: "Scan Last Folder",
+                    // Several folders can be remembered now, so "Last Folder" would
+                    // misname the shortcut; the type string stays for the router.
+                    localizedTitle: remembered.count == 1 ? "Scan Last Folder" : "Scan Saved Folders",
                     localizedSubtitle: nil,
                     icon: UIApplicationShortcutIcon(systemImageName: "arrow.clockwise")),
                 at: 0)

@@ -7,9 +7,9 @@ import SwiftUI
 /// take effect on the next scan.
 struct SettingsView: View {
     @ObservedObject var settings: ScanSettings
-    /// The folder currently being scanned (if any). Used to persist a bookmark
-    /// when the user turns "Remember last folder" on mid-session.
-    var currentFolder: URL? = nil
+    /// The folders currently being scanned (if any). Used to persist their bookmarks
+    /// when the user turns "Remember folders" on mid-session.
+    var currentFolders: [URL] = []
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @State private var showingSources = false
@@ -120,21 +120,21 @@ struct SettingsView: View {
                         set: { on in
                             settings.rememberLastFolder = on
                             if on {
-                                // Turned ON: save a bookmark for the folder already in
-                                // use (if any) so it survives this session.
-                                if let url = currentFolder { settings.saveBookmark(for: url) }
+                                // Turned ON: save a bookmark for every folder already in
+                                // use (if any) so they survive this session.
+                                for url in currentFolders { settings.saveBookmark(for: url) }
                             } else {
                                 settings.forgetBookmark()
                             }
                         }
                     )) {
-                        Label("Remember last folder", systemImage: "clock.arrow.circlepath")
+                        Label("Remember folders", systemImage: "clock.arrow.circlepath")
                     }
                 } header: {
                     Text("Scan Options")
                 } footer: {
                     Text(settings.rememberLastFolder
-                         ? "The last folder you scan will be re-opened automatically on launch."
+                         ? "Folders you scan are re-opened automatically on launch, and Scan My Device covers all of them."
                          : "Each launch starts fresh — no folder access is kept between sessions.")
                 }
 
@@ -378,7 +378,8 @@ struct SettingsView: View {
     /// being opened.
     private var sourceSummary: String {
         let photos = PhotoLibraryAccess.current.canScan
-        let folder = settings.resolveBookmark()?.lastPathComponent
+        let folders = settings.resolveBookmarks()
+        let folder: String? = folders.isEmpty ? nil : ScanViewModel.folderName(for: folders)
         switch (photos, folder) {
         case (true, .some(let f)):  return "Photos + \(f)"
         case (true, .none):         return "Photos only"

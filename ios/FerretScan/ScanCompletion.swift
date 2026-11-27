@@ -39,7 +39,7 @@ enum ScanCompletion {
 
         // Nothing is written when history is off — not written-then-deleted. The
         // difference matters on a device someone else may later hold.
-        if vm.hasScanned, settings.saveScanHistory, let folder = vm.folder,
+        if vm.hasScanned, settings.saveScanHistory, let location = vm.recordLocationPath,
            insightsStore.resetGeneration == startResetGeneration {
             // A photos-only device scan must record under the SAME Insights location as
             // the manual "Scan Photos" route, or the one photo library occupies two
@@ -49,9 +49,11 @@ enum ScanCompletion {
             // finding is re-reported as newly discovered. The manual route uses
             // PhotoOCRScanner.insightsFolderPath ("photos://scan"), which locationKey maps
             // to "Photos"; a device scan's synthetic "/Photos" URL does not.
+            // `recordLocationPath` is one folder's path, or the joined paths of a
+            // multi-folder device scan, so that set of folders is its own location.
             let recordedPath = vm.isPhotoOnlyResults
                 ? PhotoOCRScanner.insightsFolderPath
-                : folder.path
+                : location
             insightsStore.recordScan(folderPath: recordedPath,
                                      folderName: vm.folderName,
                                      totalFiles: vm.documents.count,

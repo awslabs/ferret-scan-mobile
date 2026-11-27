@@ -286,7 +286,7 @@ someone else hands you.
 - **Delta banner** — Non-blocking "3 new · 1 removed" capsule on file-list refresh.
 - **Export Report** — On-device PDF + CSV (never raw values), via the share sheet.
 - **App icon badge**, **scan reminder**, **home-screen widget** (WidgetKit, 3 sizes),
-  **Quick Actions**, **Remember last folder** (opt-in).
+  **Quick Actions**, **Remember folders** (every granted folder is kept and scanned by Scan My Device; #78).
 - **Scan honesty / Android-parity guardrails** — refuses to scan when every detector
   is disabled (with a clear message); a "Save scan history" opt-out; a coverage caveat
   that NAMES the bands withheld ("Scanned with N of M detectors · high-risk findings
