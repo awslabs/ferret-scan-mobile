@@ -235,6 +235,16 @@ and this project adheres to
 
 ### Changed
 
+- **README prerequisites match the build.** The Prerequisites table still told a new
+  contributor to `go install` gomobile and gobind and run `gomobile init`, which has been
+  wrong since #97: `scripts/bind.sh` runs `go tool gomobile` from the `tool` directive in
+  `go.mod` and builds `gobind` from the locked module, so there is nothing to install and
+  `$GOPATH/bin` is irrelevant (`Makefile.ios`'s header already said so). The section now
+  also covers the Xcode first-launch steps (`xcode-select`, license, `-runFirstLaunch`,
+  `-downloadPlatform iOS`), names CI's Xcode 26.6 / xcodegen 2.46.0 pins and what a
+  different local version means, and the Test section documents the Simulator
+  `IOS_VERSION`/`SIMULATOR` overrides, `make -f Makefile.macos test-ui`, and how to stage
+  the golden docx fixture for `RealDocScanTests`.
 - **Engine v2.6.2 on all five surfaces.** `go.mod`/`go.sum`, the pre-commit `rev:`, the
   pinned hook binary (`ferret-scan==2.6.2`) and both `EngineVersion.swift` files move
   together, and `THIRD-PARTY` follows the one transitive module the bump moves

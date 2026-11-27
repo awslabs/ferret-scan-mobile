@@ -136,16 +136,28 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 
 | Need | Why | Install |
 |---|---|---|
-| **Go 1.27** | builds the engine + `mobile-shared/` facade | [go.dev/dl](https://go.dev/dl/) (the `go` line in [`go.mod`](go.mod)) |
-| **`gomobile` + `gobind`** | binds Go to `.xcframework` / `.aar` | `go install` both CLIs **pinned** to the x/mobile version in `scripts/bind.sh` (never `@latest`: the CLI generates the shipped binary); exact commands are in the header of [`Makefile.ios`](Makefile.ios). Then `gomobile init` |
+| **Go 1.27** | builds the engine + `mobile-shared/` facade | [go.dev/dl](https://go.dev/dl/) or `brew install go` (the `go` line in [`go.mod`](go.mod)) |
+| **`gomobile` + `gobind`** | binds Go to `.xcframework` / `.aar` | **Nothing to install.** [`scripts/bind.sh`](scripts/bind.sh) runs `go tool gomobile` from the `tool` directive in `go.mod` and builds `gobind` from the same locked `golang.org/x/mobile` version, so `go mod verify` covers the code generator that produces the shipped binary. A `gomobile` in `$GOPATH/bin` is never used (never `go install … @latest` one: the CLI generates the shipped binary). `gomobile init` is not needed for iOS or macOS. |
 | `git` | Go module fetches | preinstalled on macOS |
 
-Ensure the Go bin dir is on `PATH`: `export PATH="$PATH:$(go env GOPATH)/bin"`.
-
 **iOS and macOS additionally need:** full **Xcode** (not just Command Line Tools — the build
-runs `xcodebuild` and the Simulator) and **xcodegen** (`brew install xcodegen`,
-generates the `.xcodeproj` from `project.yml`). The macOS app builds and runs
-directly on this Mac (no Simulator); see [`Makefile.macos`](Makefile.macos).
+runs `xcodebuild` and the Simulator). After installing it, point the command-line tools at
+it and fetch the iOS Simulator runtime, which Xcode no longer bundles:
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept
+xcodebuild -runFirstLaunch
+xcodebuild -downloadPlatform iOS
+```
+
+CI pins Xcode 26.6 (17F113) and xcodegen 2.46.0 in
+[`.github/actions/setup-apple-toolchain`](.github/actions/setup-apple-toolchain/action.yml);
+any Xcode 26 or newer builds the project (the deployment targets are iOS 16 and macOS 14),
+and CI is the arbiter when a local result differs. **xcodegen** (`brew install xcodegen`)
+generates the `.xcodeproj` from `project.yml`; a newer release than CI's pin is fine. The
+macOS app builds and runs directly on this Mac (no Simulator); see
+[`Makefile.macos`](Makefile.macos).
 
 **Android additionally needs:** **JDK 17** (`brew install --cask corretto@17` — the
 version the Android Gradle Plugin requires; if a committed
@@ -154,8 +166,9 @@ auto-provisioned), the **Android SDK + NDK** (via Android Studio's SDK Manager:
 SDK Platform 36, Build-Tools, **NDK (Side by side)** — gomobile needs it — and
 CMake), and a **Gradle** wrapper (`android/gradlew`; generate the wrapper jar once
 with a system `gradle`, or open `android/` in Android Studio). Point gomobile at the
-NDK with `gomobile init`. Env: `ANDROID_HOME`, `ANDROID_NDK_HOME`. See
-[`android/README.md`](android/README.md) for the full one-time setup.
+NDK with `go tool gomobile init` (the locked module's binary, not an installed one).
+Env: `ANDROID_HOME`, `ANDROID_NDK_HOME`. See [`android/README.md`](android/README.md)
+for the full one-time setup.
 
 ## Build
 
@@ -191,14 +204,24 @@ make -f Makefile.ios verify
 go test ./mobile-shared/
 
 # iOS — unit + UI tests. `make … test` binds the framework + regenerates the
-# .xcodeproj (via xcodegen) first, so it works on a fresh clone:
+# .xcodeproj (via xcodegen) first, so it works on a fresh clone. It defaults to
+# SIMULATOR="iPhone 17" IOS_VERSION=26.5; pass a device and runtime from
+# `xcrun simctl list devices available` / `xcrun simctl list runtimes` if yours differ:
 make -f Makefile.ios test
+make -f Makefile.ios test IOS_VERSION=27.0 SIMULATOR="iPhone 17"
 # (equivalent raw run, once the framework + project exist:
 #  xcodebuild -project ios/FerretScan.xcodeproj -scheme FerretScan \
 #    -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' test)
 
-# macOS — unit tests run natively on this Mac:
+# macOS — unit tests run natively on this Mac. The Mac unit bundle also compiles and
+# runs the whole iOS unit suite, so it is the quick cross-platform check:
 make -f Makefile.macos test
+# macOS UI suite — needs an unlocked, idle screen and, once, `sudo DevToolsSecurity -enable`:
+make -f Makefile.macos test-ui
+
+# One test, RealDocScanTests, needs a local fixture and SKIPS in CI. Stage it outside
+# ~/Downloads so the Simulator never stalls on a privacy consent prompt (see the test):
+mkdir -p /tmp/ferret-scan-fixtures && cp ~/Downloads/10-MB-Test.docx /tmp/ferret-scan-fixtures/
 
 # Android — JVM unit tests + instrumented tests (engine runs in the Android runtime)
 cd android && ./gradlew test            # unit (e.g. FindingKeyTest, RememberFolderTest)
