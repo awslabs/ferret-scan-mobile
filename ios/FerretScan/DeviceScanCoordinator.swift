@@ -109,7 +109,7 @@ final class DeviceScanCoordinator: ObservableObject {
         #if os(iOS)
         if PhotoLibraryAccess.current.canScan { return true }
         #endif
-        return settings.resolveBookmark() != nil
+        return !settings.resolveBookmarks().isEmpty
     }
 
     /// Run every available source, folders first.
@@ -145,19 +145,23 @@ final class DeviceScanCoordinator: ObservableObject {
         var scannedAnything = false
 
         // ── Folders ──────────────────────────────────────────────────────────────
-        if let folder = settings.resolveBookmark() {
-            phase = .scanningFolder(name: folder.lastPathComponent)
+        // Every remembered folder, in one pass. The user granted each of them once so
+        // that this button would cover them all (issue #78).
+        let folders = settings.resolveBookmarks()
+        if !folders.isEmpty {
+            let name = ScanViewModel.folderName(for: folders)
+            phase = .scanningFolder(name: name)
             vm.applySettings(recursive: settings.recursive,
                              includeHidden: settings.includeHidden,
                              checks: settings.enabledChecks,
                              sensitivity: settings.sensitivity,
                              allDetectorsDisabled: settings.allDetectorsDisabled)
-            // selectFolder() ENUMERATES (it calls scan() internally) and clears
+            // selectFolders() ENUMERATES (it calls scan() internally) and clears
             // `documents` first. That enumeration is async, so calling scanContents()
             // straight after it scanned an EMPTY list and produced no findings — the
             // "set it up, scan, nothing happens" bug. Wait for the walk to land, THEN
             // scan the contents, then wait for that.
-            vm.selectFolder(folder)
+            vm.selectFolders(folders)
             while vm.isScanning && !cancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
 
             if cancelled {
@@ -168,7 +172,7 @@ final class DeviceScanCoordinator: ObservableObject {
                 return
             }
             if vm.documents.isEmpty {
-                blockedMessage = "No scannable files found in \(folder.lastPathComponent)."
+                blockedMessage = "No scannable files found in \(name)."
             } else {
                 vm.scanContents()
                 while vm.isDetecting && !cancelled { try? await Task.sleep(nanoseconds: 100_000_000) }

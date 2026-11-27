@@ -7,7 +7,20 @@ import SwiftUI
 /// Drives the folder scan + delete flow and publishes state to the UI.
 @MainActor
 final class ScanViewModel: ObservableObject {
-    @Published var folder: URL?
+    /// The folders this result set covers. One for a folder picked in the Scan tab or
+    /// on the Mac; several for a device scan over every remembered folder (issue #78:
+    /// iOS cannot discover folders, so covering more of the device means the user
+    /// grants more than one). Every root's security scope is held while files under
+    /// it are read, and results stay keyed by absolute path, so two roots never collide.
+    @Published var folders: [URL] = []
+    /// The first folder, or nil. Kept as the single-folder view for callers that mean
+    /// "the folder" (the Mac picker replaces it; Settings re-saves it; a photos-only
+    /// result set stores its synthetic "/Photos" label here). Setting it replaces the
+    /// whole list.
+    var folder: URL? {
+        get { folders.first }
+        set { folders = newValue.map { [$0] } ?? [] }
+    }
     @Published var recursive: Bool = true
     @Published var documents: [FoundDocument] = []
     @Published var skippedFiles: [SkippedFile] = []
@@ -199,8 +212,31 @@ final class ScanViewModel: ObservableObject {
     /// copy, the PDF report's "Folder:" line, and (via InsightsStore.recordScan)
     /// every PERSISTED scan record shown in Home and Insights. Sanitizing here
     /// covers all of them, including the records already on their way to disk.
-    var folderName: String { folder?.lastPathComponent.displaySafe ?? "No folder selected" }
-    var hasFolder: Bool { folder != nil }
+    var folderName: String { Self.folderName(for: folders) }
+    var hasFolder: Bool { !folders.isEmpty }
+
+    /// One folder: its name. Two: "A and B". More: "A and 2 more folders". Every name
+    /// goes through `displaySafe`, like the single-folder label always did.
+    nonisolated static func folderName(for folders: [URL]) -> String {
+        let names = folders.map { $0.lastPathComponent.displaySafe }
+        switch names.count {
+        case 0: return "No folder selected"
+        case 1: return names[0]
+        case 2: return "\(names[0]) and \(names[1])"
+        default: return "\(names[0]) and \(names.count - 1) more folders"
+        }
+    }
+
+    /// The Insights location this result set is recorded under. One folder: its path,
+    /// unchanged. Several: their sorted paths joined, so the same SET of folders is one
+    /// stable location, and a later scan of one of them alone is a different location.
+    /// Recording a multi-folder scan under its first folder's path would make that
+    /// single-folder scan report the other folders' findings as resolved.
+    var recordLocationPath: String? {
+        guard !folders.isEmpty else { return nil }
+        if folders.count == 1 { return folders[0].path }
+        return folders.map(\.path).sorted().joined(separator: "\n")
+    }
 
     // MARK: - What the loaded results actually cover
     //
@@ -403,7 +439,7 @@ final class ScanViewModel: ObservableObject {
     /// Mirrors Android's resetScan().
     func resetScan() {
         cancelScan()
-        folder = nil
+        folders = []
         documents = []
         skippedFiles = []
         findingsByPath = [:]
@@ -439,8 +475,16 @@ final class ScanViewModel: ObservableObject {
     ///   view because the view cannot tell the two apart after the fact.
     func selectFolder(_ url: URL?, restored: Bool = false) {
         guard let url else { return }
+        selectFolders([url], restored: restored)
+    }
+
+    /// Record a set of folders and kick off ONE enumeration over all of them. Used by the
+    /// device scan and the launch restore, which cover every remembered folder; the
+    /// Scan tab and the Mac picker go through `selectFolder`. An empty list is ignored.
+    func selectFolders(_ urls: [URL], restored: Bool = false) {
+        guard !urls.isEmpty else { return }
         folderWasRestored = restored
-        folder = url
+        folders = urls
         documents = []
         findingsByPath = [:]
         aiVerdicts = [:]        // results replaced → stale AI overlays must not carry over
@@ -448,6 +492,45 @@ final class ScanViewModel: ObservableObject {
         ScanViewModel.purgeScratch(root: scratchRoot)
         errorMessage = nil
         scan()
+    }
+
+    /// Enumerate every root and merge the listings into one. Counts add up and
+    /// `truncated` is true if any root was cut. A root that could not be read at all
+    /// is handled two ways, because one unreadable folder among readable ones must
+    /// neither hide the others' results nor pass in silence:
+    /// - `fatalError` is set only when EVERY root failed. That is the one case where
+    ///   the "Couldn't read that folder" alert, which offers to pick another folder, is
+    ///   the truth; with several roots it would also discard the readable ones' results.
+    /// - With several roots, the unreadable one is listed in `skippedFiles` with the
+    ///   reason, counted in both totals so `unlistedFiles` stays exact, so the
+    ///   "N skipped" sheet names the folder and the scan reads as partial.
+    nonisolated static func findDocuments(in roots: [URL], recursive: Bool,
+                                          includeHidden: Bool) async -> FindResult {
+        var merged = FindResult()
+        var unreadableRoots = 0
+        for root in roots {
+            let result = await Task.detached {
+                DocumentFinder.find(in: root, recursive: recursive, includeHidden: includeHidden)
+            }.value
+            merged.documents += result.documents
+            merged.skippedFiles += result.skippedFiles
+            merged.totalFiles += result.totalFiles
+            merged.skipped += result.skipped
+            merged.truncated = merged.truncated || result.truncated
+            guard let error = result.fatalError else { continue }
+            unreadableRoots += 1
+            if merged.fatalError == nil { merged.fatalError = error }
+            if roots.count > 1 {
+                merged.skippedFiles.append(SkippedFile(
+                    path: root.path, name: root.lastPathComponent, ext: "", size: 0, sizeHuman: "",
+                    reason: "Couldn’t read this folder — it may have moved, or its access was "
+                          + "revoked. Pick it again in Scan My Device setup."))
+                merged.totalFiles += 1
+                merged.skipped += 1
+            }
+        }
+        if unreadableRoots < roots.count { merged.fatalError = nil }
+        return merged
     }
 
     /// Apply the latest settings before a scan.
@@ -490,7 +573,7 @@ final class ScanViewModel: ObservableObject {
     /// true, a content scan is started once the find completes (used after a
     /// settings change so the whole pipeline reflects the new options).
     func scan(thenScanContents: Bool = false) {
-        guard let folder else { return }
+        guard !folders.isEmpty else { return }
         // Photo results have no folder to re-find. `folder` is a synthetic "/Photos" URL
         // invented so the results header had something to name, so enumerating it returns
         // nothing, empties `documents`, and can raise "Couldn't read that folder" — losing
@@ -506,14 +589,18 @@ final class ScanViewModel: ObservableObject {
         let previousPaths = Set(documents.map(\.path))
         let recursive = self.recursive
         let includeHidden = self.includeHidden
+        let roots = folders
         Task {
-            // Security-scoped access must bracket every read of the folder.
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            // Security-scoped access must bracket every read of every root.
+            let scoped = roots.map { $0.startAccessingSecurityScopedResource() }
+            defer {
+                for (root, started) in zip(roots, scoped) where started {
+                    root.stopAccessingSecurityScopedResource()
+                }
+            }
 
-            let result = await Task.detached {
-                DocumentFinder.find(in: folder, recursive: recursive, includeHidden: includeHidden)
-            }.value
+            let result = await Self.findDocuments(in: roots, recursive: recursive,
+                                                  includeHidden: includeHidden)
 
             self.documents = result.documents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             self.skippedFiles = result.skippedFiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -544,7 +631,7 @@ final class ScanViewModel: ObservableObject {
     /// Run the detection engine over every found document, populating
     /// `findingsByPath`. Runs off the main actor so the UI stays responsive.
     func scanContents() {
-        guard let folder, !documents.isEmpty else { return }
+        guard !folders.isEmpty, !documents.isEmpty else { return }
         // Nothing on disk to scan (a photos-only result set): the engine has no work, and
         // running the pipeline would only clear findingsByPath. Leave the results alone.
         guard !isPhotoOnlyResults else { return }
@@ -581,9 +668,15 @@ final class ScanViewModel: ObservableObject {
         let total = paths.count
         let scanStart = Date()
         let docExts = documents.map(\.ext)   // for coarse file-type presence telemetry
+        let roots = folders
         scanTask = Task {
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            // Every root's scope, for the whole pass: files are read by absolute path.
+            let scoped = roots.map { $0.startAccessingSecurityScopedResource() }
+            defer {
+                for (root, started) in zip(roots, scoped) where started {
+                    root.stopAccessingSecurityScopedResource()
+                }
+            }
 
             var collected: [String: FileFindings] = preservedPhotos
             var done = 0
@@ -697,14 +790,19 @@ final class ScanViewModel: ObservableObject {
             }
             return
         }
-        guard let folder else { return }
+        guard !folders.isEmpty else { return }
         Telemetry.send(.revealUsed)   // event only — never what was revealed
         let checks = self.checks
         let scratchRoot = self.scratchRoot
         let policy = self.policy
+        let roots = folders
         Task {
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            let scoped = roots.map { $0.startAccessingSecurityScopedResource() }
+            defer {
+                for (root, started) in zip(roots, scoped) where started {
+                    root.stopAccessingSecurityScopedResource()
+                }
+            }
             let scanned = await Task.detached {
                 scanMaterialized(path: path, checks: checks, showMatch: true,
                                  scratchRoot: scratchRoot)
@@ -837,9 +935,11 @@ final class ScanViewModel: ObservableObject {
     /// without a store (e.g. the photo dashboard VM, whose Insights row is handled
     /// separately in PhotoScanView).
     func syncEffectiveToInsights() {
-        guard let store = insightsStore, let folder else { return }
+        // The same location key the scan was recorded under (ScanCompletion), or the
+        // adjustment would look for a record that was never written.
+        guard let store = insightsStore, let location = recordLocationPath else { return }
         let b = effectiveBreakdown()
-        store.applyEffectiveConfidence(folderPath: folder.path, high: b.high,
+        store.applyEffectiveConfidence(folderPath: location, high: b.high,
                                        medium: b.medium, low: b.low, bandBySignatureKey: b.bands)
     }
 

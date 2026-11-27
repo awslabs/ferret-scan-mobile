@@ -141,8 +141,14 @@ launches is an explicit opt-in.
 - Switching folders releases the previous folder's standing grant; turning the toggle
   **off** forgets the stored URI **and** releases the grant.
 
-**iOS (done).** The same "Remember last folder" option lives in `ScanSettings`, but the
-default is **ON**, which is a deliberate divergence from Android.
+**iOS (done).** The same option lives in `ScanSettings` (now labelled "Remember
+folders"), but the default is **ON**, which is a deliberate divergence from Android.
+
+Since #78, iOS keeps a **list** of folder bookmarks (`ScanSettings.Keys.folderBookmarks`,
+oldest first; the single `lastFolderBookmark` is migrated once) rather than one: a device
+scan and the launch restore cover every remembered folder, each folder is listed in the
+setup sheet with a remove control, and `forgetBookmark()` still drops them all. Everything
+below about what a bookmark is and when it is held applies to each entry in the list.
 
 Why: iOS gives an app no way to enumerate Downloads, iCloud Drive, or anything outside its
 own container — a user-granted folder is the ONLY route in. With no persisted grant, the

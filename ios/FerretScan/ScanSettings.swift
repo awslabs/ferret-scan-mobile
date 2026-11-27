@@ -42,9 +42,10 @@ final class ScanSettings: ObservableObject {
     var hideLowConfidence: Bool { sensitivity != .everything }
 
 
-    /// ON by default. When true, a security-scoped bookmark is stored so the folder
-    /// can be re-opened on the next launch without a re-pick; when false the picked
-    /// folder is forgotten on each launch and the app opens on "choose a folder".
+    /// ON by default. When true, a security-scoped bookmark is stored for every folder
+    /// the user grants, so they can be re-opened on the next launch without a re-pick;
+    /// when false the picked folders are forgotten on each launch and the app opens on
+    /// "choose a folder".
     ///
     /// This was deliberately OFF ("privacy-first") and was flipped on purpose, so the
     /// reasoning matters. iOS gives an app no way to enumerate Downloads, iCloud Drive
@@ -148,7 +149,11 @@ final class ScanSettings: ObservableObject {
         static let clipboardClear = "clipboardClearSeconds"
         static let aiSecondOpinion = "aiSecondOpinionEnabled"
         static let saveScanHistory = "saveScanHistory"
+        /// Legacy single bookmark (one `Data`). Read once and migrated into
+        /// `folderBookmarks`; never written again.
         static let folderBookmark = "lastFolderBookmark"
+        /// The granted folders, oldest first, as an array of bookmark `Data`.
+        static let folderBookmarks = "folderBookmarks"
         static let showDockBadge = "showDockBadge"
     }
 
@@ -245,68 +250,147 @@ final class ScanSettings: ObservableObject {
     func enableAll() { disabledChecks.removeAll() }
     func disableAll() { disabledChecks = Set(allChecks) }
 
-    // MARK: - Folder bookmark (remember-last-folder)
+    // MARK: - Folder bookmarks (remembered folders)
+    //
+    // The app used to keep ONE bookmark (`lastFolderBookmark`): picking a second folder
+    // silently replaced the first, and "Scan My Device" covered whichever folder was
+    // picked last. iOS gives an app no way to discover Downloads, iCloud Drive or
+    // anything else outside its container (issue #78), so the only way to cover more
+    // of the device is to let the user grant several folders, once each, and keep
+    // every grant. They are stored oldest first; the LAST entry is the most recently
+    // granted or re-granted folder, which is what the single-folder callers
+    // (`resolveBookmark()`, the macOS restore) still mean by "the folder".
 
-    /// Persist a security-scoped bookmark for `url` so the folder can be re-opened
-    /// on the next launch. Only called when `rememberLastFolder` is on.
-    ///
     /// PLATFORM FORK (the only one in this file): iOS bookmarks are implicitly
     /// security-scoped, so `.minimalBookmark` suffices; the macOS App Sandbox
     /// requires the bookmark to be CREATED with `.withSecurityScope` — and
     /// RESOLVED with it below — or the remembered folder grants no access
     /// across launches (docs/macos-design.md §2.2).
-    func saveBookmark(for url: URL) {
+    private static func bookmarkData(for url: URL) -> Data? {
         #if os(macOS)
         let options: URL.BookmarkCreationOptions = [.withSecurityScope]
         #else
         let options: URL.BookmarkCreationOptions = [.minimalBookmark]
         #endif
-        guard let data = try? url.bookmarkData(
-            options: options,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) else { return }
-        defaults.set(data, forKey: Keys.folderBookmark)
+        return try? url.bookmarkData(options: options,
+                                     includingResourceValuesForKeys: nil,
+                                     relativeTo: nil)
     }
 
-    /// Resolve the stored bookmark to a security-scoped URL. Returns nil if no
-    /// bookmark is stored, stale, or the setting is off.
-    func resolveBookmark() -> URL? {
-        guard rememberLastFolder,
-              let data = defaults.data(forKey: Keys.folderBookmark) else { return nil }
+    private static func resolve(_ data: Data, isStale: inout Bool) -> URL? {
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope]
         #else
         let options: URL.BookmarkResolutionOptions = []
         #endif
-        var isStale = false
-        let url: URL
-        do {
-            url = try URL(
-                resolvingBookmarkData: data,
-                options: options,
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-        } catch {
-            // Hard resolve failure (folder deleted, volume gone, corrupt data):
-            // the bookmark can never work again, so drop it instead of keeping
-            // it forever.
-            forgetBookmark()
-            return nil
-        }
-        if isStale {
-            // Re-creating bookmark data needs the security scope to be active.
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            saveBookmark(for: url)
-        }
-        return url
+        return try? URL(resolvingBookmarkData: data, options: options,
+                        relativeTo: nil, bookmarkDataIsStale: &isStale)
     }
 
-    /// Delete the stored bookmark and forget the folder.
+    /// The stored bookmarks, oldest first. Reads the legacy single key once and
+    /// migrates it, so a user who had one remembered folder keeps it.
+    private var folderBookmarks: [Data] {
+        get {
+            if let list = defaults.array(forKey: Keys.folderBookmarks) as? [Data] { return list }
+            if let legacy = defaults.data(forKey: Keys.folderBookmark) {
+                defaults.set([legacy], forKey: Keys.folderBookmarks)
+                defaults.removeObject(forKey: Keys.folderBookmark)
+                return [legacy]
+            }
+            return []
+        }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Keys.folderBookmarks)
+            } else {
+                defaults.set(newValue, forKey: Keys.folderBookmarks)
+            }
+            defaults.removeObject(forKey: Keys.folderBookmark)
+        }
+    }
+
+    /// Two URLs name the same folder when their standardized paths match. Bookmark
+    /// `Data` cannot be compared: two bookmarks for one folder differ byte for byte.
+    private static func sameFolder(_ a: URL, _ b: URL) -> Bool {
+        a.standardizedFileURL.path == b.standardizedFileURL.path
+    }
+
+    /// Remember `url`: persist a security-scoped bookmark so the folder can be
+    /// re-opened on the next launch. ADDS to the remembered folders; a folder that is
+    /// already remembered is moved to the end (most recent) rather than duplicated.
+    /// Only called when `rememberLastFolder` is on.
+    func saveBookmark(for url: URL) {
+        guard let data = Self.bookmarkData(for: url) else { return }
+        var kept: [Data] = []
+        for stored in folderBookmarks {
+            var isStale = false
+            guard let existing = Self.resolve(stored, isStale: &isStale) else { continue }  // dead: drop
+            if !Self.sameFolder(existing, url) { kept.append(stored) }
+        }
+        kept.append(data)
+        folderBookmarks = kept
+    }
+
+    /// Resolve every remembered folder to a security-scoped URL, oldest first.
+    /// Empty when the setting is off or nothing is remembered. A bookmark that no
+    /// longer resolves (folder deleted, volume gone, corrupt data) can never work
+    /// again, so it is dropped here instead of kept forever; a stale one is
+    /// re-created while its security scope is held.
+    func resolveBookmarks() -> [URL] {
+        guard rememberLastFolder else { return [] }
+        let stored = folderBookmarks
+        var urls: [URL] = []
+        var kept: [Data] = []
+        var changed = false
+        for data in stored {
+            var isStale = false
+            guard let url = Self.resolve(data, isStale: &isStale) else {
+                changed = true
+                continue
+            }
+            if isStale {
+                // Re-creating bookmark data needs the security scope to be active.
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let fresh = Self.bookmarkData(for: url) {
+                    kept.append(fresh)
+                    changed = true
+                } else {
+                    kept.append(data)
+                }
+            } else {
+                kept.append(data)
+            }
+            urls.append(url)
+        }
+        if changed { folderBookmarks = kept }
+        return urls
+    }
+
+    /// The most recently granted folder, or nil if none is remembered or the setting
+    /// is off. Kept for the callers that still mean ONE folder: the macOS restore
+    /// (its picker replaces the folder, so "most recent" is "the folder") and the
+    /// quick-action check.
+    func resolveBookmark() -> URL? {
+        resolveBookmarks().last
+    }
+
+    /// Stop remembering one folder. The grant itself ends when the app drops the
+    /// bookmark; the user can also revoke it in Settings > Privacy & Security >
+    /// Files and Folders.
+    func forgetBookmark(for url: URL) {
+        var kept: [Data] = []
+        for stored in folderBookmarks {
+            var isStale = false
+            guard let existing = Self.resolve(stored, isStale: &isStale) else { continue }
+            if !Self.sameFolder(existing, url) { kept.append(stored) }
+        }
+        folderBookmarks = kept
+    }
+
+    /// Delete every stored bookmark and forget all folders.
     func forgetBookmark() {
-        defaults.removeObject(forKey: Keys.folderBookmark)
+        folderBookmarks = []
     }
 }
 

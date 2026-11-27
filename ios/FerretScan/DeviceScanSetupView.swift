@@ -23,10 +23,30 @@ struct DeviceScanSetupView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var photoAccess = PhotoLibraryAccess.current
     @State private var showingFolderPicker = false
-    @State private var grantedFolderName: String?
+    /// Where the picker should open for the tile that was tapped; nil for "Add a Folder".
+    @State private var pickerStart: URL?
+    /// The tile tapped most recently, so the hint under the tiles describes the place the
+    /// user is actually looking for (after a cancelled picker, for instance).
+    @State private var lastSuggested: SuggestedLocation = .downloads
+    /// The folders currently granted, loaded once from the stored bookmarks and kept in
+    /// step with every pick and removal made here. Read from the store rather than from
+    /// picks made in THIS session only — the reason the sheet used to say "Add a Folder"
+    /// while a folder was already in use.
+    @State private var grantedFolders: [URL]
+
+    init(settings: ScanSettings, onFolderGranted: @escaping (URL) -> Void,
+         onStart: @escaping () -> Void) {
+        _settings = ObservedObject(wrappedValue: settings)
+        self.onFolderGranted = onFolderGranted
+        self.onStart = onStart
+        // Loaded here, not in onAppear: the Start button is `.disabled(!hasAnySource)`,
+        // and a first frame with an empty list would flash it disabled for a user who
+        // set a folder up weeks ago.
+        _grantedFolders = State(initialValue: settings.resolveBookmarks())
+    }
 
     private var hasAnySource: Bool {
-        photoAccess.canScan || settings.resolveBookmark() != nil
+        photoAccess.canScan || !grantedFolders.isEmpty
     }
 
     var body: some View {
@@ -77,14 +97,28 @@ struct DeviceScanSetupView: View {
                 .accessibilityIdentifier("StartDeviceScan")
             }
             .sheet(isPresented: $showingFolderPicker) {
-                FolderPicker { url in
+                FolderPicker(startingAt: pickerStart) { url in
                     showingFolderPicker = false
                     guard let url else { return }
-                    grantedFolderName = url.lastPathComponent
+                    // Mirror what ScanSettings.saveBookmark does: a folder granted again
+                    // moves to the end instead of appearing twice.
+                    grantedFolders.removeAll { $0.standardizedFileURL.path == url.standardizedFileURL.path }
+                    grantedFolders.append(url)
                     onFolderGranted(url)
                 }
             }
         }
+    }
+
+    private func openPicker(at location: SuggestedLocation?) {
+        if let location { lastSuggested = location }
+        pickerStart = location?.startingURL
+        showingFolderPicker = true
+    }
+
+    private func remove(_ url: URL) {
+        settings.forgetBookmark(for: url)
+        grantedFolders.removeAll { $0.standardizedFileURL.path == url.standardizedFileURL.path }
     }
 
     // MARK: - Steps
@@ -118,52 +152,75 @@ struct DeviceScanSetupView: View {
         }
     }
 
-    /// The folder currently granted, if any. Read from the stored bookmark rather than
-    /// from `grantedFolderName`, which only knows about a pick made in THIS session — the
-    /// reason the sheet used to say "Add a Folder" while a folder was already in use.
-    private var currentFolderName: String? {
-        grantedFolderName ?? settings.resolveBookmark()?.lastPathComponent
-    }
-
     private var foldersStep: some View {
-        // "Folder", singular. Only ONE is stored (a single `lastFolderBookmark`), so a
-        // plural title promised accumulation the app does not do — and picking a second
-        // folder silently REPLACED the first, with nothing on screen saying so.
-        stepCard(number: "2", title: "Folder", icon: "folder.badge.plus",
-                 blurb: "iOS won't let any app read your files without you pointing at them "
-                      + "first. Pick a folder once and Ferret Scan can re-scan it any time.") {
+        // "Folders", plural, now that every granted folder is kept (issue #78). The
+        // list below is the whole truth of what a device scan covers on disk, and each
+        // row can be removed, so nothing is ever replaced silently.
+        stepCard(number: "2", title: "Folders", icon: "folder.badge.plus",
+                 blurb: "iOS can't find your folders by itself — no app can read a folder "
+                      + "you haven't pointed it at. Pick each one once and Ferret Scan can "
+                      + "re-scan all of them any time.") {
             VStack(alignment: .leading, spacing: 8) {
-                if let name = currentFolderName {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Currently scanning: \(name)")
-                            // The single-folder limit, stated where the consequence
-                            // lands. Silently swapping the folder someone set up weeks
-                            // ago is the kind of thing they only notice when a scan comes
-                            // back suspiciously clean.
-                            Text("Only one folder is supported — choosing another replaces this one.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
-                    .font(.subheadline)
-                } else {
+                if grantedFolders.isEmpty {
                     Label("No folder added yet", systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                         .font(.subheadline)
+                } else {
+                    ForEach(grantedFolders, id: \.standardizedFileURL.path) { url in
+                        HStack {
+                            Label(url.lastPathComponent.displaySafe, systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                remove(url)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Remove \(url.lastPathComponent.displaySafe)")
+                        }
+                    }
+                    Text("Scan My Device covers every folder listed here.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Button(currentFolderName == nil ? "Add a Folder" : "Choose a Different Folder") {
-                    showingFolderPicker = true
+
+                // Named places, as tiles that open the picker there, because "pick a
+                // folder" is useless advice if you don't know iOS keeps downloads
+                // somewhere non-obvious. Shown until the first folder is granted; after
+                // that the plain button is enough and the list above carries the state.
+                if grantedFolders.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(SuggestedLocation.allCases) { location in
+                            Button {
+                                openPicker(at: location)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: location.icon).font(.title3)
+                                    Text(location.title).font(.caption2).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("SuggestedFolder-\(location.rawValue)")
+                        }
+                    }
+                    // The hint that goes with the tiles, so a picker that opened
+                    // somewhere else still leaves the user one step from the folder.
+                    Text(lastSuggested.hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Button(grantedFolders.isEmpty ? "Add a Folder" : "Add Another Folder") {
+                    openPicker(at: nil)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("AddFolder")
-                // Named suggestions, because "pick a folder" is useless advice if you
-                // don't know iOS keeps downloads somewhere non-obvious.
-                Text("Try On My iPhone → Downloads, or a folder in iCloud Drive.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
