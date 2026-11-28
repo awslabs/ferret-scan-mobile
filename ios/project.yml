@@ -30,8 +30,23 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    # The Apple version line. iOS and macOS share it (one project, one About row
+    # each reading the same value), and a `vX.Y.Z` tag names exactly this value:
+    # release-ios.yml and release-macos.yml refuse a tag that disagrees with it.
+    # Bump both for every tagged release, with the CHANGELOG heading, before
+    # tagging (CONTRIBUTING.md, "Cutting a release"). Pre-1.0 SemVer: features
+    # bump the middle number, fixes the last. CURRENT_PROJECT_VERSION is the
+    # build number (CFBundleVersion), +1 per release, like Android's versionCode.
+    # Android keeps its own versionName/versionCode on purpose (SPEC §5, "Android
+    # versioning is independent of iOS").
+    #
+    # Each app target's `info.properties` below maps CFBundleShortVersionString
+    # and CFBundleVersion to these. Without that, xcodegen writes the literal
+    # defaults "1.0" and "1" into the generated Info.plist (its
+    # InfoPlistGenerator does), so this setting never reached the built app and
+    # About showed "1.0 (1)" for every build up to 0.1.0.
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.0"
     # Ad-hoc signing enables App Group containers on the Simulator
     # (required for widget data sharing). No team/profile needed.
@@ -48,6 +63,10 @@ targets:
     info:
       path: FerretScan/Info.plist
       properties:
+        # Version keys from the base settings; see MARKETING_VERSION above for why
+        # they must be set explicitly.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Ferret Scan
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -191,6 +210,9 @@ targets:
     info:
       path: FerretScanWidget/Info.plist
       properties:
+        # An extension must carry the same version as its host app.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Ferret Scan Widget
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -252,6 +274,9 @@ targets:
     info:
       path: ../macos/FerretScanMac/Info.plist
       properties:
+        # Version keys from the base settings; see MARKETING_VERSION above.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Ferret Scan
         # Photo OCR via the Photos-library picker (secondary source on macOS).
         NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."

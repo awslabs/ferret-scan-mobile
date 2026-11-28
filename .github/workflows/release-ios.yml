@@ -101,6 +101,22 @@ jobs:
       - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
         uses: ./.github/actions/setup-apple-toolchain
 
+      # A `vX.Y.Z` tag names the version in ios/project.yml. Refuse a tag that
+      # disagrees with it before spending an hour building, so a release can never
+      # carry a name its About screen contradicts. A dispatch has no tag: skipped.
+      - name: Check the tag matches MARKETING_VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          echo "tag=$TAG  MARKETING_VERSION=$VERSION"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error title=Tag/version mismatch::Tag $TAG but ios/project.yml says MARKETING_VERSION $VERSION. Bump project.yml (and the CHANGELOG heading) first, then tag v$VERSION."
+            exit 1
+          fi
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -289,6 +305,28 @@ jobs:
             exit 1
           fi
           echo "OK: injection verified (${#BAKED} chars, matches the secret)."
+
+      # The version is injected the same way the App ID is (a $(VAR) in the
+      # generated Info.plist), and it had the same failure: xcodegen's literal
+      # defaults "1.0"/"1" shipped in every build before 0.2.0 while project.yml
+      # said 0.1.0. Read the built app, and its widget, so that cannot recur.
+      - name: Verify the version reached the app
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          WANT_V=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          WANT_B=$(awk -F'"' '/^[[:space:]]*CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)
+          for PLIST in "$APP/Info.plist" "$APP/PlugIns/FerretScanWidget.appex/Info.plist"; do
+            GOT_V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+            GOT_B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+            echo "$PLIST: $GOT_V ($GOT_B)"
+            if [ "$GOT_V" != "$WANT_V" ] || [ "$GOT_B" != "$WANT_B" ]; then
+              echo "::error title=Version not injected::$PLIST carries $GOT_V ($GOT_B) but ios/project.yml says $WANT_V ($WANT_B). The CFBundleShortVersionString/CFBundleVersion properties in project.yml must reference the build settings."
+              exit 1
+            fi
+          done
+          echo "OK: app and widget report $WANT_V ($WANT_B)."
 
       # Runs even on failure, so a build that dies mid-way cannot leave the ID
       # sitting on the runner for a later step (or a rerun) to pick up. The runner

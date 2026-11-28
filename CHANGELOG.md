@@ -11,6 +11,25 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`
+in `ios/project.yml`, which a `vX.Y.Z` tag must match); Android keeps its own
+`versionName`/`versionCode` (SPEC §5). Everything below accumulated since the
+initial import at 0.1.0, which was never tagged. Builds are unsigned and untrusted.
+
+### Fixed
+
+- **The About screen shows the real version.** `MARKETING_VERSION` in `ios/project.yml`
+  never reached the apps: xcodegen generates the three Info.plists and writes its literal
+  defaults `CFBundleShortVersionString = 1.0` and `CFBundleVersion = 1` unless the project
+  maps them, so every build so far reported "1.0 (1)" while project.yml said 0.1.0. The
+  iOS app, the widget and the macOS app now map both keys to `$(MARKETING_VERSION)` and
+  `$(CURRENT_PROJECT_VERSION)`. `release-ios.yml` and `release-macos.yml` refuse a tag that
+  disagrees with `MARKETING_VERSION` before building, and read the built app (and the
+  widget) afterwards to prove the version landed, the same shape as the telemetry App ID
+  check.
+
 ### Security
 
 - **Scratch and report temp hygiene (iOS/macOS).** Each `ScanViewModel` now
@@ -927,3 +946,6 @@ and this project adheres to
   (control characters stripped, length-capped) and fenced in the prompt
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
+
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.2.0
