@@ -89,7 +89,31 @@ Build and test:
   `.pre-commit-config.yaml`, and `EngineVersion.swift` for both platforms
   (`ios/FerretScan/Generated/` and `macos/FerretScanMac/Generated/`). Then run
   `scripts/check-third-party.sh` and, if it fails, update the Go list in
-  `THIRD-PARTY` (see its header).
+  `THIRD-PARTY` (see its header), and re-derive the golden-docx counts in
+  `ios/FerretScanTests/RealDocScanTests.swift` locally (that test skips in CI).
+
+### Cutting a release (iOS and macOS)
+
+iOS and macOS share one version line: `MARKETING_VERSION` in `ios/project.yml`
+(pre-1.0 [SemVer](https://semver.org): new features bump the middle number, fixes
+the last) and `CURRENT_PROJECT_VERSION`, the build number, which goes up by one
+per release. Android keeps its own `versionName`/`versionCode` on purpose (SPEC §5).
+Nothing is signed with a certificate or notarized; every release build is untrusted.
+
+1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add an
+   empty `## [Unreleased]` above it, and add the two link references at the bottom.
+3. Open a PR with both, get it reviewed and merged.
+4. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs all three release
+   workflows: `release-macos.yml` builds, verifies the App Sandbox, and attaches
+   `FerretScanMac.zip` plus checksums to a **draft, prerelease** GitHub release named
+   after the tag, which a human then decides to publish or not; `release-ios.yml`
+   uploads the unsigned `.app` as a run artifact; `release-android.yml` also fires,
+   so tell the Android maintainer before the first tag of a cycle.
+
+Both Apple release workflows refuse a tag that does not equal `vMARKETING_VERSION`,
+and after building they read the version back out of the app (and the widget) and
+fail if it is not the one in `project.yml`.
 
 ## Finding contributions to work on
 

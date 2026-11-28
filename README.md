@@ -270,6 +270,12 @@ lacks them. macOS Gatekeeper will still block the app on first launch. Run only
 builds you made yourself from source you have read, and do not run a build
 someone else hands you.
 
+Releases are `vX.Y.Z` tags; the version is `MARKETING_VERSION` in
+[`ios/project.yml`](ios/project.yml), shared by iOS and macOS, and the release
+workflows refuse a tag that disagrees with it. A tag produces a **draft, prerelease**
+GitHub release with the macOS zip and checksums, for a human to publish or not. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md#cutting-a-release-ios-and-macos).
+
 ## Status
 
 - iOS and Android must stay at feature parity — see [SPEC §5](SPEC.md#5-uifeature-parity--the-alignment-contract).
