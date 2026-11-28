@@ -83,16 +83,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install gomobile
-        run: |
-          set -euo pipefail
-          # Pinned to the same x/mobile the build uses, so CI cannot drift ahead
-          # of what a developer's machine produces.
-          MOBILE_VER=$(go list -m -f '{{.Version}}' golang.org/x/mobile 2>/dev/null || echo latest)
-          echo "x/mobile version: $MOBILE_VER"
-          go install "golang.org/x/mobile/cmd/gomobile@${MOBILE_VER}"
-          go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VER}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      # No gomobile/gobind install: scripts/bind.sh runs `go tool gomobile` from the
+      # `tool` directive in go.mod and builds gobind from the same locked module, so
+      # CI cannot drift from what a developer's machine produces, and the former
+      # `|| echo latest` fallback (an unpinned code generator) is gone with it.
 
       # Produces build-ios/Mobile.xcframework, which the app links. This is a Go
       # build; running it before `codeql init` keeps it out of the Swift trace.

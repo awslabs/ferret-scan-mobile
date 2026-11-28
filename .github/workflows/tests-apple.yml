@@ -254,24 +254,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Cache gomobile binaries
-        id: cache-gomobile
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/go/bin
-          key: gomobile-${{ runner.os }}-${{ hashFiles('go.mod') }}
-
-      - name: Install gomobile
-        if: steps.cache-gomobile.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          MOBILE_VER=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
-          echo "x/mobile version: $MOBILE_VER"
-          go install "golang.org/x/mobile/cmd/gomobile@${MOBILE_VER}"
-          go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VER}"
-
-      - name: Put Go bin on PATH
-        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      # No gomobile/gobind install: scripts/bind.sh runs `go tool gomobile` from the
+      # `tool` directive in go.mod and builds gobind from the same locked module, so
+      # `go mod verify` covers the code generator and nothing in $GOPATH/bin is used.
 
       # Same cache key shape as the release lanes, so a PR that has already built a
       # release artifact for this commit reuses that framework instead of rebuilding.
