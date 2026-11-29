@@ -50,6 +50,13 @@ reconstruct the exact **set** of sensitive-data categories a device holds — wa
 **fixed before this doc**: we now send only a bucketed *breadth* count (how many
 distinct validators fired, never which).
 
+The app's privacy manifest, `ios/FerretScan/Shared/PrivacyInfo.xcprivacy` (shipped
+in the iOS app, the widget and the Mac app), declares exactly what this surface
+sends: **Product Interaction** and **Device ID** (the pseudonymous install id),
+analytics purpose only, not linked to the user, not used for tracking, no tracking
+domains. That matches the manifest TelemetryDeck's SDK ships for itself. A new
+metric that would collect any other Apple data type must update the manifest too.
+
 ## What we capture
 
 Counts are **bucketed**, never exact. Two tiers:

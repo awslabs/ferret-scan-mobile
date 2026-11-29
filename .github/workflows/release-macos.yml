@@ -242,6 +242,21 @@ jobs:
           fi
           echo "OK: the app reports $WANT_V ($WANT_B)."
 
+      # Same manifest as iOS (ios/FerretScan/Shared/PrivacyInfo.xcprivacy, a bundle
+      # resource of every Apple target). macOS does not enforce the required-reason
+      # rules, but the file is the one statement of what the app collects, so a
+      # build that drops it is a build whose privacy report lies by omission.
+      - name: Verify the privacy manifest shipped
+        run: |
+          set -euo pipefail
+          MANIFEST="ios/DerivedData/Build/Products/Release/FerretScanMac.app/Contents/Resources/PrivacyInfo.xcprivacy"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error title=Privacy manifest missing::$MANIFEST is not in the built bundle. ios/FerretScan/Shared/PrivacyInfo.xcprivacy must be a bundle resource of the Mac app."
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :NSPrivacyTracking' "$MANIFEST" | grep -qx false
+          echo "OK: the app ships a privacy manifest (NSPrivacyTracking false)."
+
       - name: Remove the local telemetry config
         if: always()
         run: rm -f ios/Config/Local.xcconfig
