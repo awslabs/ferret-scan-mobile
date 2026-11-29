@@ -113,7 +113,12 @@ Nothing is signed with a certificate or notarized; every release build is untrus
 
 Both Apple release workflows refuse a tag that does not equal `vMARKETING_VERSION`,
 and after building they read the version back out of the app (and the widget) and
-fail if it is not the one in `project.yml`.
+fail if it is not the one in `project.yml`. They also fail if the built bundles lost
+the privacy manifest, `ios/FerretScan/Shared/PrivacyInfo.xcprivacy`: App Store
+Connect rejects an iOS upload that uses UserDefaults, file timestamps or the
+monotonic clock without one. The file's header comment maps every declared reason
+to the code that needs it; a change that starts using a new required-reason API
+category (disk space, active keyboards) must add it there.
 
 ## Finding contributions to work on
 

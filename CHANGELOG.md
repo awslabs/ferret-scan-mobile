@@ -11,6 +11,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Privacy manifest.** `ios/FerretScan/Shared/PrivacyInfo.xcprivacy` ships in the iOS
+  app, the widget and the Mac app. It declares the required-reason APIs the apps use
+  (UserDefaults, file timestamps, the monotonic clock, each reason mapped to the code
+  that needs it in the file's header) and the two data types telemetry collects (Product
+  Interaction and Device ID, analytics only, not linked, not tracking). App Store Connect
+  refuses an iOS upload without it (ITMS-91053). Both Apple release workflows now fail if
+  a built bundle lost the file.
+
 ## [0.2.0] - 2026-11-28
 
 The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`

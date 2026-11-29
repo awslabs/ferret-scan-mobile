@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+
+  App privacy manifest. App Store Connect refuses an iOS upload whose app uses a
+  "required reason" API without a manifest declaring why (ITMS-91053), so this
+  file is a precondition for TestFlight / App Store, not paperwork. It lives in
+  Shared/ so that xcodegen copies it into all three Apple bundles that use these
+  APIs: the iOS app, the widget extension (which compiles Shared/) and the Mac
+  app (which compiles FerretScan/ minus the iOS shell). macOS does not enforce
+  the required-reason rules, but the file documents the same facts there.
+
+  Every entry below names the code that needs it. Keep them in step: a new use
+  of UserDefaults, file metadata or the monotonic clock needs no change, a new
+  CATEGORY (disk space, active keyboards) does. Reason codes are Apple's, from
+  developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
+
+  NSPrivacyAccessedAPICategoryUserDefaults
+    CA92.1  app-private defaults: settings (ScanSettings.Keys.*), theme,
+            SecureClipboard deadlines, the salted telemetry install id
+            (Utilities/Telemetry.swift), all read and written by the app itself.
+    1C8F.1  the App Group suite group.com.awslabs.ferretscan that the app writes
+            and the widget reads (Shared/WidgetData.swift). Masked aggregates only.
+
+  NSPrivacyAccessedAPICategoryFileTimestamp
+    The Go engine linked into the app binary lists a folder with stat/fstatat
+    (mobile-shared/finder.go, os.Stat and FileInfo.ModTime) and reads the
+    files it scans. Timestamps are never shown to the user (DocumentFinder's
+    modTimeUnix is unused by the UI) and never leave the device.
+    3B52.1  files inside the folders the user granted through the document
+            picker (iOS) or the open panel (macOS).
+    C617.1  files inside the app's own container: exported reports and the
+            engine's scratch directory (Scanner.configureScratchDir).
+
+  NSPrivacyAccessedAPICategorySystemBootTime
+    35F9.1  the Go runtime's monotonic clock (mach_absolute_time) measures
+            elapsed time inside the app: scan durations, timers. Nothing derived
+            from it is sent off-device (telemetry carries bucketed counts only,
+            docs/telemetry.md).
+
+  NSPrivacyCollectedDataTypes mirrors what the TelemetryDeck SDK declares in
+  its own manifest, because that is the only data this app sends anywhere
+  (docs/telemetry.md): product-interaction signals with coarse bucketed counts,
+  keyed by a per-install identifier (a salted hash of identifierForVendor on
+  iOS, a random UUID minted once on macOS; Utilities/Telemetry.swift). Not
+  linked to the user, not used for tracking, analytics only. Scan content,
+  file names and paths are never collected. No tracking domains.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+				<string>1C8F.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>3B52.1</string>
+				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

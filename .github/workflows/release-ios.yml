@@ -312,6 +312,32 @@ jobs:
           done
           echo "OK: app and widget report $WANT_V ($WANT_B)."
 
+      # App Store Connect refuses an upload whose app or extension uses a required-
+      # reason API (UserDefaults, file timestamps, the monotonic clock) without a
+      # privacy manifest declaring why (ITMS-91053). The manifest is an ordinary
+      # bundle resource (ios/FerretScan/Shared/PrivacyInfo.xcprivacy, copied into
+      # the app and the widget by xcodegen), so the same silent-drop failure the
+      # version and App ID had applies: read the built bundles, not the project.
+      - name: Verify the privacy manifest shipped
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          for MANIFEST in "$APP/PrivacyInfo.xcprivacy" "$APP/PlugIns/FerretScanWidget.appex/PrivacyInfo.xcprivacy"; do
+            if [ ! -f "$MANIFEST" ]; then
+              echo "::error title=Privacy manifest missing::$MANIFEST is not in the built bundle. ios/FerretScan/Shared/PrivacyInfo.xcprivacy must be a bundle resource of the app and the widget."
+              exit 1
+            fi
+            for CATEGORY in UserDefaults FileTimestamp SystemBootTime; do
+              if ! /usr/libexec/PlistBuddy -c 'Print :NSPrivacyAccessedAPITypes' "$MANIFEST" | grep -q "NSPrivacyAccessedAPICategory$CATEGORY"; then
+                echo "::error title=Privacy manifest incomplete::$MANIFEST does not declare NSPrivacyAccessedAPICategory$CATEGORY, which this app uses."
+                exit 1
+              fi
+            done
+            echo "$MANIFEST: declares UserDefaults, FileTimestamp, SystemBootTime"
+          done
+          echo "OK: the app and the widget ship a privacy manifest."
+
       # Runs even on failure, so a build that dies mid-way cannot leave the ID
       # sitting on the runner for a later step (or a rerun) to pick up. The runner
       # is ephemeral, so this is hygiene rather than a fix for a real exposure —
