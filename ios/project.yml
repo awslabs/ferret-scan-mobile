@@ -195,9 +195,16 @@ targets:
         outputFiles:
           - $(SRCROOT)/FerretScan/Generated/EngineVersion.swift
     dependencies:
+      # gomobile builds a STATIC framework (a c-archive wrapped as Mobile.framework),
+      # so the engine is linked into the app executable and nothing is loaded at run
+      # time. Measured on the 0.2.0 release artifact: the app binary carries the Go
+      # code (go.o) and has no load command for Mobile.framework, while the embedded
+      # copy was a 33 KB stub dylib with gomobile's placeholder Info.plist
+      # (CFBundleIdentifier "Mobile", MinimumOSVersion "100.0"). App Store Connect
+      # validates every embedded framework's Info.plist, so that stub was a
+      # rejection waiting to happen and never did anything. Link only.
       - framework: ../build-ios/Mobile.xcframework
-        embed: true
-        codeSign: true
+        embed: false
       - target: FerretScanWidget
       - package: TelemetryDeck
 
@@ -308,6 +315,17 @@ targets:
       configs:
         Release:
           CODE_SIGN_ENTITLEMENTS: ../macos/FerretScanMac/FerretScanMac.Release.entitlements
+          # Notarization requires the hardened runtime, and refuses a binary that
+          # carries com.apple.security.get-task-allow (the debugger-attach
+          # entitlement Xcode injects from its base entitlements into every build
+          # it signs). The 0.2.0 release artifact had get-task-allow and no
+          # runtime flag, so a Developer ID lane would have failed at its first
+          # submission. Release gets the shipping shape now, while the signature is
+          # still ad-hoc, so release-macos.yml can verify both on every build.
+          # Debug keeps the defaults: the test bundles are injected into the Debug
+          # app, and that is where a debugger must still attach.
+          ENABLE_HARDENED_RUNTIME: "YES"
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
     preBuildScripts:
       - name: "Inject Engine SHA"
         script: |
@@ -357,9 +375,12 @@ targets:
         outputFiles:
           - $(SRCROOT)/../macos/FerretScanMac/Generated/EngineVersion.swift
     dependencies:
+      # Static, like the iOS slice (see the FerretScan target): the engine is in
+      # the app executable, and the embedded copy was an 84 KB stub. Link only.
+      # With nothing in Contents/Frameworks the hardened runtime's library
+      # validation has nothing to validate either.
       - framework: ../build-macos/Mobile.xcframework
-        embed: true
-        codeSign: true
+        embed: false
       - package: TelemetryDeck
 
   # macOS UI tests: drive the real app and capture screenshots at each
