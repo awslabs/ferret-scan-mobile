@@ -329,7 +329,8 @@ jobs:
           # the hardened runtime must be on (the "runtime" code-signing flag), and
           # get-task-allow must be absent (project.yml sets ENABLE_HARDENED_RUNTIME
           # and CODE_SIGN_INJECT_BASE_ENTITLEMENTS for Release).
-          if ! codesign -dv "$APP" 2>&1 | grep -E '^flags=' | grep -q 'runtime'; then
+          # codesign prints the flags mid-line: "CodeDirectory v=... flags=0x10002(adhoc,runtime) ..."
+          if ! codesign -dv "$APP" 2>&1 | grep -E 'flags=0x[0-9a-f]+\([^)]*runtime[^)]*\)' >/dev/null; then
             echo "::error title=Hardened runtime off::codesign reports no 'runtime' flag on the built FerretScanMac.app. Notarization requires it; ENABLE_HARDENED_RUNTIME must stay YES for Release."
             exit 1
           fi
