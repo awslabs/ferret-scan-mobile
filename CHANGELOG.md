@@ -21,6 +21,20 @@ and this project adheres to
   refuses an iOS upload without it (ITMS-91053). Both Apple release workflows now fail if
   a built bundle lost the file.
 
+### Changed
+
+- **The Mac Release build has the shape notarization requires.** It is built with the
+  hardened runtime and without `com.apple.security.get-task-allow` (the debugger-attach
+  entitlement Xcode injects into every build it signs; the 0.2.0 artifact carried it and
+  had no runtime flag, so a Developer ID submission would have been refused). The
+  signature is still ad-hoc and untrusted. `release-macos.yml` verifies both on the built
+  app and then launches it for ten seconds, because the test suites only run Debug.
+- **No embedded `Mobile.framework` stub.** gomobile builds a static framework, so the
+  engine was always linked into the app executable; the embedded copy in both apps was a
+  stub dylib with gomobile's placeholder Info.plist (`CFBundleIdentifier` "Mobile",
+  `MinimumOSVersion` "100.0") that App Store Connect validates and would refuse. Both app
+  targets now link without embedding, and both release workflows fail if the stub returns.
+
 ### Fixed
 
 - **The Mac app has an icon.** The asset catalog held only the iOS artwork, so actool

@@ -264,6 +264,17 @@ jobs:
             fi
           done
           echo "OK: the release app does not publish its Documents container."
+
+          # The engine is linked statically (project.yml, FerretScan dependencies:
+          # embed: false). Up to 0.2.0 the bundle also carried an embedded 33 KB stub
+          # of Mobile.framework with gomobile's placeholder Info.plist
+          # (CFBundleIdentifier "Mobile", MinimumOSVersion "100.0"), which App Store
+          # Connect validates and would refuse.
+          if [ -e "$APP/Frameworks/Mobile.framework" ]; then
+            echo "::error title=Stub framework embedded::Frameworks/Mobile.framework is in the bundle. The engine is linked statically; the xcframework dependency must stay embed: false."
+            exit 1
+          fi
+          echo "OK: no embedded Mobile.framework stub."
           BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
                     "$APP/Info.plist" 2>/dev/null || echo "")
 

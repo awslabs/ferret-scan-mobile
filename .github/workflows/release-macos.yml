@@ -36,7 +36,12 @@
 # ran with NO App Sandbox (measured: linker-signed only, no entitlements). With it,
 # macOS enforces the sandbox and the file-access entitlements in
 # FerretScanMac.Release.entitlements. The "Verify signature and App Sandbox" step
-# fails the build if the sandbox entitlement is missing.
+# fails the build if the sandbox entitlement is missing. It also fails if the
+# hardened runtime is off or get-task-allow is present: the two things
+# notarization refuses first (project.yml sets both for Release), verified on
+# every build so the future Developer ID lane inherits a shape that passes. The
+# smoke-test step then launches the Release app, because the test suites only
+# ever run the Debug one.
 #
 # A download carries com.apple.quarantine and Gatekeeper REJECTS it; it runs once
 # the quarantine flag is removed:
@@ -319,13 +324,67 @@ jobs:
           }
           check com.apple.security.app-sandbox
           check com.apple.security.files.user-selected.read-write
+          # The two things notarization will refuse, checked now while the signature
+          # is still ad-hoc so the Developer ID lane inherits a build that passes:
+          # the hardened runtime must be on (the "runtime" code-signing flag), and
+          # get-task-allow must be absent (project.yml sets ENABLE_HARDENED_RUNTIME
+          # and CODE_SIGN_INJECT_BASE_ENTITLEMENTS for Release).
+          if ! codesign -dv "$APP" 2>&1 | grep -E '^flags=' | grep -q 'runtime'; then
+            echo "::error title=Hardened runtime off::codesign reports no 'runtime' flag on the built FerretScanMac.app. Notarization requires it; ENABLE_HARDENED_RUNTIME must stay YES for Release."
+            exit 1
+          fi
+          if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$ENT" >/dev/null 2>&1; then
+            echo "::error title=get-task-allow present::The Release app carries com.apple.security.get-task-allow, which notarization refuses. CODE_SIGN_INJECT_BASE_ENTITLEMENTS must stay NO for Release."
+            exit 1
+          fi
+          echo "hardened runtime: on; get-task-allow: absent"
+          # The engine is statically linked (project.yml, FerretScanMac dependencies):
+          # nothing may be embedded, and an embedded gomobile stub would fail App
+          # Store validation on its placeholder Info.plist.
+          if [ -e "$APP/Contents/Frameworks/Mobile.framework" ]; then
+            echo "::error title=Stub framework embedded::Contents/Frameworks/Mobile.framework is in the bundle. The engine is linked statically; the xcframework dependency must stay embed: false."
+            exit 1
+          fi
+          if [ -d "$APP/Contents/Frameworks" ]; then
+            echo "embedded frameworks: $(ls "$APP/Contents/Frameworks" | tr '\n' ' ')"
+          else
+            echo "embedded frameworks: none"
+          fi
           echo "sandbox=yes" >> "$GITHUB_OUTPUT"
           {
             echo "### Signature and sandbox"
             echo
             echo "Signing: ad-hoc only (no certificate, no team, not notarized). Untrusted."
             echo "App Sandbox entitlement in the built app: **yes** (verified)"
+            echo "Hardened runtime: **on**; get-task-allow: **absent** (verified; what notarization will check)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The hardened runtime is enforced at launch (library validation, no unsigned
+      # executable memory, DYLD environment variables ignored), and the sandbox at
+      # the first file access. The test suites run the Debug configuration, so
+      # without this nothing in CI ever executes the Release app. Launch the binary,
+      # give it ten seconds, and fail if it did not stay up. -noTelemetry is the
+      # app's own switch (Telemetry.configure() returns early on it), so a run with
+      # the App ID injected sends nothing.
+      - name: Launch the Release app (hardened-runtime smoke test)
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          LOG="$RUNNER_TEMP/FerretScanMac-launch.log"
+          "$APP/Contents/MacOS/FerretScanMac" -noTelemetry > "$LOG" 2>&1 &
+          PID=$!
+          sleep 10
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "OK: the Release app is still running after 10 s (hardened runtime + sandbox); stopping it."
+            kill "$PID"
+            wait "$PID" 2>/dev/null || true
+            exit 0
+          fi
+          STATUS=0
+          wait "$PID" || STATUS=$?
+          echo "::error title=Release app died at launch::FerretScanMac exited with status $STATUS within 10 s. The hardened runtime or the sandbox refused something the Debug build gets away with; the launch log follows."
+          cat "$LOG"
+          exit 1
 
       # Package the bundle OURSELVES with ditto, and upload the zip.
       #
