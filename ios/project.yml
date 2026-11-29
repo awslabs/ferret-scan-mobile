@@ -278,6 +278,13 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Ferret Scan
+        # Mac App Store submission requires a category (ITMS-90242 without one);
+        # Finder and the notarized direct download show it too. Utilities, like
+        # other security and privacy tools.
+        LSApplicationCategoryType: public.app-category.utilities
+        # The Finder "Get Info" copyright line. Same text as every source header,
+        # with no year so it never goes stale.
+        NSHumanReadableCopyright: "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved."
         # Photo OCR via the Photos-library picker (secondary source on macOS).
         NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."
         # macOS is its OWN TelemetryDeck app (separate App ID from iOS), so it

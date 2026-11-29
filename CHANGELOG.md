@@ -21,6 +21,16 @@ and this project adheres to
   refuses an iOS upload without it (ITMS-91053). Both Apple release workflows now fail if
   a built bundle lost the file.
 
+### Fixed
+
+- **The Mac app has an icon.** The asset catalog held only the iOS artwork, so actool
+  compiled no icon for the Mac target and every build up to 0.2.0 showed the generic blank
+  app in the Dock and Finder. `scripts/make-mac-icons.py` derives the ten-image macOS set
+  (rounded tile, shadow, Apple's icon grid) from `icon-1024.png`. The Mac Info.plist also
+  gains `LSApplicationCategoryType` (Utilities; the Mac App Store refuses a submission
+  without one, ITMS-90242) and `NSHumanReadableCopyright`. `release-macos.yml` reads the
+  built app and fails if the icon or either key is missing.
+
 ## [0.2.0] - 2026-11-28
 
 The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`
