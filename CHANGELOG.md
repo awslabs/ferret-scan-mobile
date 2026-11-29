@@ -11,6 +11,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`
+in `ios/project.yml`, which a `vX.Y.Z` tag must match); Android keeps its own
+`versionName`/`versionCode` (SPEC §5). Everything below accumulated since the
+initial import at 0.1.0, which was never tagged. Builds are unsigned and untrusted,
+but the release lanes now verify the shape that signing and store submission will
+require (privacy manifest, Mac icon and category, hardened runtime without
+`get-task-allow`, no stub framework), read back from the built apps.
+
 ### Added
 
 - **Privacy manifest.** `ios/FerretScan/Shared/PrivacyInfo.xcprivacy` ships in the iOS
@@ -25,8 +35,8 @@ and this project adheres to
 
 - **The Mac Release build has the shape notarization requires.** It is built with the
   hardened runtime and without `com.apple.security.get-task-allow` (the debugger-attach
-  entitlement Xcode injects into every build it signs; the 0.2.0 artifact carried it and
-  had no runtime flag, so a Developer ID submission would have been refused). The
+  entitlement Xcode injects into every build it signs; earlier release builds carried it
+  and had no runtime flag, so a Developer ID submission would have been refused). The
   signature is still ad-hoc and untrusted. `release-macos.yml` verifies both on the built
   app and then launches it for ten seconds, because the test suites only run Debug.
 - **No embedded `Mobile.framework` stub.** gomobile builds a static framework, so the
@@ -38,22 +48,12 @@ and this project adheres to
 ### Fixed
 
 - **The Mac app has an icon.** The asset catalog held only the iOS artwork, so actool
-  compiled no icon for the Mac target and every build up to 0.2.0 showed the generic blank
-  app in the Dock and Finder. `scripts/make-mac-icons.py` derives the ten-image macOS set
-  (rounded tile, shadow, Apple's icon grid) from `icon-1024.png`. The Mac Info.plist also
-  gains `LSApplicationCategoryType` (Utilities; the Mac App Store refuses a submission
-  without one, ITMS-90242) and `NSHumanReadableCopyright`. `release-macos.yml` reads the
-  built app and fails if the icon or either key is missing.
-
-## [0.2.0] - 2026-11-28
-
-The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`
-in `ios/project.yml`, which a `vX.Y.Z` tag must match); Android keeps its own
-`versionName`/`versionCode` (SPEC §5). Everything below accumulated since the
-initial import at 0.1.0, which was never tagged. Builds are unsigned and untrusted.
-
-### Fixed
-
+  compiled no icon for the Mac target and every build before this release showed the
+  generic blank app in the Dock and Finder. `scripts/make-mac-icons.py` derives the
+  ten-image macOS set (rounded tile, shadow, Apple's icon grid) from `icon-1024.png`. The
+  Mac Info.plist also gains `LSApplicationCategoryType` (Utilities; the Mac App Store
+  refuses a submission without one, ITMS-90242) and `NSHumanReadableCopyright`.
+  `release-macos.yml` reads the built app and fails if the icon or either key is missing.
 - **The About screen shows the real version.** `MARKETING_VERSION` in `ios/project.yml`
   never reached the apps: xcodegen generates the three Info.plists and writes its literal
   defaults `CFBundleShortVersionString = 1.0` and `CFBundleVersion = 1` unless the project
