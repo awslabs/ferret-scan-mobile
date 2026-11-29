@@ -467,8 +467,9 @@ struct ContentView: View {
                 // "Saved folder", NOT "last time you scanned". This reads the remembered
                 // BOOKMARK, which is only ever a folder — so after a photo scan it claimed
                 // the last scan was a folder, which was simply false. The two are different
-                // facts and only one of them is in this string.
-                Text("Saved folder")
+                // facts and only one of them is in this string. Plural when the restore
+                // loaded several remembered folders (#78); the button below names them.
+                Text(vm.folders.count > 1 ? "Saved folders" : "Saved folder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {
