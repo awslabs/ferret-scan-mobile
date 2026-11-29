@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device.</string>
 	<key>TelemetryDeckAppID</key>
