@@ -160,14 +160,18 @@ struct FerretScanApp: App {
                 localizedSubtitle: nil,
                 icon: UIApplicationShortcutIcon(systemImageName: "chart.line.uptrend.xyaxis")),
         ]
-        let remembered = settings.rememberLastFolder ? settings.resolveBookmarks() : []
-        if !remembered.isEmpty {
+        // Allowed folder places only, the same ones the launch restore re-opens: a place
+        // whose access was lost would make the shortcut open nothing. (`places()` already
+        // reports every folder as not set up while Keep access between launches is off.)
+        let allowedFolders = settings.places(probe: true)
+            .filter { $0.kind.isFolder && $0.status == .allowed }.count
+        if let title = PlacesFlow.rescanShortcutTitle(allowedFolders: allowedFolders) {
             shortcuts.insert(
                 UIApplicationShortcutItem(
                     type: "com.awslabs.ferretscan.scanLastFolder",
-                    // Several folders can be remembered now, so "Last Folder" would
-                    // misname the shortcut; the type string stays for the router.
-                    localizedTitle: remembered.count == 1 ? "Scan Last Folder" : "Scan Saved Folders",
+                    // Several places can be allowed, so "Last Folder" would misname the
+                    // shortcut then; the type string stays for the router.
+                    localizedTitle: title,
                     localizedSubtitle: nil,
                     icon: UIApplicationShortcutIcon(systemImageName: "arrow.clockwise")),
                 at: 0)

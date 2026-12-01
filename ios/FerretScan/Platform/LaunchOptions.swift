@@ -107,6 +107,32 @@ enum LaunchOptions {
     /// on the document list directly (production always auto-opens it).
     static var noAutoDashboard: Bool { debugArgs.contains("-noAutoDashboard") }
 
+    /// -showPlacesSetup presents the first-launch places screen ("Where should Ferret
+    /// Scan look?") even when it was shown before or a UI suite is running: the one way a
+    /// UI test reaches it.
+    static var showPlacesSetup: Bool { debugArgs.contains("-showPlacesSetup") }
+
+    /// This launch must NOT open on the first-launch places screen.
+    ///
+    /// Every UI suite launches through `makeAppUnderTest()`, which sets FERRET_UI_TESTING,
+    /// and each test expects to land somewhere specific: the tab bar, Home's Settings
+    /// button, a seeded results list. A sheet over that would fail them, and because the
+    /// "shown once" flag persists in the simulator's container, WHICH test met it would
+    /// depend on run order. So: never under a UI suite (unless -showPlacesSetup), never in
+    /// the app that hosts the unit tests (XCTestConfigurationFilePath, the same signal
+    /// FerretScanApp uses to skip its notification prompt), never with a hook that targets
+    /// a screen, and -skipPlacesSetup for anything else. DEBUG only, like every hook here.
+    static var suppressPlacesSetup: Bool {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if env["FERRET_UI_TESTING"] == "1" || env["XCTestConfigurationFilePath"] != nil { return true }
+        #endif
+        let args = debugArgs
+        let screenHooks = ["-skipPlacesSetup", "-seedDemo", "-seedLarge", "-seedPhotos", "-demoFolder",
+                           "-openDashboard", "-openInsights", "-openAllFindings", "-openSkipped", "-openFile"]
+        return screenHooks.contains { args.contains($0) }
+    }
+
     /// -groupBy <type|findings> presets the group mode (preview only).
     static var groupBy: String? { value(after: "-groupBy") }
 

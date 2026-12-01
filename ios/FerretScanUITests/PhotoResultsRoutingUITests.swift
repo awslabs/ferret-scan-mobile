@@ -53,9 +53,12 @@ final class PhotoResultsRoutingUITests: XCTestCase {
                        "the tab is still describing the remembered FOLDER after a photo "
                        + "scan. Saw: \(onScreen())")
 
-        // And it must NOT still be offering the remembered folder as if nothing happened.
-        XCTAssertFalse(app.staticTexts["Saved folder"].exists,
-                       "a completed photo scan must replace the saved-folder launcher")
+        // And it must NOT still be offering the remembered places as if nothing happened.
+        // Checked by the launcher's scan button: the "Saved folder" line it used to look
+        // for became the Places card (issue #78), and the button is the launcher's one
+        // control that exists in no other state.
+        XCTAssertFalse(app.buttons["RescanRememberedFolder"].exists,
+                       "a completed photo scan must replace the remembered-places launcher")
 
         // Photo findings must be REVEALABLE from the shared results list. Only the device
         // scan installed a reveal provider, so photos scanned this way could never unmask
@@ -201,8 +204,10 @@ final class PhotoResultsRoutingUITests: XCTestCase {
     /// Scan Options already held "Photos to scan" and "Remember last folder" — two settings
     /// about sources — with no way to change the sources. The only route was Home, which is
     /// the wrong place to look for a permission-shaped thing, and the gap bit hardest for a
-    /// user who had DENIED Photos: the "Open Settings to allow" link lives in the setup sheet.
-    func testSettingsCanReachWhatIsScanned() {
+    /// user who had DENIED Photos: the "Open Settings to allow" link lived in the setup sheet.
+    /// A "What's scanned" row then opened that sheet; since issue #78 the places are listed
+    /// in Settings itself ("Places Ferret Scan can scan"), with the same rows and buttons.
+    func testSettingsListsThePlacesItCanScan() {
         let app = Self.makeAppUnderTest()
         app.launch()
         Thread.sleep(forTimeInterval: 3)
@@ -213,16 +218,20 @@ final class PhotoResultsRoutingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Scan Options"].waitForExistence(timeout: 10),
                       "Settings did not open")
 
-        let row = app.buttons["WhatsScannedRow"]
-        XCTAssertTrue(row.waitForExistence(timeout: 8),
-                      "Settings has no way to change what is scanned")
-        // Tap the row's empty middle, not its label — that gap was a dead zone elsewhere.
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
-
-        // The setup sheet, which is what carries the folder picker and the photo grant.
-        XCTAssertTrue(app.buttons["AddFolder"].waitForExistence(timeout: 10),
-                      "the What's-scanned row did not open the setup sheet. Buttons: "
-                      + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(12))")
+        // The section sits right below Scan Options. Slow swipes: a flick can carry a long
+        // list straight past a section in its middle.
+        let anotherFolder = app.buttons["AddFolder"]
+        let downloads = app.buttons["PlaceAction-downloads"]
+        var swipes = 0
+        while !(anotherFolder.exists && downloads.exists) && swipes < 6 {
+            app.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        // A fresh simulator has allowed nothing, so the Downloads row offers Allow.
+        XCTAssertTrue(downloads.exists,
+                      "Settings lists no Downloads place to allow (after \(swipes) swipes). Buttons: "
+                      + "\(app.buttons.allElementsBoundByIndex.map(\.label).prefix(16))")
+        XCTAssertTrue(anotherFolder.exists, "Settings has no way to choose a folder of its own")
     }
 
     /// A photo row in All Findings → Files must OPEN, like every other row.

@@ -22,7 +22,13 @@ struct HomeView: View {
     /// PhotoScanView: that one is created by (and dies with) that sheet, so a scan
     /// started from Home would have no owner once the sheet closed.
     @StateObject private var photoScanner = PhotoOCRScanner()
-    @State private var showingDeviceSetup = false
+    /// The places screen, and why it was opened: to start a scan (Scan My Device with
+    /// nothing allowed, so it offers Start Scan) or to look at and change the places.
+    @State private var placesSheet: PlacesSheet?
+    private enum PlacesSheet: String, Identifiable {
+        case beforeScan, manage
+        var id: String { rawValue }
+    }
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
@@ -65,6 +71,10 @@ struct HomeView: View {
                     // The dials report on a scan that already happened; a user who has
                     // not scanned yet needs the verb, not the history.
                     deviceScanCard
+                    // What the button covers, and any place that needs fixing first
+                    // (issue #78). BELOW the button and in the flow, so a banner can never
+                    // cover it. With nothing allowed, the card re-offers the places screen.
+                    PlacesOverview(settings: settings, onManage: { placesSheet = .manage })
                     #endif
                     riskCards
                     if !recentLocations.isEmpty { recentSection }
@@ -251,11 +261,9 @@ struct HomeView: View {
                     // rather than by whether one has happened. Nothing to scan ⇒ set up;
                     // otherwise ⇒ scan. Home therefore never shows a dead control.
                     if DeviceScanCoordinator.hasAnySource(settings: settings) {
-                        Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
-                                                              settings: settings,
-                                                              insightsStore: insightsStore) }
+                        startDeviceScan()
                     } else {
-                        showingDeviceSetup = true
+                        placesSheet = .beforeScan
                     }
                 } label: {
                     Label("Scan My Device", systemImage: "shield.lefthalf.filled")
@@ -267,23 +275,10 @@ struct HomeView: View {
                 .accessibilityIdentifier("ScanMyDevice")
             }
 
-            // What the button will actually cover, so "Scan My Device" is not a promise
-            // the platform cannot keep. iOS can never reach the whole filesystem, so
-            // saying which sources are in scope is the honest version of the claim.
-            //
-            // ALWAYS a button, not only when a source is missing. Gating it on
-            // `isMissingASource` left a second dead end: with both Photos and a folder
-            // granted there was no route to setup at all until after a scan had run, so
-            // changing which folder is scanned meant sitting through a full scan first.
-            // The line already names what is covered; making it the way to change that is
-            // the obvious affordance.
-            Button { showingDeviceSetup = true } label: {
-                Text(deviceScanCoverage)
-                    .font(.caption)
-                    .foregroundStyle(isMissingASource ? Color.accentColor : .secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .accessibilityIdentifier("DeviceScanCoverage")
+            // What the button covers is no longer a line here: the Places card right
+            // below names every place it scans (with the photo bound), and its Manage
+            // places is the always-there route to change them, which is what this
+            // line's tap used to be.
 
             if let blocked = deviceScan.blockedMessage {
                 Text(blocked)
@@ -294,19 +289,18 @@ struct HomeView: View {
         }
         .padding()
         .background(Color.ferretCardBackground, in: RoundedRectangle(cornerRadius: 14))
-        .sheet(isPresented: $showingDeviceSetup) {
-            DeviceScanSetupView(settings: settings,
-                                onFolderGranted: { url in
-                                    // Persist immediately: the whole point of setup is
-                                    // that the user never picks this folder again.
-                                    settings.saveBookmark(for: url)
-                                },
-                                onStart: {
-                                    Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
-                                                                          settings: settings,
-                                                                          insightsStore: insightsStore) }
-                                })
+        .sheet(item: $placesSheet) { sheet in
+            // Every grant is kept the moment it is made (PlacesModel), so the screen needs
+            // no callback for that; only "start a scan when done" differs by route.
+            let onStart: (() -> Void)? = sheet == .beforeScan ? startDeviceScan : nil
+            DeviceScanSetupView(settings: settings, onStart: onStart)
         }
+    }
+
+    private func startDeviceScan() {
+        Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
+                                              settings: settings,
+                                              insightsStore: insightsStore) }
     }
 
     /// Progress plus a way out. A determinate bar when the total is known (photos),
@@ -354,7 +348,7 @@ struct HomeView: View {
                 // nothing, because they conclude the app is broken rather than that a
                 // permission is missing.
                 Button {
-                    showingDeviceSetup = true
+                    placesSheet = .manage
                 } label: {
                     Text(caveat)
                         .font(.caption)
@@ -365,17 +359,13 @@ struct HomeView: View {
             }
 
             HStack(spacing: 18) {
-                Button("Scan again") {
-                    Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
-                                                          settings: settings,
-                                                          insightsStore: insightsStore) }
-                }
+                Button("Scan again") { startDeviceScan() }
                 // The finished state previously offered Review + Scan again and NOTHING
                 // else, so there was no way to add a folder or allow Photos short of
                 // force-quitting the app — the setup sheet was only reachable from the
                 // pre-first-scan button. Reported as "no way to click scan my device
                 // unless I completely close the app", which is exactly right.
-                Button("Change what's scanned") { showingDeviceSetup = true }
+                Button("Change what's scanned") { placesSheet = .manage }
                     .accessibilityIdentifier("ChangeWhatsScanned")
             }
             .font(.subheadline)
@@ -407,7 +397,14 @@ struct HomeView: View {
         if vm.filesNotFullyExamined > 0 {
             parts.append("\(pluralized(vm.filesNotFullyExamined, "file")) not fully examined")
         }
-        if vm.listingTruncated {
+        // Places this scan left out (access lost, folder missing), by name: the banner
+        // below has the fix. They also set `listingTruncated`, so the generic "cut short"
+        // line is said only when a real listing cap is what cut it.
+        let skippedPlaces = deviceScan.skippedPlaces.map { PlacesFlow.title(of: $0) }
+        if !skippedPlaces.isEmpty {
+            parts.append("\(PlacesFlow.joined(skippedPlaces)) not scanned")
+        }
+        if vm.listingTruncated && (skippedPlaces.isEmpty || vm.unlistedFiles > 0) {
             parts.append(vm.unlistedFiles > 0
                 ? "\(pluralized(vm.unlistedFiles, "file")) not scanned (folder too large)"
                 : "folder listing cut short")
@@ -438,46 +435,11 @@ struct HomeView: View {
         .padding(.vertical, 4)
     }
 
-    /// Plain-language scope. Deliberately names what is NOT covered when nothing is set
-    /// up, rather than leaving the button to imply the whole device.
-    /// True when at least one source is unavailable, so the coverage line should offer
-    /// setup rather than merely describe the gap.
-    private var isMissingASource: Bool {
-        !PhotoLibraryAccess.current.canScan || settings.resolveBookmarks().isEmpty
-    }
-
-    private var deviceScanCoverage: String {
-        let photos = PhotoLibraryAccess.current.canScan
-        let files = !settings.resolveBookmarks().isEmpty
-
-        // Deliberately NOT the folder's lastPathComponent. iOS names picked containers
-        // things like "File Provider Storage", so the old copy read
-        // "Covers all photos · File Provider Storage" — a system implementation detail
-        // shown to someone who just wanted to know if their phone was clean.
-        //
-        // Each half also says what is MISSING when only one is set up, because a user
-        // who allowed Photos and skipped folders should not read "Covers your photos" as
-        // "covers your device".
-        switch (photos, files) {
-        case (true, true):
-            return "Covers \(photoScope) and your files."
-        case (true, false):
-            return "Covers \(photoScope). Add a folder to include files."
-        case (false, true):
-            return "Covers your files. Allow Photos to include screenshots."
-        case (false, false):
-            return "Nothing set up yet — tap to choose what to scan."
-        }
-    }
-
-    /// "all your photos" vs "your 200 most recent photos" — the bound is part of the
-    /// claim, so a bounded scan never reads as a complete one.
-    private var photoScope: String {
-        let limit = settings.photoScanLimit
-        return limit == PhotoLibraryAccess.scanAllLimit
-            ? "all your photos"
-            : "your \(limit) most recent photos"
-    }
+    // The coverage line that lived here ("Covers your 200 most recent photos and your
+    // files.") moved to the Places card (PlacesOverview), which names each place instead
+    // of saying "your files", and keeps the photo bound as part of the claim
+    // (PlacesFlow.photoScope). It never names a folder by its system name either: the
+    // card uses place names, so "File Provider Storage" and "com~apple~CloudDocs" stay out.
 #endif
 
     // MARK: - Launch pad
