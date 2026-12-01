@@ -266,7 +266,10 @@ Nothing here is signed with a certificate or notarized, so every build is
 untrusted. The macOS build is ad-hoc signed (`CODE_SIGN_IDENTITY "-"`), which
 uses no certificate and vouches for nobody. It is there only so macOS embeds the
 app's entitlements and enforces the App Sandbox; CI fails a release build that
-lacks them. macOS Gatekeeper will still block the app on first launch. Run only
+lacks them. Under the sandbox the Mac app reads only the folders you allow in the
+open panel, plus your Downloads folder once you say yes to macOS's question (turn
+that off in System Settings > Privacy & Security > Files and Folders). macOS
+Gatekeeper will still block the app on first launch. Run only
 builds you made yourself from source you have read, and do not run a build
 someone else hands you.
 

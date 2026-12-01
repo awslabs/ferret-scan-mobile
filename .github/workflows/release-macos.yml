@@ -324,6 +324,19 @@ jobs:
           }
           check com.apple.security.app-sandbox
           check com.apple.security.files.user-selected.read-write
+          # Places (issue #78): Downloads is the one folder the App Sandbox lets the app
+          # ask macOS for, read-only. Without this entitlement the Downloads row's Allow
+          # reads nothing and macOS never asks; without the usage description below,
+          # macOS's Files and Folders question would have no words of the app's own.
+          # Both are read from the BUILT app, like the other checks here.
+          check com.apple.security.files.downloads.read-only
+          DOWNLOADS_USAGE=$(/usr/libexec/PlistBuddy -c 'Print :NSDownloadsFolderUsageDescription' \
+                              "$APP/Contents/Info.plist" 2>/dev/null || echo "")
+          if [ -z "$DOWNLOADS_USAGE" ]; then
+            echo "::error title=Usage description missing::The built FerretScanMac.app has no NSDownloadsFolderUsageDescription, so macOS's Downloads question would carry no explanation. Set it under the FerretScanMac target's info.properties in ios/project.yml."
+            exit 1
+          fi
+          echo "NSDownloadsFolderUsageDescription = $DOWNLOADS_USAGE"
           # The two things notarization will refuse, checked now while the signature
           # is still ad-hoc so the Developer ID lane inherits a build that passes:
           # the hardened runtime must be on (the "runtime" code-signing flag), and
@@ -357,6 +370,8 @@ jobs:
             echo
             echo "Signing: ad-hoc only (no certificate, no team, not notarized). Untrusted."
             echo "App Sandbox entitlement in the built app: **yes** (verified)"
+            echo "Downloads entitlement (files.downloads.read-only): **yes** (verified)"
+            echo "NSDownloadsFolderUsageDescription in Info.plist: **present** (verified)"
             echo "Hardened runtime: **on**; get-task-allow: **absent** (verified; what notarization will check)"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -434,7 +449,7 @@ jobs:
           Scanning happens entirely on your Mac. Files never leave the device.
           TXT
           # Verified on this artifact by the previous step.
-          printf '\nApp Sandbox: enforced. This build carries the App Sandbox entitlement\n(verified in CI), so it can only read folders you pick.\n' >> "$OUT/README.txt"
+          printf '\nApp Sandbox: enforced. This build carries the App Sandbox entitlement\n(verified in CI), so it can only read folders you pick, and your Downloads\nfolder once you allow it when macOS asks.\n' >> "$OUT/README.txt"
           ls -lh "$OUT"
           # Heredoc, not printf: the summary is markdown containing backticks, and a
           # quoted heredoc passes them through verbatim with no shell quoting games.

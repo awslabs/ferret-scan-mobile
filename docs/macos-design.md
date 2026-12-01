@@ -38,7 +38,7 @@ new enters the capability surface.
 |---|---|---|
 | UI technology | **Native SwiftUI on AppKit.** Not Catalyst, not "Designed for iPad". | Catalyst inherits exactly the code that must be replaced (`UIPasteboard.localOnly` silently unavailable, `fullScreenCover`, scenePhase covers, `UIActivityViewController` workarounds) — iPhone idioms with Mac bugs. Designed-for-iPad can't express `NSOpenPanel`/powerbox, `NSWindow.sharingType`, or a Settings scene — the exact places this app's privacy contract lives. The reusable surface is SwiftUI + pure Swift, so Catalyst's only advantage (UI reuse) is worth the least here. |
 | Deployment floor | **macOS 14.0** (app + widget targets and `-macosversion` agree). AI second opinion gated `#available(macOS 26)` at runtime — same-binary-everywhere, like iOS. | 14 gives desktop widgets, modern SwiftUI `Table`/`Settings`/`Commands`; 13-only users lose desktop widgets, which would fork the widget story. Intel Macs run the app; they report `deviceNotEligible` for AI (Apple Intelligence is Apple-silicon-only). |
-| Sandbox | **App Sandbox on, in every channel.** | The powerbox (NSOpenPanel/NSSavePanel) grants exactly the folder the user picks with **no TCC prompt** — the OS-enforced version of the app's "no standing access" pitch. Bonus: a build without `com.apple.security.network.client` makes §7.1 *structurally* enforced (see §6). |
+| Sandbox | **App Sandbox on, in every channel.** No temporary-exception entitlements. | The powerbox (NSOpenPanel/NSSavePanel) grants exactly the folder the user picks, with no permission prompt — the OS-enforced version of the app's "only what you chose" pitch. **One standing grant, read-only: Downloads** (Places, issue #78). The sandbox has an entitlement for it (`com.apple.security.files.downloads.read-only`) and none for Desktop or Documents, so Downloads is the one place macOS itself asks about: the app reads `~/Downloads` only after the user clicks Allow on its Places row, that read shows macOS's Files and Folders prompt (`NSDownloadsFolderUsageDescription`), and what the user approves is standing read-only access they can turn off in System Settings > Privacy & Security > Files and Folders, which the app then reports as "access lost". Desktop, Documents, iCloud Drive and every other folder stay panel-granted. Bonus: a build without `com.apple.security.network.client` makes §7.1 *structurally* enforced (see §6). |
 | Distribution | **Developer ID + Hardened Runtime + notarization first**; Mac App Store optional later. | Matches the repo's GitHub/awslabs release posture. Go is pure AOT — no Hardened Runtime exceptions needed; the gomobile framework signs with the app. |
 | App Group ID | **Decide in P0, before any widget snapshot is written**: `TEAMID.com.awslabs.ferretscan` for Developer ID (the `group.` prefix triggers user consent prompts / needs profile authorization outside MAS). | Changing the ID later strands widget data. The iOS ad-hoc-signing App Group trick is simulator-only; macOS needs real team signing — CI needs an identity. |
 | Repo layout | Third target in **this repo**: `macos/FerretScanMac/` beside `ios/`, sharing reorganized `Core/` + `SharedUI/` source groups (xcodegen globs, **no SPM package** — groups keep the refactor move-only; the repo already proves the pattern with `Shared/`). | ~60% of the app Swift is platform-neutral and carries the load-bearing invariants; duplicating it would guarantee drift. Ownership note: SPEC §5 needs an owner decision for the three-way parity ledger (this workspace's standing rule is iOS-only; Android is owned elsewhere). |
@@ -200,9 +200,9 @@ verbatim; only entry points change:
   standard ⌘F search,
   ⌘, Settings. (Deliberately not ⇧⌘P for photos — that's Page Setup.)
 - **Dock menu** (`applicationDockMenu`): Scan a Folder / Scan Photos /
-  Dashboard / Insights, with **Scan Last Folder pinned at slot 0 only when
-  `rememberLastFolder` is on AND the bookmark resolves** (exact iOS Quick
-  Action semantics).
+  Dashboard / Insights, with **Scan My Mac pinned at slot 0 only when
+  `rememberLastFolder` is on AND a place is stored** (the iOS Quick Action
+  rule, applied to Places; it scans every place, issue #78).
 - **App Intents**: the same five intents exposed to Spotlight/Shortcuts —
   the forward-looking Quick Actions replacement.
 
@@ -238,11 +238,24 @@ reminder is enabled (it defaults on, matching iOS).
 **Privacy cover:** deliberately **not ported** — see §5.
 
 **§2.1 Folder & file access.** `NSOpenPanel(canChooseDirectories: true)` under
-the sandbox is the powerbox: user selection grants access with no TCC prompt,
-OS-enforcing the no-standing-access story (worth a line in the Mac privacy
-copy). Remember-last-folder: same opt-in / default-off / `forgetBookmark` /
-stale-re-save semantics with `.withSecurityScope` bookmarks +
-`com.apple.security.files.bookmarks.app-scope`. **Drag-and-drop is a second
+the sandbox is the powerbox: user selection grants access to exactly that
+folder, with no permission prompt. **Places (issue #78, built):** Settings ▸
+Places lists Downloads, Desktop, Documents and iCloud Drive, then every other
+folder the user allowed, each with its status (allowed, not set up, access
+lost, folder missing) and one button. Desktop, Documents, iCloud Drive and
+other folders are allowed in the panel opened at that folder with a single
+**Allow** button (clicking it with nothing selected grants the folder shown;
+`MacFolderPicker.allow`) and kept as `.withSecurityScope` bookmarks +
+`com.apple.security.files.bookmarks.app-scope`, with the `forgetBookmark` /
+stale-re-save semantics of "Remember folders" (on by default). **Downloads is
+the one standing grant**: read-only, through
+`com.apple.security.files.downloads.read-only`; its Allow reads `~/Downloads`
+once, which shows macOS's Files and Folders prompt, and the answer lives in
+System Settings > Privacy & Security > Files and Folders, where the user can
+turn it off (the row then says so and offers Open System Settings). Launch
+restores every allowed place, not only the most recent one, and **Scan My
+Mac** lists and scans all of them in one pass; a place it could not read is
+named and the result reads as partial. **Drag-and-drop is a second
 door into the same flow**: a folder dropped on the window
 (`.dropDestination(for: URL.self)`) or Dock icon (`application(_:open:)`)
 routes into the existing `selectFolder()` path. Note (judge-verified nuance):
@@ -521,10 +534,17 @@ same SPEC edit.
 ## 6. Distribution & entitlements
 
 App Sandbox in both channels. Entitlements: `com.apple.security.app-sandbox`,
-`files.user-selected.read-only` (read suffices — scans never modify; exports
-go through `NSSavePanel`, which grants its own per-file write),
-`files.bookmarks.app-scope` (remember-folder), `application-groups` (widget),
-and `com.apple.security.network.client` **only in the telemetry-enabled
+`files.user-selected.read-write` (scans never modify files; the report export's
+`NSSavePanel` needs a writable destination, which read-only does not grant),
+`files.bookmarks.app-scope` (the panel-granted places, kept across launches),
+`files.downloads.read-only` (Downloads, issue #78: **standing read-only access
+the user approved** in macOS's Files and Folders prompt and can turn off in
+System Settings > Privacy & Security > Files and Folders; the app reads the
+folder only after its Places row's Allow, and reports a turned-off grant as
+"access lost". Desktop and Documents have no sandbox entitlement and stay
+panel-granted, and no temporary-exception entitlement is used),
+`application-groups` (widget, when it ships), and
+`com.apple.security.network.client` **only in the telemetry-enabled
 release lane** — a dormant-telemetry build ships without it, making §7.1
 ("never send anything off-device") **OS-enforced**, strictly stronger than
 iOS. Primary channel: Developer ID + Hardened Runtime + notarization (Go is
