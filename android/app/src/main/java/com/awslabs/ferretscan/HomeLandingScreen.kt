@@ -225,6 +225,12 @@ fun HomeLandingScreen(
     onScanDevice: () -> Unit,
     onCancelScan: () -> Unit,
     onScanPhotos: (() -> Unit)?,   // null until Android photo/OCR ships (backlog #14)
+    // What the device scan is doing right now, when there is something more specific to say
+    // than "Scanning…" (the photo pass is minutes long and reports its own count).
+    scanProgressLabel: String? = null,
+    // The card's action when the plan has no source yet. Defaults to the folder picker; the
+    // Activity passes the photo-permission request, which is the one-step setup.
+    onSetUpDevice: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onOpenScanDetail: (ScanRecord) -> Unit,
     onOpenInsights: () -> Unit,
@@ -271,9 +277,10 @@ fun HomeLandingScreen(
             DeviceScanCard(
                 plan = deviceScanPlan,
                 isScanning = isScanning,
+                progressLabel = scanProgressLabel,
                 onScan = onScanDevice,
                 onCancel = onCancelScan,
-                onSetUp = onScanFolder,
+                onSetUp = onSetUpDevice ?: onScanFolder,
             )
 
             // 2. Risk cards (or the never-scanned empty state).
@@ -558,6 +565,7 @@ private fun EmptyRiskCard() {
 private fun DeviceScanCard(
     plan: DeviceScanPlan,
     isScanning: Boolean,
+    progressLabel: String?,
     onScan: () -> Unit,
     onCancel: () -> Unit,
     onSetUp: () -> Unit,
@@ -590,7 +598,7 @@ private fun DeviceScanCard(
                 // Progress belongs on the card that started it, and it keeps its own stop —
                 // a long scan with no way out is what makes people force-quit.
                 Text(
-                    "Scanning…",
+                    progressLabel ?: "Scanning…",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -633,8 +641,9 @@ private fun DeviceScanCard(
                 }
                 if (!plan.hasAnySource) {
                     Text(
-                        "Ferret Scan has nothing it can read yet. Pick a folder, or turn on " +
-                            "All-files access to cover Downloads, Camera and Pictures.",
+                        "Ferret Scan has nothing it can read yet. Allow photo access to scan " +
+                            "your photos, pick a folder, or turn on All-files access to cover " +
+                            "Downloads, Camera and Pictures.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

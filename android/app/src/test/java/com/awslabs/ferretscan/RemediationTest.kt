@@ -299,11 +299,14 @@ class RemediationTest {
             fn.contains("_checks.value.checks.filter { settings.value.isEnabled(it) }"),
         )
         assertFalse("must not use the engine shorthand", fn.contains("activeChecks()"))
-        // Both record paths must stamp it, or their records silently opt out of comparison.
-        assertEquals(
-            "both the folder and photo record paths must stamp a coverage key", 2,
-            Regex("""coverageKey = coverageKeyForScan\(\)""").findAll(vm).count(),
-        )
+        // Every record path must stamp it, or its records silently opt out of comparison.
+        // Counted against the record calls rather than a fixed number, so adding a record path
+        // (the device scan's photo pass was the third) cannot pass without its stamp.
+        val records = Regex("""insights\.recordScan\(""").findAll(vm).count()
+        val stamped = Regex("""coverageKey = coverageKeyForScan\(\)""").findAll(vm).count() +
+            // recordDeviceScan computes the key once for its per-location loop.
+            Regex("""coverageKey = coverage,""").findAll(vm).count()
+        assertEquals("every record path must stamp a coverage key", records, stamped)
     }
 
     @Test
