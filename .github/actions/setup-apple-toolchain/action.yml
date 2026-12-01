@@ -76,7 +76,14 @@ runs:
         set -euo pipefail
         DEST="$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION"
         ZIP="$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION.zip"
-        curl -fsSL --retry 3 -o "$ZIP" \
+        # --retry on its own only retries connection errors and 408/429/5xx.
+        # GitHub's release CDN answers with non-standard codes under load: the
+        # v0.2.0 iOS release lane's first attempt died here in 232 ms on
+        # "curl: (56) The requested URL returned error: 618", with no retry, and
+        # the whole tests job failed before a single test ran. Retry every error,
+        # with a fixed pause between tries (5 tries, at most ~25 s of waiting).
+        # The sha256 check below still decides whether the download is accepted.
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$ZIP" \
           "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
         echo "$XCODEGEN_SHA256  $ZIP" | shasum -a 256 -c -
         mkdir -p "$DEST"
