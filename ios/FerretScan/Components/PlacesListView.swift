@@ -62,7 +62,7 @@ final class PlacesModel: ObservableObject {
 
     init(settings: ScanSettings) {
         self.settings = settings
-        self.photos = Self.currentPhotos()
+        self.photos = PlacesModel.currentPhotos()
         self.places = settings.places(probe: true)
     }
 
@@ -97,7 +97,7 @@ final class PlacesModel: ObservableObject {
     /// Re-read every status. Probing reads each granted folder's top level once, which is
     /// the only way to tell "allowed" from "access lost" (PlaceStatusEngine).
     func refresh() {
-        let currentPhotos = Self.currentPhotos()
+        let currentPhotos = PlacesModel.currentPhotos()
         if currentPhotos != photos { photos = currentPhotos }
         let currentPlaces = settings.places(probe: true)
         if currentPlaces != places { places = currentPlaces }
@@ -400,7 +400,18 @@ private struct PlaceRow<Action: View>: View {
     let status: String?
     let tone: PlaceTone
     let statusID: String
-    @ViewBuilder let action: () -> Action
+    let action: () -> Action
+
+    init(icon: String, title: String, detail: String, status: String?, tone: PlaceTone,
+         statusID: String, @ViewBuilder action: @escaping () -> Action) {
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.tone = tone
+        self.statusID = statusID
+        self.action = action
+    }
 
     var body: some View {
         HStack(spacing: 12) {

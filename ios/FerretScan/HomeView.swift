@@ -292,8 +292,11 @@ struct HomeView: View {
         .sheet(item: $placesSheet) { sheet in
             // Every grant is kept the moment it is made (PlacesModel), so the screen needs
             // no callback for that; only "start a scan when done" differs by route.
-            let onStart: (() -> Void)? = sheet == .beforeScan ? startDeviceScan : nil
-            DeviceScanSetupView(settings: settings, onStart: onStart)
+            if sheet == .beforeScan {
+                DeviceScanSetupView(settings: settings, onStart: { startDeviceScan() })
+            } else {
+                DeviceScanSetupView(settings: settings)
+            }
         }
     }
 
