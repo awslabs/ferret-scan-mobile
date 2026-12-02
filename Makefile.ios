@@ -69,14 +69,28 @@ run: app open
 	xcrun simctl launch booted $(BUNDLE_ID)
 	@echo "==> Launched Ferret Scan in the $(SIMULATOR) Simulator."
 
-# Open the Simulator app window so you can see/tap the UI.
-# By path, not `open -a Simulator`: Simulator.app lives inside Xcode
-# (Xcode.app/Contents/Developer/Applications), and Launch Services does not know
-# it by name until Xcode has opened it once, so the by-name form fails on a fresh
-# Xcode install with "Unable to find application named 'Simulator'" even though
-# xcodebuild and simctl work. xcode-select -p is the Xcode the build just used.
+# Open the device window so you can see/tap the UI, by path under the Xcode the
+# build just used.
+#
+# Not `open -a Simulator`: Xcode 27 ships no Simulator.app (Device Hub replaced
+# it, and Xcode's bundled apps moved from Contents/Developer/Applications to
+# Contents/Applications), so the by-name form fails with "Unable to find
+# application named 'Simulator'" even though xcodebuild and simctl work. Xcode 7
+# to 26 keep Simulator.app in the developer directory. Reports of the Xcode 27
+# layout differ on the folder and on whether the name has a space, so every
+# known location is tried, oldest first. A miss is not fatal: the device boots
+# and the app launches without a window, and the message says how to find it.
 open:
-	open "$$(xcode-select -p)/Applications/Simulator.app"
+	@dev="$$(xcode-select -p)"; \
+	for app in "$$dev/Applications/Simulator.app" \
+	           "$$dev/../Applications/DeviceHub.app" \
+	           "$$dev/../Applications/Device Hub.app" \
+	           "$$dev/Applications/DeviceHub.app" \
+	           "$$dev/Applications/Device Hub.app"; do \
+	  if [ -d "$$app" ]; then open "$$app"; exit 0; fi; \
+	done; \
+	echo "==> No Simulator.app or Device Hub under $$dev; the device runs without a window."; \
+	echo "    Find it: find \"$$dev/..\" -maxdepth 3 \\( -iname '*hub*.app' -o -iname 'Simulator.app' \\)"
 
 clean:
 	rm -rf $(FRAMEWORK) ios/DerivedData ios/FerretScan.xcodeproj
