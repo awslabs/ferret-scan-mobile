@@ -130,11 +130,9 @@ enum PlacesFlow {
         }
     }
 
-    /// PlaceKind.onMyDevice.detail lowercases the device word ("this iphone"); Apple writes
-    /// it "iPhone". Said here until the model's copy is fixed.
-    static var onMyDeviceDetail: String {
-        "Files stored only on this \(PlaceKind.deviceWord)"
-    }
+    /// The model's own line for On My iPhone ("Files stored only on this iPhone"), kept as
+    /// a name because the tests pin that the device word is written as Apple writes it.
+    static var onMyDeviceDetail: String { PlaceKind.onMyDevice.detail }
 
     /// The single button a folder row offers: Allow when it was never set up, Allow again
     /// when the grant stopped working, none when it works.
