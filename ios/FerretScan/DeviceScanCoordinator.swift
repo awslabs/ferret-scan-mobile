@@ -193,7 +193,14 @@ final class DeviceScanCoordinator: ObservableObject {
         // (developer.apple.com/documentation/uikit/providing-access-to-directories).
         // `resolveBookmarks()` first: it refreshes stale bookmarks, which the probe then
         // reads.
+        // The app's own folder first: covered without any grant, so a device scan always
+        // has at least one folder source. `resolveBookmarks()` stays user-grants-only
+        // (the quick action and macOS restore mean "folders the user allowed").
+        #if os(iOS)
+        let roots = [ScanSettings.appFolderURL] + settings.resolveBookmarks()
+        #else
         let roots = settings.resolveBookmarks()
+        #endif
         let places = settings.places(probe: true)
         // A place that needs attention is left out of the walk and reported instead
         // (`recordSkipped`, below), and Home's banner offers Allow again.

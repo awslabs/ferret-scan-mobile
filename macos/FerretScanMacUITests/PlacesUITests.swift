@@ -44,6 +44,9 @@ final class PlacesUITests: XCTestCase {
 
     func testSettingsHasAPlacesTabWithEveryOfferedPlace() {
         let app = Self.makeAppUnderTest()
+        // Pin iCloud as available: a signed-out machine otherwise (correctly) drops the
+        // iCloud Drive row, and this test asserts the full offered list.
+        app.launchArguments = ["-icloudAvailable", "1"]
         app.launch()
         app.activate()
 

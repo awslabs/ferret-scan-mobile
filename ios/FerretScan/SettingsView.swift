@@ -124,7 +124,10 @@ struct SettingsView: View {
                 Section {
                     PlacesListView(model: places)
                 } header: {
-                    Text("Places Ferret Scan can scan")
+                    // "Scanning N places" lives here now, not on Home: the rows below
+                    // are the N, each with its status.
+                    Text(PlacesFlow.cardTitle(allowedCount: places.allowedCount))
+                        .accessibilityIdentifier("PlacesCardTitle")
                 } footer: {
                     PlacesFootnote(model: places)
                 }

@@ -20,7 +20,6 @@ struct ContentView: View {
     @State private var showingPhotoScan = false
     @State private var showingSettings = false
     /// The places screen, opened from the Places card's Manage places in the launcher.
-    @State private var showingManagePlaces = false
     @State private var deltaBanner: String?
     @State private var exportItems: [Any]?
     /// Drives the PDF / CSV / Both format chooser before an export share sheet
@@ -474,7 +473,7 @@ struct ContentView: View {
             // the card lists as folders.
             if vm.hasFolder && !vm.documents.isEmpty {
                 Divider().padding(.vertical, 2)
-                PlacesOverview(settings: settings, onManage: { showingManagePlaces = true })
+                PlacesOverview(settings: settings)
                 Button {
                     runContentScan()
                 } label: {
@@ -495,12 +494,6 @@ struct ContentView: View {
         }
         .padding(.horizontal, 28)
         .padding(.top, 36)
-        // On the launcher, not on the NavigationStack: that host already carries five
-        // sheets, and another one competing for its presentation slot is the failure
-        // the share-sheet note above describes.
-        .sheet(isPresented: $showingManagePlaces) {
-            DeviceScanSetupView(settings: settings)
-        }
     }
 #endif
 

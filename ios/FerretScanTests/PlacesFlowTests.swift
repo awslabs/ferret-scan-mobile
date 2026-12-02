@@ -30,6 +30,19 @@ final class PlacesFlowTests: XCTestCase {
                          addedAt: status == .notSetUp ? nil : Date(timeIntervalSince1970: 1_000))
     }
 
+    // MARK: - The app's own folder
+
+    func testTheAppsOwnFolderRowOffersNothingToDoAndRaisesNoBanner() {
+        let own = place(.appFolder, .allowed)
+        XCTAssertFalse(PlacesFlow.canRemove(own), "no grant to remove")
+        XCTAssertNil(PlacesFlow.attentionMessage(for: place(.appFolder, .accessLost)),
+                     "no Allow again could fix the app's own container")
+        let steps = PlacesFlow.allowEverythingSteps(photos: nil,
+                                                    places: [place(.appFolder, .accessLost)],
+                                                    canKeepFolders: true)
+        XCTAssertTrue(steps.isEmpty, "Allow everything never walks the app's own folder")
+    }
+
     // MARK: - First launch
 
     func testTheFirstLaunchScreenIsOfferedOnceAndNeverOverAScreenTheLaunchAskedFor() {

@@ -31,9 +31,13 @@ final class PlacesTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         suite = "places-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
+        // The suite must not depend on whether the host is signed into iCloud; tests
+        // that pin the signed-out behavior pass iCloudAvailable explicitly.
+        PlaceAvailability.overrideForTesting = true
     }
 
     override func tearDownWithError() throws {
+        PlaceAvailability.overrideForTesting = nil
         for url in lockedFolders { unlock(url) }
         lockedFolders = []
         defaults.removePersistentDomain(forName: suite)
@@ -73,14 +77,80 @@ final class PlacesTests: XCTestCase {
         let settings = ScanSettings(defaults: defaults)
         let places = settings.places()
         let offeredFolders = PlaceKind.offered.filter { $0.isFolder }
-        XCTAssertEqual(places.map { $0.kind }, offeredFolders, "one row per offered folder kind, in order")
-        XCTAssertTrue(places.allSatisfy { $0.status == .notSetUp && $0.url == nil })
+        #if os(iOS)
+        let expected = offeredFolders + [.appFolder]
+        #else
+        let expected = offeredFolders
+        #endif
+        XCTAssertEqual(places.map { $0.kind }, expected,
+                       "one row per offered folder kind, in order"
+                       + " (iOS appends the app's own, grant-free folder)")
+        let offered = places.filter { $0.kind != .appFolder }
+        XCTAssertTrue(offered.allSatisfy { $0.status == .notSetUp && $0.url == nil })
         XCTAssertFalse(places.contains { $0.kind == .photos }, "Photos is not a folder grant")
-        for place in places {
+        for place in offered {
             XCTAssertEqual(place.name, place.kind.title)
             XCTAssertEqual(place.id, place.kind.rawValue)
         }
     }
+
+    #if os(iOS)
+    func testTheAppsOwnFolderIsAlwaysCoveredWithoutAGrant() throws {
+        let settings = ScanSettings(defaults: defaults)
+        let own = try XCTUnwrap(row(.appFolder, in: settings))
+        XCTAssertEqual(own.status, .allowed, "no permission to ask for")
+        XCTAssertTrue(samePath(own.url, ScanSettings.appFolderURL))
+        XCTAssertNil(own.addedAt, "synthesized, not recorded")
+        XCTAssertFalse(PlacesFlow.canRemove(own), "there is no grant to remove")
+        XCTAssertNil(PlacesFlow.actionTitle(for: own.status), "nothing to allow")
+        // Even with remembering off: the app folder is not a remembered grant.
+        settings.rememberLastFolder = false
+        XCTAssertEqual(row(.appFolder, in: settings)?.status, .allowed)
+    }
+    #endif
+
+    func testICloudDriveIsNotOfferedWhileSignedOutButAGrantStaysListed() throws {
+        let settings = ScanSettings(defaults: defaults)
+        XCTAssertFalse(settings.places(iCloudAvailable: false).contains { $0.kind == .iCloudDrive },
+                       "no row for a place that cannot exist on this device")
+        XCTAssertTrue(settings.places(iCloudAvailable: true).contains { $0.kind == .iCloudDrive })
+
+        // Grant it, then "sign out": the row must stay, reporting honestly (sign-out
+        // turns it into folder missing / access lost), not silently vanish with its
+        // grant. An iCloudDrive record can only come from the real iCloud root, so the
+        // test writes the record the way ScanSettings stores it.
+        let cloud = try folder("Cloud")
+        let data = try XCTUnwrap(PlaceGrantResolver.bookmarkData(for: cloud))
+        let record = PlaceRecord(kind: .iCloudDrive, grant: .bookmark(data),
+                                 name: "iCloud Drive", addedAt: Date())
+        defaults.set(try JSONEncoder().encode([record]), forKey: "scanPlaces")
+        let kept = settings.places(iCloudAvailable: false)
+        let cloudRow = try XCTUnwrap(kept.first { $0.kind == .iCloudDrive },
+                                     "an existing grant is always listed")
+        XCTAssertEqual(cloudRow.status, .allowed)
+    }
+
+    func testTheLocalProviderRootIsRecordedAsOnMyDeviceWhateverRowWasTapped() throws {
+        let providerRoot = try folder(PlacesFlow.fileProviderRootName)
+        XCTAssertEqual(PlaceKind.infer(from: providerRoot, intended: .downloads), .onMyDevice,
+                       "Allow Downloads, Open on the local root: that folder IS On My iPhone, "
+                       + "not a custom place named 'File Provider Storage'")
+        XCTAssertEqual(PlaceKind.infer(from: providerRoot, intended: nil), .onMyDevice)
+        XCTAssertEqual(PlaceKind.infer(from: providerRoot, intended: .iCloudDrive), .onMyDevice)
+    }
+
+    #if os(iOS)
+    func testDownloadsOffersNoStartingHintWhileICloudIsSignedOut() {
+        // iOS only: the Mac's Downloads is a local folder macOS itself asks about, so
+        // its hint does not depend on iCloud.
+        PlaceAvailability.overrideForTesting = false
+        XCTAssertNil(PlaceKind.downloads.startingURL,
+                     "a hint the picker cannot honor opens the picker somewhere else "
+                     + "with Open enabled; no hint beats a wrong hint")
+        PlaceAvailability.overrideForTesting = true
+        XCTAssertEqual(PlaceKind.downloads.startingURL?.lastPathComponent, "Downloads")
+    }
+    #endif
 
     func testAGrantedFolderIsAllowedAndKeepsTheRowItWasGrantedFor() throws {
         let settings = ScanSettings(defaults: defaults)
@@ -252,7 +322,9 @@ final class PlacesTests: XCTestCase {
         let settings = ScanSettings(defaults: defaults)
         settings.saveBookmark(for: try folder("Downloads"), kind: .downloads)
         settings.rememberLastFolder = false
-        XCTAssertTrue(settings.places().allSatisfy { $0.status == .notSetUp })
+        XCTAssertTrue(settings.places().allSatisfy { $0.status == .notSetUp || $0.kind == .appFolder },
+                      "every REMEMBERED folder reads as not set up; the app's own folder "
+                      + "is not a remembered grant and stays covered")
         XCTAssertEqual(settings.resolveBookmarks(), [])
         settings.rememberLastFolder = true
         XCTAssertEqual(row(.downloads, in: settings)?.status, .allowed, "the grants were kept, only hidden")
