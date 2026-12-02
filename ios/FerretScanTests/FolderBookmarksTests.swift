@@ -112,9 +112,12 @@ final class FolderBookmarksTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: ScanSettings.Keys.folderBookmarks))
     }
 
-    /// A folder that no longer exists can never be opened again; it is dropped rather
-    /// than kept forever, and the folders beside it are unaffected.
-    func testDeadBookmarkIsDroppedAndNeighborsSurvive() throws {
+    /// A folder that no longer exists is never handed to the scanner, and the folders
+    /// beside it are unaffected. The grant itself is KEPT, named, so the places list
+    /// can say "folder missing" and offer Allow again (PlacesTests); it used to be
+    /// dropped silently, which made a vanished folder indistinguishable from one the
+    /// user never granted.
+    func testDeadBookmarkIsSkippedByTheScanRootsAndKeptAsAPlace() throws {
         let settings = ScanSettings(defaults: defaults)
         let gone = try folder("Gone")
         settings.saveBookmark(for: try folder("A"))
@@ -122,7 +125,9 @@ final class FolderBookmarksTests: XCTestCase {
         settings.saveBookmark(for: try folder("C"))
         try FileManager.default.removeItem(at: gone)
         XCTAssertEqual(names(settings.resolveBookmarks()), ["A", "C"])
-        XCTAssertEqual(names(settings.resolveBookmarks()), ["A", "C"], "and it stays dropped")
+        XCTAssertEqual(names(settings.resolveBookmarks()), ["A", "C"], "and it stays out of the roots")
+        let missing = settings.places().filter { $0.status == .folderMissing }
+        XCTAssertEqual(missing.map(\.name), ["Gone"], "but the list still names it")
     }
 
     func testRememberOffHidesTheFoldersWithoutScanningThem() throws {

@@ -152,8 +152,11 @@ final class ScanSettings: ObservableObject {
         /// Legacy single bookmark (one `Data`). Read once and migrated into
         /// `folderBookmarks`; never written again.
         static let folderBookmark = "lastFolderBookmark"
-        /// The granted folders, oldest first, as an array of bookmark `Data`.
+        /// Legacy list of bookmark `Data`, oldest first. Read once and migrated into
+        /// `scanPlaces`; never written again.
         static let folderBookmarks = "folderBookmarks"
+        /// The remembered places: JSON-encoded `[PlaceRecord]` (Places.swift).
+        static let scanPlaces = "scanPlaces"
         static let showDockBadge = "showDockBadge"
     }
 
@@ -250,120 +253,121 @@ final class ScanSettings: ObservableObject {
     func enableAll() { disabledChecks.removeAll() }
     func disableAll() { disabledChecks = Set(allChecks) }
 
-    // MARK: - Folder bookmarks (remembered folders)
+    // MARK: - Places (remembered folder grants)
     //
-    // The app used to keep ONE bookmark (`lastFolderBookmark`): picking a second folder
-    // silently replaced the first, and "Scan My Device" covered whichever folder was
-    // picked last. iOS gives an app no way to discover Downloads, iCloud Drive or
-    // anything else outside its container (issue #78), so the only way to cover more
-    // of the device is to let the user grant several folders, once each, and keep
-    // every grant. They are stored oldest first; the LAST entry is the most recently
-    // granted or re-granted folder, which is what the single-folder callers
-    // (`resolveBookmark()`, the macOS restore) still mean by "the folder".
+    // Each folder the user allows is kept as a PlaceRecord (Places.swift): which place
+    // it is (Downloads, iCloud Drive, On My iPhone, Desktop, Documents, or another
+    // folder), the grant (a security-scoped bookmark, or on macOS the entitled Downloads
+    // path), and the folder's name at grant time. iOS gives an app no way to discover
+    // these folders itself (issue #78), so the user allows each one once and every grant
+    // is kept; a grant that stops working is KEPT too, named, so the list can say
+    // "access lost" or "folder missing" and offer Allow again, instead of the folder
+    // silently vanishing from Scan My Device. Records are stored oldest first; the LAST
+    // one is the most recently granted or re-granted folder, which is what the
+    // single-folder callers (`resolveBookmark()`, the macOS restore) mean by "the folder".
 
-    /// PLATFORM FORK (the only one in this file): iOS bookmarks are implicitly
-    /// security-scoped, so `.minimalBookmark` suffices; the macOS App Sandbox
-    /// requires the bookmark to be CREATED with `.withSecurityScope` — and
-    /// RESOLVED with it below — or the remembered folder grants no access
-    /// across launches (docs/macos-design.md §2.2).
-    private static func bookmarkData(for url: URL) -> Data? {
-        #if os(macOS)
-        let options: URL.BookmarkCreationOptions = [.withSecurityScope]
-        #else
-        let options: URL.BookmarkCreationOptions = [.minimalBookmark]
-        #endif
-        return try? url.bookmarkData(options: options,
-                                     includingResourceValuesForKeys: nil,
-                                     relativeTo: nil)
-    }
-
-    private static func resolve(_ data: Data, isStale: inout Bool) -> URL? {
-        #if os(macOS)
-        let options: URL.BookmarkResolutionOptions = [.withSecurityScope]
-        #else
-        let options: URL.BookmarkResolutionOptions = []
-        #endif
-        return try? URL(resolvingBookmarkData: data, options: options,
-                        relativeTo: nil, bookmarkDataIsStale: &isStale)
-    }
-
-    /// The stored bookmarks, oldest first. Reads the legacy single key once and
-    /// migrates it, so a user who had one remembered folder keeps it.
-    private var folderBookmarks: [Data] {
-        get {
-            if let list = defaults.array(forKey: Keys.folderBookmarks) as? [Data] { return list }
-            if let legacy = defaults.data(forKey: Keys.folderBookmark) {
-                defaults.set([legacy], forKey: Keys.folderBookmarks)
-                defaults.removeObject(forKey: Keys.folderBookmark)
-                return [legacy]
-            }
-            return []
+    /// Every stored grant, oldest first. Reads and migrates the two older layouts once:
+    /// the single `lastFolderBookmark` and the `folderBookmarks` list of bookmark
+    /// `Data`. Neither carried a name or a kind, so a migrated grant whose bookmark no
+    /// longer resolves is dropped (there is nothing to show for it); from here on a
+    /// dead grant is kept with its name.
+    var placeRecords: [PlaceRecord] {
+        if let data = defaults.data(forKey: Keys.scanPlaces),
+           let records = try? JSONDecoder().decode([PlaceRecord].self, from: data) {
+            return records
         }
-        set {
-            if newValue.isEmpty {
-                defaults.removeObject(forKey: Keys.folderBookmarks)
-            } else {
-                defaults.set(newValue, forKey: Keys.folderBookmarks)
-            }
-            defaults.removeObject(forKey: Keys.folderBookmark)
+        var legacy = defaults.array(forKey: Keys.folderBookmarks) as? [Data] ?? []
+        if legacy.isEmpty, let single = defaults.data(forKey: Keys.folderBookmark) {
+            legacy = [single]
         }
-    }
-
-    /// Two URLs name the same folder when their standardized paths match. Bookmark
-    /// `Data` cannot be compared: two bookmarks for one folder differ byte for byte.
-    private static func sameFolder(_ a: URL, _ b: URL) -> Bool {
-        a.standardizedFileURL.path == b.standardizedFileURL.path
-    }
-
-    /// Remember `url`: persist a security-scoped bookmark so the folder can be
-    /// re-opened on the next launch. ADDS to the remembered folders; a folder that is
-    /// already remembered is moved to the end (most recent) rather than duplicated.
-    /// Only called when `rememberLastFolder` is on.
-    func saveBookmark(for url: URL) {
-        guard let data = Self.bookmarkData(for: url) else { return }
-        var kept: [Data] = []
-        for stored in folderBookmarks {
+        guard !legacy.isEmpty else { return [] }
+        var records: [PlaceRecord] = []
+        for data in legacy {
             var isStale = false
-            guard let existing = Self.resolve(stored, isStale: &isStale) else { continue }  // dead: drop
-            if !Self.sameFolder(existing, url) { kept.append(stored) }
+            guard let url = PlaceGrantResolver.resolve(data, isStale: &isStale) else { continue }
+            records.append(PlaceRecord(kind: PlaceKind.infer(from: url), grant: .bookmark(data),
+                                       name: url.lastPathComponent, addedAt: Date()))
         }
-        kept.append(data)
-        folderBookmarks = kept
+        setPlaceRecords(records)
+        return records
     }
 
-    /// Resolve every remembered folder to a security-scoped URL, oldest first.
-    /// Empty when the setting is off or nothing is remembered. A bookmark that no
-    /// longer resolves (folder deleted, volume gone, corrupt data) can never work
-    /// again, so it is dropped here instead of kept forever; a stale one is
-    /// re-created while its security scope is held.
+    private func setPlaceRecords(_ records: [PlaceRecord]) {
+        if records.isEmpty {
+            defaults.removeObject(forKey: Keys.scanPlaces)
+        } else if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: Keys.scanPlaces)
+        }
+        // The migration sources are never written again.
+        defaults.removeObject(forKey: Keys.folderBookmarks)
+        defaults.removeObject(forKey: Keys.folderBookmark)
+    }
+
+    /// Remember `url` as a place. `kind` is the row the user tapped, if any; the kind
+    /// actually recorded is `PlaceKind.infer`, so a row never claims a folder that is
+    /// not that place. An offered place holds ONE grant (allowing Downloads again
+    /// replaces the Downloads grant); another folder is kept per folder, and granting a
+    /// folder that is already remembered moves it to the end (most recent) rather than
+    /// duplicating it. Only called when `rememberLastFolder` is on.
+    func saveBookmark(for url: URL, kind: PlaceKind? = nil) {
+        guard let data = PlaceGrantResolver.bookmarkData(for: url) else { return }
+        let recorded = PlaceKind.infer(from: url, intended: kind)
+        var kept = placeRecords.filter { record in
+            if recorded != .custom && record.kind == recorded { return false }
+            guard let existing = PlaceGrantResolver.resolvedURL(of: record) else {
+                // A dead "another folder" grant with this folder's name is the same
+                // folder being allowed again after it moved or was recreated: the
+                // re-grant replaces it, so the list does not show "Taxes: missing"
+                // beside "Taxes: allowed".
+                return !(record.kind == .custom && record.name == url.lastPathComponent)
+            }
+            return !PlaceGrantResolver.sameFolder(existing, url)
+        }
+        kept.append(PlaceRecord(kind: recorded, grant: .bookmark(data),
+                                name: url.lastPathComponent, addedAt: Date()))
+        setPlaceRecords(kept)
+    }
+
+    /// macOS Downloads: record the entitled folder once the user has answered macOS's
+    /// Files and Folders question. There is no bookmark; the grant lives in System
+    /// Settings, and `places()` reads the folder to report whether it still holds.
+    func saveEntitledPlace(_ kind: PlaceKind, at url: URL) {
+        var kept = placeRecords.filter { $0.kind != kind }
+        kept.append(PlaceRecord(kind: kind, grant: .entitledPath(url.standardizedFileURL.path),
+                                name: url.lastPathComponent, addedAt: Date()))
+        setPlaceRecords(kept)
+    }
+
+    /// Resolve every remembered folder to a security-scoped URL, oldest first. Empty
+    /// when the setting is off or nothing is remembered. A grant that no longer
+    /// resolves is skipped here but KEPT in the records, so `places()` can name it; a
+    /// stale bookmark is re-created while its security scope is held, as Apple's
+    /// bookmark guidance says to.
     func resolveBookmarks() -> [URL] {
         guard rememberLastFolder else { return [] }
-        let stored = folderBookmarks
+        var records = placeRecords
         var urls: [URL] = []
-        var kept: [Data] = []
         var changed = false
-        for data in stored {
-            var isStale = false
-            guard let url = Self.resolve(data, isStale: &isStale) else {
-                changed = true
-                continue
-            }
-            if isStale {
-                // Re-creating bookmark data needs the security scope to be active.
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let fresh = Self.bookmarkData(for: url) {
-                    kept.append(fresh)
-                    changed = true
-                } else {
-                    kept.append(data)
+        for index in records.indices {
+            switch records[index].grant {
+            case .entitledPath(let path):
+                urls.append(URL(fileURLWithPath: path, isDirectory: true))
+            case .bookmark(let data):
+                var isStale = false
+                guard let url = PlaceGrantResolver.resolve(data, isStale: &isStale) else { continue }
+                if isStale {
+                    // Re-creating bookmark data needs the security scope to be active.
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    if let fresh = PlaceGrantResolver.bookmarkData(for: url) {
+                        records[index].grant = .bookmark(fresh)
+                        changed = true
+                    }
+                    if scoped { url.stopAccessingSecurityScopedResource() }
                 }
-            } else {
-                kept.append(data)
+                urls.append(url)
             }
-            urls.append(url)
         }
-        if changed { folderBookmarks = kept }
+        if changed { setPlaceRecords(records) }
         return urls
     }
 
@@ -375,22 +379,57 @@ final class ScanSettings: ObservableObject {
         resolveBookmarks().last
     }
 
+    /// Every place on this platform with its status: the offered folder kinds in
+    /// their order, then every other folder the user chose, oldest first. With
+    /// `probe`, each granted folder's top level is read once so "allowed" and "access
+    /// lost" can be told apart; without it a grant that resolves counts as allowed.
+    /// Photos is not a folder and is not listed here: the iOS UI composes its row
+    /// from PhotoLibraryAccess. When "remember folders" is off nothing is kept, so
+    /// every folder place reads as not set up.
+    func places(probe: Bool = true) -> [ScanPlace] {
+        let records = rememberLastFolder ? placeRecords : []
+        var result: [ScanPlace] = []
+        for kind in PlaceKind.offered where kind.isFolder {
+            if let record = records.last(where: { $0.kind == kind }) {
+                result.append(PlaceStatusEngine.place(for: record, probe: probe))
+            } else {
+                result.append(ScanPlace(kind: kind, url: nil, name: kind.title,
+                                        status: .notSetUp, addedAt: nil))
+            }
+        }
+        for record in records where !PlaceKind.offered.contains(record.kind) {
+            result.append(PlaceStatusEngine.place(for: record, probe: probe))
+        }
+        return result
+    }
+
     /// Stop remembering one folder. The grant itself ends when the app drops the
     /// bookmark; the user can also revoke it in Settings > Privacy & Security >
     /// Files and Folders.
     func forgetBookmark(for url: URL) {
-        var kept: [Data] = []
-        for stored in folderBookmarks {
-            var isStale = false
-            guard let existing = Self.resolve(stored, isStale: &isStale) else { continue }
-            if !Self.sameFolder(existing, url) { kept.append(stored) }
+        let kept = placeRecords.filter { record in
+            guard let existing = PlaceGrantResolver.resolvedURL(of: record) else { return true }
+            return !PlaceGrantResolver.sameFolder(existing, url)
         }
-        folderBookmarks = kept
+        setPlaceRecords(kept)
     }
 
-    /// Delete every stored bookmark and forget all folders.
+    /// Stop remembering a place as the list shows it, including one whose folder is
+    /// missing and so has no URL to forget by.
+    func forgetPlace(_ place: ScanPlace) {
+        let kept = placeRecords.filter { record in
+            if place.kind != .custom { return record.kind != place.kind }
+            if let addedAt = place.addedAt {
+                return !(record.kind == .custom && record.name == place.name && record.addedAt == addedAt)
+            }
+            return !(record.kind == .custom && record.name == place.name)
+        }
+        setPlaceRecords(kept)
+    }
+
+    /// Delete every stored grant and forget all folders.
     func forgetBookmark() {
-        folderBookmarks = []
+        setPlaceRecords([])
     }
 }
 

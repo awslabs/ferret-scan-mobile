@@ -218,7 +218,13 @@ final class ScanViewModel: ObservableObject {
     /// One folder: its name. Two: "A and B". More: "A and 2 more folders". Every name
     /// goes through `displaySafe`, like the single-folder label always did.
     nonisolated static func folderName(for folders: [URL]) -> String {
-        let names = folders.map { $0.lastPathComponent.displaySafe }
+        // A place at its known location is named as the user knows it: the iCloud Drive
+        // root is a folder literally called "com~apple~CloudDocs", which nobody should
+        // read in a scan title. Any other folder keeps its own name.
+        let names = folders.map { url in
+            PlaceKind.knownKind(forPath: url.standardizedFileURL.path)?.title
+                ?? url.lastPathComponent.displaySafe
+        }
         switch names.count {
         case 0: return "No folder selected"
         case 1: return names[0]
@@ -1119,5 +1125,11 @@ final class ScanViewModel: ObservableObject {
         findingsByPath = byPath
         aiVerdicts = [:]        // fresh external results → no carry-over AI overlays
         aiUnchecked = []
+        // These describe the folder listing that these results REPLACE. Left over, a
+        // truncated or partly-failed folder scan would mark a complete photo-only result
+        // as partial, which is the one thing the partial markers must never do.
+        filesFailedToScan = 0
+        listingTruncated = false
+        unlistedFiles = 0
     }
 }
