@@ -22,6 +22,8 @@ struct RootTabView: View {
     /// the Scan tab appears (robust even if the Scan tab was never rendered yet).
     @State private var scanIntent: ScanIntent?
     @ObservedObject private var shortcuts = ShortcutRouter.shared
+    /// The first-launch places screen ("Where should Ferret Scan look?", issue #78).
+    @State private var showingPlacesSetup = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -56,9 +58,13 @@ struct RootTabView: View {
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                 vm.selectFolder(demo)
             } else if !vm.hasFolder {
-                // Every remembered folder, so the restored offer covers what the device
-                // scan covers. An empty list is ignored by selectFolders.
-                let restored = settings.resolveBookmarks()
+                // Every ALLOWED place, so the restored offer covers what the device scan
+                // covers. A place whose access was lost is left out: restoring it alone
+                // failed the walk and opened on "Couldn't read that folder", whose only
+                // offer is some other folder. Home's banner offers Allow again instead.
+                // An empty list is ignored by selectFolders.
+                let restored = PlacesFlow.scanRoots(settings.resolveBookmarks(),
+                                                    places: settings.places(probe: true))
                 if !restored.isEmpty {
                     vm.applySettings(recursive: settings.recursive,
                                      includeHidden: settings.includeHidden,
@@ -68,7 +74,20 @@ struct RootTabView: View {
                     vm.selectFolders(restored, restored: true)
                 }
             }
+            // Read before consumeShortcut() clears it: a launch from a Quick Action goes
+            // where the action said, not to the first-launch screen.
+            let launchedFromShortcut = shortcuts.pending != nil
             consumeShortcut()
+            // First launch: ask where to look, once (issue #78, decision 2). Never over a
+            // screen this launch asked for (a Quick Action, a UI-test or preview hook).
+            if PlacesFlow.shouldOfferSetup(defaults: .standard,
+                                           forced: LaunchOptions.showPlacesSetup,
+                                           suppressed: LaunchOptions.suppressPlacesSetup || launchedFromShortcut) {
+                // One run-loop turn later: a sheet requested in the root view's first
+                // onAppear can be dropped while the window is still being set up (the
+                // same reason ContentView defers its dashboard sheet).
+                DispatchQueue.main.async { showingPlacesSetup = true }
+            }
             // DEBUG launch hooks: jump straight to a tab for screenshots/UI tests.
             if LaunchOptions.openInsights { selectedTab = .insights }
             else if LaunchOptions.openDashboard { selectedTab = .scan; scanIntent = .openDashboard }
@@ -80,6 +99,11 @@ struct RootTabView: View {
             else if LaunchOptions.startOnScanTab { selectedTab = .scan }
         }
         .onChange(of: shortcuts.pending) { _ in consumeShortcut() }
+        // Marked as shown however it closes; the screen also marks it when it disappears.
+        .sheet(isPresented: $showingPlacesSetup,
+               onDismiss: { PlacesFlow.markSetupShown(defaults: .standard) }) {
+            DeviceScanSetupView(settings: settings)
+        }
     }
 
     /// Route a pending home-screen Quick Action to the right tab + intent.

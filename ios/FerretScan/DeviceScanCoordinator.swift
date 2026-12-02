@@ -63,8 +63,11 @@ final class DeviceScanCoordinator: ObservableObject {
 
         var caveat: String? {
             if !attempted {
-                return "Photos were not scanned — access hasn't been allowed. "
-                     + "Tap Scan My Device to set it up."
+                // "Tap to set it up", not "Tap Scan My Device": this caveat is itself the
+                // button (HomeView), and once a folder is allowed Scan My Device scans
+                // instead of opening the places screen, so that instruction led nowhere.
+                return "Photos were not scanned because Ferret Scan isn't allowed to read them. "
+                     + "Tap to set it up."
             }
             if requested == 0 {
                 return "No photos were found in your library, so none were scanned."
@@ -83,6 +86,11 @@ final class DeviceScanCoordinator: ObservableObject {
 
     /// Set when a scan could not run, in the user's terms. Never a raw engine string.
     @Published var blockedMessage: String?
+
+    /// The places the last scan could NOT read (access lost, folder missing), so Home can
+    /// say which ones were left out. The same places are named in the results' skipped
+    /// list and make that result read as partial; see `recordSkipped`.
+    @Published private(set) var skippedPlaces: [ScanPlace] = []
 
     /// Set by `cancel()`. The two engines each have their own `cancelScan()`, but this
     /// coordinator ALSO drives polling loops that wait on them, and those loops would
@@ -105,11 +113,38 @@ final class DeviceScanCoordinator: ObservableObject {
     /// Whether a one-tap scan is possible at all, i.e. at least one source is available.
     /// When false, the button opens setup instead of scanning — the SAME button, so Home
     /// never shows a dead control or a second competing call to action.
+    ///
+    /// Judged from each place's PROBED status, not from whether a bookmark resolves: a
+    /// grant revoked in Settings still resolves, so counting it made the button start a
+    /// scan that could read nothing instead of offering Allow again (issue #78).
     static func hasAnySource(settings: ScanSettings) -> Bool {
         #if os(iOS)
-        if PhotoLibraryAccess.current.canScan { return true }
+        let photosAllowed = PhotoLibraryAccess.current.canScan
+        #else
+        let photosAllowed = false
         #endif
-        return !settings.resolveBookmarks().isEmpty
+        return PlacesFlow.hasAnySource(photosAllowed: photosAllowed, places: settings.places(probe: true))
+    }
+
+    /// Name every place this scan could not read in the skipped list, and mark the result
+    /// partial through the flag every results surface already honours: the results bar
+    /// says "results are partial" instead of the clean headline, the risk banner and Home
+    /// say so, and the exported report states the gap. No new notion of "partial".
+    ///
+    /// Called once the result is final (after the photo merge, which rebuilds the totals).
+    /// Idempotent per place: an entry already listed is not added again.
+    static func recordSkipped(_ places: [ScanPlace], in vm: ScanViewModel) {
+        let listed = Set(vm.skippedFiles.map { $0.path })
+        let entries = places.compactMap { PlacesFlow.skippedEntry(for: $0) }
+            .filter { !listed.contains($0.path) }
+        guard !entries.isEmpty else { return }
+        vm.skippedFiles = (vm.skippedFiles + entries)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Counted in both totals, as findDocuments counts an unreadable root, so the
+        // dashboard's skipped tier and "N skipped" include the place.
+        vm.skipped += entries.count
+        vm.totalFiles += entries.count
+        vm.listingTruncated = true
     }
 
     /// Run every available source, folders first.
@@ -119,8 +154,13 @@ final class DeviceScanCoordinator: ObservableObject {
     /// images takes long enough that they may background the app. Front-loading the
     /// cheap source means the results screen has something in it early.
     ///
-    /// Photo results are MERGED (`appendExternalResults`), not loaded, so one scan
-    /// produces one answer instead of the second source silently replacing the first.
+    /// Photo results are MERGED (`appendExternalResults`) into this scan's folder results,
+    /// so one scan produces one answer instead of the second source silently replacing the
+    /// first. When this scan read no folder they are loaded instead, so an earlier scan's
+    /// folder results are never passed off as part of this one.
+    ///
+    /// Only ALLOWED places are read. A place that needs attention (access lost, folder
+    /// missing) is named in the skipped list and makes the result partial (issue #78).
     func runDeviceScan(vm: ScanViewModel,
                        photos: PhotoOCRScanner,
                        settings: ScanSettings,
@@ -128,6 +168,7 @@ final class DeviceScanCoordinator: ObservableObject {
         guard !phase.isRunning else { return }
         blockedMessage = nil
         photoOutcome = nil
+        skippedPlaces = []
         cancelled = false
 
         guard !settings.allDetectorsDisabled else {
@@ -144,12 +185,33 @@ final class DeviceScanCoordinator: ObservableObject {
 
         var scannedAnything = false
 
+        // ── Places ───────────────────────────────────────────────────────────────
+        // Every place's status, re-read NOW rather than trusted from launch: the user can
+        // revoke a grant in Settings > Privacy & Security > Files and Folders, delete or
+        // move the folder, or sign out of iCloud while the app is in the background, and
+        // Apple says the app "must be ready to handle failures" there
+        // (developer.apple.com/documentation/uikit/providing-access-to-directories).
+        // `resolveBookmarks()` first: it refreshes stale bookmarks, which the probe then
+        // reads.
+        let roots = settings.resolveBookmarks()
+        let places = settings.places(probe: true)
+        // A place that needs attention is left out of the walk and reported instead
+        // (`recordSkipped`, below), and Home's banner offers Allow again.
+        skippedPlaces = places.filter { $0.status.needsAttention }
+        NotificationCenter.default.post(name: .placesDidChange, object: nil)
+
         // ── Folders ──────────────────────────────────────────────────────────────
-        // Every remembered folder, in one pass. The user granted each of them once so
+        // Every allowed folder place, in one pass. The user granted each of them once so
         // that this button would cover them all (issue #78).
-        let folders = settings.resolveBookmarks()
+        let folders = PlacesFlow.scanRoots(roots, places: places)
+        // Whether THIS scan produced folder results for the photos to merge into. When it
+        // did not, the view model may still hold an EARLIER scan's folder results (a place
+        // that has since lost access), and merging would present those as this scan's.
+        var scannedFolders = false
         if !folders.isEmpty {
-            let name = ScanViewModel.folderName(for: folders)
+            scannedFolders = true
+            // Place names ("iCloud Drive"), not folder names ("com~apple~CloudDocs").
+            let name = PlacesFlow.scanningName(roots: folders, places: places)
             phase = .scanningFolder(name: name)
             vm.applySettings(recursive: settings.recursive,
                              includeHidden: settings.includeHidden,
@@ -169,6 +231,10 @@ final class DeviceScanCoordinator: ObservableObject {
                 // in <folder>" — a factual claim about the folder — when the truth is the
                 // walk was interrupted before it finished. The user then has a scan they
                 // cancelled telling them their folder is empty.
+                //
+                // Back to idle on the way out: returning with the phase still
+                // `.scanningFolder` left Home on a progress row whose Stop did nothing.
+                phase = .idle
                 return
             }
             if vm.documents.isEmpty {
@@ -211,11 +277,27 @@ final class DeviceScanCoordinator: ObservableObject {
                 // and the results screen describe the whole device rather than whichever
                 // source happened to run last.
                 let findings = photos.results.map(\.findings)
-                vm.appendExternalResults(sourceName: "Photos",
-                                         results: findings,
-                                         totalScanned: photos.scannedCount,
-                                         cleanNames: photos.cleanLabels,
-                                         scannedAt: photos.sensitivity)
+                if scannedFolders {
+                    vm.appendExternalResults(sourceName: "Photos",
+                                             results: findings,
+                                             totalScanned: photos.scannedCount,
+                                             cleanNames: photos.cleanLabels,
+                                             scannedAt: photos.sensitivity)
+                } else {
+                    // No folder was read this time, so the photos ARE the whole answer:
+                    // load, do not merge into whatever an earlier scan left loaded.
+                    vm.loadExternalResults(sourceName: "Photos",
+                                           results: findings,
+                                           totalScanned: photos.scannedCount,
+                                           cleanNames: photos.cleanLabels,
+                                           scannedAt: photos.sensitivity)
+                    // loadExternalResults keeps these three from the earlier folder scan.
+                    // This result has no listing and no file reads, so they describe
+                    // nothing in it; left set, a clean photo scan read as partial.
+                    vm.listingTruncated = false
+                    vm.unlistedFiles = 0
+                    vm.filesFailedToScan = 0
+                }
                 // Teach the dashboard how to unmask a photo finding. Without this the
                 // merged rows are permanently masked, which is why the review used to
                 // need a SEPARATE "Photos with findings" route — a split the user should
@@ -238,15 +320,25 @@ final class DeviceScanCoordinator: ObservableObject {
                 scannedAnything = true
             }
         }
+        #else
+        _ = scannedFolders   // no photo-library pass on the Mac, so nothing merges into it
         #endif
 
         if !scannedAnything {
             if blockedMessage == nil {
-                blockedMessage = "Nothing to scan yet. Add a folder or allow Photos access."
+                // When places were left out, "nothing to scan yet" would be false: there
+                // is something, Ferret Scan just lost it. Home's banner has the fix.
+                blockedMessage = skippedPlaces.isEmpty
+                    ? "Nothing to scan yet. Add a folder or allow Photos access."
+                    : "Nothing was scanned. Allow your places again to include them."
             }
             phase = .finished
             return
         }
+
+        // After the photo merge, which rebuilds the totals: name what was left out and
+        // mark the result partial, so it never reads as clean.
+        Self.recordSkipped(skippedPlaces, in: vm)
 
         // The step that was missing entirely. Home's dials read `insightsStore`, not the
         // view model, and recording used to happen only inside ContentView's onChange —

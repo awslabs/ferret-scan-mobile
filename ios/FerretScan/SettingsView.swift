@@ -8,12 +8,23 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings: ScanSettings
     /// The folders currently being scanned (if any). Used to persist their bookmarks
-    /// when the user turns "Remember folders" on mid-session.
+    /// when the user turns "Keep access between launches" ("Remember folders" on the Mac)
+    /// on mid-session.
     var currentFolders: [URL] = []
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
-    @State private var showingSources = false
+    /// The places list shown inline (issue #78): the same rows, statuses and buttons as
+    /// the first-launch screen.
+    @StateObject private var places: PlacesModel
     #endif
+
+    init(settings: ScanSettings, currentFolders: [URL] = []) {
+        _settings = ObservedObject(wrappedValue: settings)
+        self.currentFolders = currentFolders
+        #if os(iOS)
+        _places = StateObject(wrappedValue: PlacesModel(settings: settings))
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,36 +60,11 @@ struct SettingsView: View {
                 #endif
 
                 Section {
-                    #if os(iOS)
-                    // The SOURCES themselves, above the options that qualify them.
-                    //
-                    // This section already held "Photos to scan" and "Remember last folder"
-                    // — two settings ABOUT sources — with no way to change which folder is
-                    // scanned or to grant Photos. The only route was Home. That gap bites
-                    // hardest in the failure case: a user who DENIED Photos gets the "Open
-                    // Settings to allow" link from the setup sheet, and Settings is the first
-                    // place they look. Not a duplicate action — the same destination, reached
-                    // from where configuration lives.
-                    Button {
-                        showingSources = true
-                    } label: {
-                        HStack {
-                            Label("What's scanned", systemImage: "checklist")
-                            Spacer()
-                            Text(sourceSummary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                        // Whole row tappable — `.plain`-style rows hit-test only opaque
-                        // label content, and the Spacer here is most of the width.
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("WhatsScannedRow")
-                    #endif
+                    // The "What's scanned" row that led this section on iOS is gone: the
+                    // places themselves are now listed right below, in "Places Ferret Scan
+                    // can scan", with the same buttons as the first-launch screen. That
+                    // keeps the reason the row existed (a user who refused Photos looks
+                    // here first, and finds Open Settings) without a sheet in between.
                     Toggle(isOn: $settings.recursive) {
                         Label("Include subfolders", systemImage: "arrow.down.forward.square")
                     }
@@ -114,29 +100,35 @@ struct SettingsView: View {
                         Label("Photos to scan", systemImage: "photo.stack")
                     }
                     .accessibilityIdentifier("PhotoScanLimit")
-                    #endif
-                    Toggle(isOn: Binding(
-                        get: { settings.rememberLastFolder },
-                        set: { on in
-                            settings.rememberLastFolder = on
-                            if on {
-                                // Turned ON: save a bookmark for every folder already in
-                                // use (if any) so they survive this session.
-                                for url in currentFolders { settings.saveBookmark(for: url) }
-                            } else {
-                                settings.forgetBookmark()
-                            }
-                        }
-                    )) {
+                    // Said as what it does for the user (issue #78). Same toggle, same
+                    // default (on), same effect: off forgets every folder grant.
+                    Toggle(isOn: rememberBinding) {
+                        Label("Keep access between launches", systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityIdentifier("KeepAccessToggle")
+                    #else
+                    // The Mac's wording is its own pane's to change (#78, part 3).
+                    Toggle(isOn: rememberBinding) {
                         Label("Remember folders", systemImage: "clock.arrow.circlepath")
                     }
+                    #endif
                 } header: {
                     Text("Scan Options")
                 } footer: {
-                    Text(settings.rememberLastFolder
-                         ? "Folders you scan are re-opened automatically on launch, and Scan My Device covers all of them."
-                         : "Each launch starts fresh — no folder access is kept between sessions.")
+                    Text(rememberFooter)
                 }
+
+                #if os(iOS)
+                // Where "Photos to scan" and the keep-access toggle live, right after them:
+                // the places those two settings are about.
+                Section {
+                    PlacesListView(model: places)
+                } header: {
+                    Text("Places Ferret Scan can scan")
+                } footer: {
+                    PlacesFootnote(model: places)
+                }
+                #endif
 
                 Section {
                     Toggle(isOn: $settings.saveScanHistory) {
@@ -352,14 +344,9 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .ferretInlineTitle()
             #if os(iOS)
-            .sheet(isPresented: $showingSources) {
-                DeviceScanSetupView(settings: settings,
-                                    onFolderGranted: { url in settings.saveBookmark(for: url) },
-                                    // Reached from Settings, so there is no scan to start —
-                                    // the user came to CHANGE what is covered, not to run it.
-                                    // Home and the Scan tab both still start scans.
-                                    onStart: {})
-            }
+            // The Files screen for the places rows, and their refresh on appear and on
+            // return to the foreground (a grant can be revoked in Settings meanwhile).
+            .placesFlow(places)
             #endif
             .toolbar {
                 // The Mac Settings scene has no dismissal (⌘, window); Done is
@@ -373,22 +360,38 @@ struct SettingsView: View {
         }
     }
 
-#if os(iOS)
-    /// One-line state of the two sources, so the row answers "what does this scan?" without
-    /// being opened.
-    private var sourceSummary: String {
-        let photos = PhotoLibraryAccess.current.canScan
-        let folders = settings.resolveBookmarks()
-        let folder: String? = folders.isEmpty ? nil : ScanViewModel.folderName(for: folders)
-        switch (photos, folder) {
-        case (true, .some(let f)):  return "Photos + \(f)"
-        case (true, .none):         return "Photos only"
-        case (false, .some(let f)): return f
-        case (false, .none):        return "Nothing yet"
-        }
+    /// The keep-access toggle ("Remember folders" on the Mac). Turned on, the folders in
+    /// use right now are kept so they survive this session; turned off, every folder grant
+    /// is forgotten. The places lists are told either way, since every folder row changes.
+    private var rememberBinding: Binding<Bool> {
+        Binding(
+            get: { settings.rememberLastFolder },
+            set: { on in
+                settings.rememberLastFolder = on
+                if on {
+                    for url in currentFolders { settings.saveBookmark(for: url) }
+                } else {
+                    settings.forgetBookmark()
+                }
+                NotificationCenter.default.post(name: .placesDidChange, object: nil)
+            }
+        )
     }
-#endif
 
+    /// What the toggle means, including what OFF means, said before anyone flips it.
+    private var rememberFooter: String {
+        #if os(iOS)
+        // "Folder", not "place": Photos is an iOS permission this toggle never touches, so
+        // "no place allowed" would be untrue while Photos stays allowed.
+        return settings.rememberLastFolder
+            ? "Ferret Scan keeps access to each folder you allow, so Scan My Device covers them every time. Turn this off and nothing is kept: every launch starts with no folder allowed."
+            : "Nothing is kept: every launch starts with no folder allowed. Turn this on to allow folders."
+        #else
+        return settings.rememberLastFolder
+            ? "Folders you scan are re-opened automatically on launch, and Scan My Device covers all of them."
+            : "Each launch starts fresh — no folder access is kept between sessions."
+        #endif
+    }
 }
 
 /// An informational privacy row (non-interactive). Mirrors Android's PrivacyRow.

@@ -19,6 +19,8 @@ struct ContentView: View {
     @State private var showingDashboard = false
     @State private var showingPhotoScan = false
     @State private var showingSettings = false
+    /// The places screen, opened from the Places card's Manage places in the launcher.
+    @State private var showingManagePlaces = false
     @State private var deltaBanner: String?
     @State private var exportItems: [Any]?
     /// Drives the PDF / CSV / Both format chooser before an export share sheet
@@ -86,9 +88,12 @@ struct ContentView: View {
                                      sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                     vm.selectFolder(url)
-                    // Persist a bookmark only when the user opted in.
+                    // Persist a bookmark only when the user opted in. The folder becomes a
+                    // place (another folder, or the place it is), so the places lists are
+                    // told: Home's card would otherwise not count it until relaunch.
                     if settings.rememberLastFolder, let url {
                         settings.saveBookmark(for: url)
+                        NotificationCenter.default.post(name: .placesDidChange, object: nil)
                     }
                 }
                 .ignoresSafeArea()
@@ -460,30 +465,28 @@ struct ContentView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // The remembered folder, offered by NAME and with its size, so resuming is
-            // one tap — without the tab opening on its contents unbidden.
+            // The remembered places, offered by name, so resuming is one tap without the
+            // tab opening on their contents unbidden. The Places card replaces the "Saved
+            // folders" line (issue #78): it names PLACES, not the folder names iOS gives
+            // them ("com~apple~CloudDocs" is iCloud Drive), counts Photos when allowed,
+            // and shows any place that needs attention above it with its one-tap fix.
+            // The restore loads only allowed places, so what this button scans is what
+            // the card lists as folders.
             if vm.hasFolder && !vm.documents.isEmpty {
                 Divider().padding(.vertical, 2)
-                // "Saved folder", NOT "last time you scanned". This reads the remembered
-                // BOOKMARK, which is only ever a folder — so after a photo scan it claimed
-                // the last scan was a folder, which was simply false. The two are different
-                // facts and only one of them is in this string. Plural when the restore
-                // loaded several remembered folders (#78); the button below names them.
-                Text(vm.folders.count > 1 ? "Saved folders" : "Saved folder")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                PlacesOverview(settings: settings, onManage: { showingManagePlaces = true })
                 Button {
                     runContentScan()
                 } label: {
-                    Label("\(vm.folderName) · \(pluralized(vm.documents.count, "file"))",
-                          systemImage: "arrow.clockwise")
+                    Label("Scan \(pluralized(vm.documents.count, "file"))",
+                          systemImage: "magnifyingglass")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("RescanRememberedFolder")
-                Button("Browse its files without scanning") {
+                Button("Browse the files without scanning") {
                     vm.folderWasRestored = false
                 }
                 .font(.footnote)
@@ -492,6 +495,12 @@ struct ContentView: View {
         }
         .padding(.horizontal, 28)
         .padding(.top, 36)
+        // On the launcher, not on the NavigationStack: that host already carries five
+        // sheets, and another one competing for its presentation slot is the failure
+        // the share-sheet note above describes.
+        .sheet(isPresented: $showingManagePlaces) {
+            DeviceScanSetupView(settings: settings)
+        }
     }
 #endif
 
@@ -508,6 +517,11 @@ struct ContentView: View {
 
     private var riskBanner: some View {
         let threat = vm.threatLevel
+        // Places a device scan could not read (access lost, folder missing). They mark the
+        // result partial through `listingTruncated`, whose generic notice would say the
+        // listing was "cut short"; naming the place says what actually happened, and the
+        // skipped list says how to fix it. The generic notice still shows for a real cap.
+        let skippedPlaces = vm.skippedFiles.filter { PlacesFlow.isPlaceEntry($0) }.map { $0.name }
         return Button { showingDashboard = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: threat.icon)
@@ -535,9 +549,18 @@ struct ContentView: View {
                             .foregroundStyle(.orange)
                             .lineLimit(2)
                     }
+                    // Fail loud: a place the device scan could not read.
+                    if !skippedPlaces.isEmpty {
+                        Label("\(PlacesFlow.joined(skippedPlaces)) not scanned — results are partial",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                    }
                     // Fail loud: the folder listing hit a facade cap, so some files
                     // were never offered for scanning.
-                    if let notice = vm.listingTruncatedNotice {
+                    if let notice = vm.listingTruncatedNotice,
+                       skippedPlaces.isEmpty || vm.unlistedFiles > 0 {
                         Label(notice, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(.orange)
