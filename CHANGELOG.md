@@ -62,6 +62,19 @@ and this project adheres to
 
 ### Fixed
 
+- **Overlapping folders are scanned once.** Choosing the same folder twice, or a folder
+  and one of its own subfolders (On My iPhone and On My iPhone > Downloads), listed the
+  shared files twice and reported every finding in them twice. Each file is now listed
+  once and the counts match. The places list says when one place is already covered by
+  another ("Inside On My iPhone, which is already allowed. Its files are scanned once.").
+- **iOS: the places list offers only places this device has.** On a phone with no iCloud
+  account, Allow on Downloads opened the Files screen at the top of On My iPhone, and
+  tapping Open there left Downloads "Not set up" beside a new "File Provider Storage"
+  row. iCloud Drive is now offered only while an iCloud account is available, Downloads
+  points at On My iPhone > Downloads when it isn't, and the top of On My iPhone is
+  recorded as On My iPhone. The app's own folder (On My iPhone > Ferret Scan) needs no
+  permission: Settings lists it as always allowed and Scan My Device always covers it.
+  "Scanning N places" now heads the places list in Settings instead of a card on Home.
 - **Android: the Dashboard no longer crashes when File Health comes on screen.** The app
   compiled against Compose 1.7.3 (BOM 2024.09.03) but ran on 1.9.0: TelemetryDeck's
   kotlin-sdk 7.1.0 pulls lifecycle 2.10, which raises Compose on the runtime classpath
