@@ -72,25 +72,21 @@ run: app open
 # Open the device window so you can see/tap the UI, by path under the Xcode the
 # build just used.
 #
-# Not `open -a Simulator`: Xcode 27 ships no Simulator.app (Device Hub replaced
+# Not `open -a Simulator`: Xcode 27 ships no Simulator.app. Device Hub replaced
 # it, and Xcode's bundled apps moved from Contents/Developer/Applications to
-# Contents/Applications), so the by-name form fails with "Unable to find
+# Contents/Applications, so the by-name form fails with "Unable to find
 # application named 'Simulator'" even though xcodebuild and simctl work. Xcode 7
-# to 26 keep Simulator.app in the developer directory. Reports of the Xcode 27
-# layout differ on the folder and on whether the name has a space, so every
-# known location is tried, oldest first. A miss is not fatal: the device boots
-# and the app launches without a window, and the message says how to find it.
+# to 26 keep Simulator.app in the developer directory; Xcode 27 has
+# Contents/Applications/DeviceHub.app (no space; confirmed on 27.0). A miss is
+# not fatal: the device boots and the app launches without a window, and the
+# message says how to find it.
 open:
 	@dev="$$(xcode-select -p)"; \
-	for app in "$$dev/Applications/Simulator.app" \
-	           "$$dev/../Applications/DeviceHub.app" \
-	           "$$dev/../Applications/Device Hub.app" \
-	           "$$dev/Applications/DeviceHub.app" \
-	           "$$dev/Applications/Device Hub.app"; do \
+	for app in "$$dev/Applications/Simulator.app" "$$dev/../Applications/DeviceHub.app"; do \
 	  if [ -d "$$app" ]; then open "$$app"; exit 0; fi; \
 	done; \
-	echo "==> No Simulator.app or Device Hub under $$dev; the device runs without a window."; \
-	echo "    Find it: find \"$$dev/..\" -maxdepth 3 \\( -iname '*hub*.app' -o -iname 'Simulator.app' \\)"
+	echo "==> No Simulator.app or DeviceHub.app under $$dev; the device runs without a window."; \
+	echo "    Find it: find \"$$dev/..\" -maxdepth 2 -iname '*.app'"
 
 clean:
 	rm -rf $(FRAMEWORK) ios/DerivedData ios/FerretScan.xcodeproj

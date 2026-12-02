@@ -154,7 +154,9 @@ xcodebuild -downloadPlatform iOS
 CI pins Xcode 26.6 (17F113) and xcodegen 2.46.0 in
 [`.github/actions/setup-apple-toolchain`](.github/actions/setup-apple-toolchain/action.yml);
 any Xcode 26 or newer builds the project (the deployment targets are iOS 16 and macOS 14),
-and CI is the arbiter when a local result differs. **xcodegen** (`brew install xcodegen`)
+and CI is the arbiter when a local result differs. Xcode 27 shows simulated devices in
+**Device Hub** (`Xcode.app/Contents/Applications/DeviceHub.app`) instead of Simulator.app;
+`make -f Makefile.ios run` opens whichever one your Xcode has. **xcodegen** (`brew install xcodegen`)
 generates the `.xcodeproj` from `project.yml`; a newer release than CI's pin is fine. The
 macOS app builds and runs directly on this Mac (no Simulator); see
 [`Makefile.macos`](Makefile.macos).
