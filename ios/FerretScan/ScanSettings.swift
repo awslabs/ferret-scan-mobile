@@ -314,9 +314,14 @@ final class ScanSettings: ObservableObject {
         let recorded = PlaceKind.infer(from: url, intended: kind)
         var kept = placeRecords.filter { record in
             if recorded != .custom && record.kind == recorded { return false }
-            if let existing = PlaceGrantResolver.resolvedURL(of: record),
-               PlaceGrantResolver.sameFolder(existing, url) { return false }
-            return true
+            guard let existing = PlaceGrantResolver.resolvedURL(of: record) else {
+                // A dead "another folder" grant with this folder's name is the same
+                // folder being allowed again after it moved or was recreated: the
+                // re-grant replaces it, so the list does not show "Taxes: missing"
+                // beside "Taxes: allowed".
+                return !(record.kind == .custom && record.name == url.lastPathComponent)
+            }
+            return !PlaceGrantResolver.sameFolder(existing, url)
         }
         kept.append(PlaceRecord(kind: recorded, grant: .bookmark(data),
                                 name: url.lastPathComponent, addedAt: Date()))

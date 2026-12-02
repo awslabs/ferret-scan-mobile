@@ -79,7 +79,7 @@ enum PlaceKind: String, Codable, CaseIterable {
             return "Files saved from Safari and Mail"
             #endif
         case .iCloudDrive: return "Your files and folders in iCloud"
-        case .onMyDevice: return "Files stored only on this \(Self.deviceWord.lowercased())"
+        case .onMyDevice: return "Files stored only on this \(Self.deviceWord)"
         case .desktop: return "Screenshots land here"
         case .documents: return "Your documents folder"
         case .custom: return "Pick any folder yourself"

@@ -213,6 +213,29 @@ final class PlacesTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: ScanSettings.Keys.scanPlaces), "the last grant removed clears the key")
     }
 
+    func testAllowingAMissingFolderAgainReplacesItsDeadGrant() throws {
+        let settings = ScanSettings(defaults: defaults)
+        let old = try folder("old", files: [])
+        settings.saveBookmark(for: try folder("Taxes", under: old))   // another folder
+        try FileManager.default.removeItem(at: old)
+        XCTAssertEqual(settings.places().first { $0.kind == .custom }?.status, .folderMissing)
+
+        let moved = try folder("Taxes", under: try folder("new", files: []))
+        settings.saveBookmark(for: moved)
+        let rows = settings.places().filter { $0.kind == .custom }
+        XCTAssertEqual(rows.map { $0.name }, ["Taxes"], "one row, not a missing one beside an allowed one")
+        XCTAssertEqual(rows.first?.status, .allowed)
+        XCTAssertTrue(samePath(rows.first?.url, moved))
+    }
+
+    func testAPlaceAtItsKnownLocationIsNamedAsTheUserKnowsIt() {
+        XCTAssertEqual(ScanViewModel.folderName(for: [PlaceKind.cloudDocs]), "iCloud Drive",
+                       "not the folder's own name, com~apple~CloudDocs")
+        let taxes = URL(fileURLWithPath: "/tmp/Taxes", isDirectory: true)
+        XCTAssertEqual(ScanViewModel.folderName(for: [taxes]), "Taxes")
+        XCTAssertEqual(ScanViewModel.folderName(for: [PlaceKind.cloudDocs, taxes]), "iCloud Drive and Taxes")
+    }
+
     func testForgettingAnOfferedPlaceRemovesItsGrantOnly() throws {
         let settings = ScanSettings(defaults: defaults)
         settings.saveBookmark(for: try folder("Downloads"), kind: .downloads)
