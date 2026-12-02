@@ -70,8 +70,13 @@ run: app open
 	@echo "==> Launched Ferret Scan in the $(SIMULATOR) Simulator."
 
 # Open the Simulator app window so you can see/tap the UI.
+# By path, not `open -a Simulator`: Simulator.app lives inside Xcode
+# (Xcode.app/Contents/Developer/Applications), and Launch Services does not know
+# it by name until Xcode has opened it once, so the by-name form fails on a fresh
+# Xcode install with "Unable to find application named 'Simulator'" even though
+# xcodebuild and simctl work. xcode-select -p is the Xcode the build just used.
 open:
-	open -a Simulator
+	open "$$(xcode-select -p)/Applications/Simulator.app"
 
 clean:
 	rm -rf $(FRAMEWORK) ios/DerivedData ios/FerretScan.xcodeproj
