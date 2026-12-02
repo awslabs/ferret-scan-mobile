@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Scan configuration, mirroring the iOS ScanSettings.
@@ -192,6 +193,10 @@ data class ScanUiState(
     // verdict. iOS says the same thing in words: "Showing what was found before you
     // stopped it" (DeviceScanCoordinator).
     val wasCancelled: Boolean = false,
+    // Set while a device scan's photo pass runs: how many of the photos it will read are done.
+    // Null otherwise. The pass is minutes long, so the card says where it is rather than
+    // sitting on "Scanning…".
+    val photoProgress: PhotoPassProgress? = null,
 ) {
     /**
      * True when the app has results to show OR a content scan completed at all
@@ -427,6 +432,28 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private var scanStartResetGeneration: Int = 0
     private val importLock = Mutex()
 
+    // The device scan's photo pass. Lazy so a session that never reads photos never builds
+    // the OCR pipeline.
+    private val photoScannerLazy = lazy { PhotoScanner(getApplication()) }
+    private val photoScanner by photoScannerLazy
+
+    /**
+     * The OCR'd photos of the current device scan that had findings, keyed by their
+     * `photo:<hash>` path, so a Reveal re-scans the exact text the masked scan used (re-running
+     * OCR would drift and break finding-id matching). In memory only, and dropped on
+     * background with every other revealed or plaintext-derived value. Written from the photo
+     * pass's IO thread, hence concurrent.
+     */
+    private val photoResults = ConcurrentHashMap<String, PhotoScanner.PhotoResult>()
+
+    /**
+     * True while the session on screen came from [scanDevice]. Rescan then re-runs the device
+     * scan: the session spans several sources, and [scanContents] alone re-reads at most one
+     * folder (and nothing at all for a direct-path or photo session, which left Rescan a
+     * button that did nothing). Cleared by every entry point that starts a one-source session.
+     */
+    private var deviceSession = false
+
     init {
         // Resolve the engine's validator list once, off the main thread.
         viewModelScope.launch {
@@ -620,6 +647,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A folder was picked (ACTION_OPEN_DOCUMENT_TREE). Import + scan it. */
     fun selectTree(treeUri: Uri, label: String) {
+        deviceSession = false
         // Switching folders: drop the previous folder's standing grant so it doesn't
         // linger with access. No-op when the prior pick took only a transient grant
         // (the default, off) or when re-picking the same folder.
@@ -659,6 +687,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * find returns an access error (surfaced, not silent).
      */
     fun selectDirectPath(rootPath: String, label: String, thenScanContents: Boolean = false) {
+        deviceSession = false
         sourceTreeUri = null
         sampleRoot = rootPath
         folderLabel = label
@@ -777,7 +806,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * [thenScanContents] is true, each document is also scanned in the same pass
      * (materialized once, classified, scanned, deleted).
      */
-    fun reload(thenScanContents: Boolean = false, computeDelta: Boolean = false) {
+    fun reload(
+        thenScanContents: Boolean = false,
+        computeDelta: Boolean = false,
+        // A device scan over a remembered SAF tree plus the photo library: the photo pass runs
+        // after the tree's files, inside this same job, so the session has one completion edge,
+        // one cancel and one Insights session.
+        withPhotos: Boolean = false,
+        sessionId: String? = null,
+    ) {
         val tree = sourceTreeUri ?: return
         sampleRoot = null
 
@@ -950,6 +987,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 } else null
 
+                // Before the completion update below, so isDetecting stays true across the
+                // photo pass and nothing announces a finished scan halfway through it.
+                val photos = if (scanNow && withPhotos) runPhotoPass(checks) else null
+
                 _state.update {
                     it.copy(
                         isScanning = false, isDetecting = false, delta = delta,
@@ -970,7 +1011,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // history (dedup-aware) AND reset the reminder clock. A metadata-only
                 // find (scanNow=false) is not a scan event, so neither happens.
                 if (scanNow) {
-                    recordCompletedScan()
+                    recordCompletedScan(sessionId)
+                    photos?.let { recordPhotoPass(it, sessionId ?: UUID.randomUUID().toString()) }
                     markScanCompleted()
                     reportScanCompleted(startedAtMillis = scanStartMillis)
                 }
@@ -1011,6 +1053,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // happens in between.
         scanStartResetGeneration = insights.resetGeneration
         if (!guardDetectorsEnabled()) return
+        if (deviceSession) {
+            scanDevice()
+            return
+        }
         if (sourceTreeUri != null) {
             reload(thenScanContents = true)
             return
@@ -1082,7 +1128,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun reportScanCompleted(startedAtMillis: Long) {
         if (!Telemetry.isActive) return   // avoid the derivation work when dormant
-        val s = _state.value
+        val s = _state.value.let { st ->
+            // Photo rows a device scan merged in are reported by their own photo event.
+            st.copy(
+                documents = st.documents.filterNot { isPhotoPath(it.path) },
+                findingsByPath = st.findingsByPath.filterKeys { !isPhotoPath(it) },
+            )
+        }
         // Read the DISPLAYED totals so telemetry matches what the user was told
         // (these already respect hide-low-confidence, like every other surface).
         val findings = s.findingsByPath.values
@@ -1217,7 +1269,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * scanned. The folder identity is the SAF tree URI (or the sample-data root);
      * [folderLabel] supplies the display name, matching iOS's folderPath/folderName.
      */
-    private fun recordCompletedScan() {
+    private fun recordCompletedScan(sessionId: String? = null) {
         // Respect the user's opt-out: with history off, nothing about the scan is
         // persisted (design guide §5). Findings still show for the current session.
         if (!settings.value.saveScanHistory) return
@@ -1226,7 +1278,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // broader hasScanned (which is now also true for an all-files-fail scan): an
         // engine-failure scan has an empty findings map and must never be persisted as
         // a misleading "clean" record in Insights/Home. Preserves prior behavior.
-        if (!s.hasFindings) return
+        //
+        // Photo rows a device scan merged in are not this folder's: they are recorded under
+        // the photo location by recordPhotoPass, so they are left out of both the guard and
+        // the record. Filed under the folder, they would double-count in Insights.
+        val fileFindings = s.findingsByPath.filterKeys { !isPhotoPath(it) }
+        if (fileFindings.isEmpty()) return
         // History was cleared while this scan was running. The user asked for these
         // records to be gone; completing a scan is not consent to bring them back.
         if (insights.resetGeneration != scanStartResetGeneration) return
@@ -1237,12 +1294,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             dateMillis = System.currentTimeMillis(),
             folderPath = folderPath,
             folderName = folderName,
-            totalFiles = s.documents.size,
-            findingsByPath = s.findingsByPath,
+            totalFiles = s.documents.count { !isPhotoPath(it.path) },
+            findingsByPath = fileFindings,
             coverageKey = coverageKeyForScan(),
-            // A session of one, stamped rather than left empty so every record written from
-            // here on is self-describing.
-            sessionId = UUID.randomUUID().toString(),
+            // A session of one unless a device scan passed its own, stamped rather than left
+            // empty so every record written from here on is self-describing.
+            sessionId = sessionId ?: UUID.randomUUID().toString(),
         )
         _insightsRecords.value = insights.records
         // Persist off the main thread — scan completion shouldn't block the UI on I/O.
@@ -1335,8 +1392,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * touched. Also releases any standing SAF grant so no access lingers.
      */
     fun resetScan() {
+        deviceSession = false
         scanJob?.cancel()
         reloadJob?.cancel()
+        photoResults.clear()
         sourceTreeUri?.let { releasePersistedGrant(it) }
         sourceTreeUri = null
         sampleRoot = null
@@ -1363,7 +1422,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(revealingPaths = it.revealingPaths + path) }
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                if (entry != null) {
+                if (isPhotoPath(path)) {
+                    // A photo merged in by a device scan: re-scan its cached OCR text, never a
+                    // second OCR (that would drift and break the positional finding match).
+                    // Gone after a background, like every other plaintext-derived value.
+                    val photo = photoResults[path] ?: return@withContext null
+                    photoScanner.reveal(photo, checks)?.let { photo.findings.copy(findings = it) }
+                } else if (entry != null) {
                     // SAF: re-materialize this one file, scan, delete.
                     val local = importer.importOne(entry) ?: return@withContext null
                     try {
@@ -1379,6 +1444,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update {
                 val nextRevealing = it.revealingPaths - path
+                if (r == null && isPhotoPath(path)) {
+                    return@update it.copy(
+                        revealingPaths = nextRevealing,
+                        errorMessage = "Couldn't reveal values for this photo. Its text is " +
+                            "cleared when the app goes to the background. Scan again, then try " +
+                            "revealing.",
+                    )
+                }
                 if (r == null) {
                     // Reveal failed (file unreadable/moved). Say so — the UI must
                     // never keep asserting values were revealed when they weren't.
@@ -1560,34 +1633,56 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * so a second folder would erase the first, fire the completion side effects N times, and
      * write N Insights rows for a single user action. One begin, N sources, one completion.
      */
+    /**
+     * The name of the SAF folder a device scan can re-read, or null when there is none.
+     *
+     * Read from the source itself, never from the session's display name: a device session
+     * labels itself "This device" or "Photos" without being a folder, and treating that label
+     * as a remembered tree made the card claim "Covers Photos and Photos" and sent the next
+     * scan down the tree path with no tree to read.
+     */
+    fun rememberedTreeName(): String? =
+        if (sourceTreeUri != null) folderLabel.ifBlank { null } else null
+
     fun scanDevice() {
-        // Re-planned HERE rather than taking the card's plan as an argument: All-files access is
-        // toggled in the system Settings app, so the plan the card composed with may already be
-        // stale — it could name a path the app can no longer read, or omit one it now can.
+        // Re-planned HERE rather than taking the card's plan as an argument: All-files access and
+        // photo access are both changed in the system Settings app, so the plan the card
+        // composed with may already be stale — it could name a source the app can no longer
+        // read, or omit one it now can.
         val plan = DeviceScanPlanner.plan(
             deepScanGranted = DeepScanAccess.isGranted() && settings.value.deepScanEnabled,
             directPathFor = { it.directPath() },
-            rememberedTreeName = folderLabel.ifBlank { null },
+            rememberedTreeName = rememberedTreeName(),
+            photoAccess = PhotoLibraryAccess.current(getApplication()),
         )
         if (plan.sources.isEmpty()) return
         if (!guardDetectorsEnabled()) return
-        // A lone SAF tree is precisely what reload() already does; do not reimplement it.
-        val roots = plan.sources.filter { it.directPath != null }
-        if (roots.isEmpty()) {
-            reload(thenScanContents = true)
-            return
-        }
-
         // Captured at the START, like every other record path: the point is to notice a
         // "Clear History" that happens while this is running.
         scanStartResetGeneration = insights.resetGeneration
+        photoResults.clear()
+        deviceSession = true
+        val withPhotos = plan.sources.any { it.isPhotoLibrary }
+        val roots = plan.sources.filter { it.directPath != null }
+        val hasTree = plan.sources.any { it.directPath == null && !it.isPhotoLibrary }
+        // ONE id across every location this session writes, so Home can show "your latest scan"
+        // as the session rather than as whichever location happened to be recorded last.
+        val session = UUID.randomUUID().toString()
+        if (roots.isEmpty() && hasTree) {
+            // A lone SAF tree is precisely what reload() already does; do not reimplement it.
+            // The photo pass rides in the same job, after the tree's files.
+            reload(thenScanContents = true, withPhotos = withPhotos, sessionId = session)
+            return
+        }
+
+        val sessionLabel = plan.sources.singleOrNull()?.label ?: DEVICE_SCAN_LABEL
         sourceTreeUri = null
         sampleRoot = null
-        folderLabel = DEVICE_SCAN_LABEL
+        folderLabel = sessionLabel
         _state.update {
             it.copy(
                 isScanning = true, errorMessage = null, accessErrors = emptyList(),
-                folderName = DEVICE_SCAN_LABEL, hasFolder = true,
+                folderName = sessionLabel, hasFolder = true,
                 // Pull-to-refresh re-enumerates a single SAF tree; it has no meaning for a
                 // multi-root session, and offering it would re-run only part of the scan.
                 canRefresh = false,
@@ -1636,23 +1731,131 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
             val paths = docs.keys.toList()
             _state.update { it.copy(isScanning = false, isDetecting = true, detectProgress = 0f) }
-            if (paths.isEmpty()) {
-                // Nothing scannable anywhere. Still a completed scan, so the true→false edge
-                // fires and the user is not stranded — but findingsByPath stays empty, so
-                // nothing is recorded and no location's history is overwritten with a zero.
-                _state.update {
-                    it.copy(isDetecting = false, contentScanCompleted = true, wasCancelled = false)
-                }
-                markScanCompleted()
-                return@launch
-            }
-            runContentScan(paths, checks)
+            // An empty walk skips the content pass but not the photos: a phone whose folders
+            // hold nothing scannable can still have a screenshot of a password.
+            if (paths.isNotEmpty()) runContentScan(paths, checks)
+            val photos = if (withPhotos) runPhotoPass(checks) else null
             _state.update {
                 it.copy(isDetecting = false, contentScanCompleted = true, wasCancelled = false)
             }
-            recordDeviceScan(roots)
+            // Nothing scannable anywhere is still a completed scan, so the true→false edge
+            // fires and the user is not stranded. Each record path below carries its own
+            // "contributed nothing" guard, so no location's history is overwritten with a zero.
+            recordDeviceScan(roots, session)
+            photos?.let { recordPhotoPass(it, session) }
             markScanCompleted()
-            reportScanCompleted(startedAtMillis = startedAt)
+            if (paths.isNotEmpty()) reportScanCompleted(startedAtMillis = startedAt)
+        }
+    }
+
+    /**
+     * The device scan's photo pass: OCR the newest photos the app may read and merge them into
+     * the session, so one scan produces one answer instead of a second results screen.
+     *
+     * Runs inside the caller's job, so the caller's cancel stops it per photo and the partial
+     * results stay (published as each photo lands). Returns null when there was nothing to
+     * read. The rows it adds are `photo:<hash>`-keyed, content-addressed like the Photos
+     * screen's, so the same photo merged twice cannot grow anything.
+     */
+    private suspend fun runPhotoPass(checks: List<String>): PhotoScanner.ScanOutcome? {
+        val app = getApplication<Application>()
+        // 0 is the "All photos" choice in Settings; recentImages reads it as "none".
+        val limit = settings.value.photoScanLimit.let { if (it <= 0) Int.MAX_VALUE else it }
+        val uris = withContext(Dispatchers.IO) { PhotoLibraryAccess.recentImages(app, limit) }
+        if (uris.isEmpty()) return null
+        _state.update {
+            it.copy(
+                isScanning = false, isDetecting = true,
+                photoProgress = PhotoPassProgress(done = 0, total = uris.size),
+                // The session now spans more than the folder it started from. Refresh would
+                // re-run the folder alone and drop the photos, so it is off for this session.
+                folderName = if (it.documents.isEmpty()) it.folderName else DEVICE_SCAN_LABEL,
+                canRefresh = false,
+            )
+        }
+        try {
+            val outcome = photoScanner.scan(uris, checks) { p -> mergePhotoProgress(p) }
+            val missed = outcome.unreadable + outcome.scanFailed
+            if (missed > 0) {
+                // On the same channel as an unreadable file, so the Dashboard's partial-results
+                // warning covers it: an unread photo is unknown, not clean.
+                _state.update {
+                    it.copy(
+                        accessErrors = it.accessErrors +
+                            "$missed of ${uris.size} photos could not be read, so they were not scanned",
+                    )
+                }
+            }
+            reportPhotoScanCompleted(
+                outcome.results.associate { it.findings.path to it.findings },
+                outcome.scanned,
+            )
+            return outcome
+        } finally {
+            _state.update { it.copy(photoProgress = null) }
+        }
+    }
+
+    /** Fold one photo's result into the session's documents and findings. */
+    private fun mergePhotoProgress(p: PhotoScanner.Progress) {
+        val (path, label, findings) = when {
+            p.result != null -> {
+                photoResults[p.result.findings.path] = p.result
+                Triple(p.result.findings.path, p.result.label, p.result.findings)
+            }
+            // A clean photo is a real row, the way a clean file is: it counts as scanned, and
+            // its zero-findings entry is what lets the record supersede an older, worse one.
+            p.cleanPhoto != null -> Triple(
+                p.cleanPhoto.identity, p.cleanPhoto.label,
+                FileFindings(
+                    path = p.cleanPhoto.identity, name = p.cleanPhoto.label, findingCount = 0,
+                    high = 0, medium = 0, low = 0, incomplete = false, error = "",
+                    findings = emptyList(),
+                ),
+            )
+            else -> null
+        } ?: run {
+            _state.update { it.copy(photoProgress = PhotoPassProgress(p.done, p.total)) }
+            return
+        }
+        _state.update { st ->
+            val docs = if (st.documents.any { it.path == path }) st.documents else
+                (st.documents + FoundDocument(path, label, ext = "photo", size = 0, sizeHuman = "—"))
+                    .sortedByNameInsensitive { it.name }
+            st.copy(
+                documents = docs,
+                totalFiles = docs.size + st.skippedFiles.size,
+                findingsByPath = LinkedHashMap(st.findingsByPath).apply { put(path, findings) },
+                photoProgress = PhotoPassProgress(p.done, p.total),
+            )
+        }
+    }
+
+    /**
+     * Record a device scan's photo pass under the photo location, in the device session.
+     *
+     * The same location the Photos screen records under, so either scan supersedes the other.
+     * Recorded even when clean — that is the record that replaces a worse one — but only when
+     * at least one photo was actually read, the same precondition as [recordPhotoScan].
+     */
+    private fun recordPhotoPass(outcome: PhotoScanner.ScanOutcome, session: String) {
+        if (!settings.value.saveScanHistory) return
+        if (outcome.scanned <= 0) return
+        if (insights.resetGeneration != scanStartResetGeneration) return
+        val json = insights.recordScan(
+            id = UUID.randomUUID().toString(),
+            dateMillis = System.currentTimeMillis(),
+            folderPath = PhotoScanner.INSIGHTS_FOLDER_PATH,
+            folderName = PHOTOS_LABEL,
+            totalFiles = outcome.scanned,
+            findingsByPath = outcome.results.associate { it.findings.path to it.findings },
+            coverageKey = coverageKeyForScan(),
+            sessionId = session,
+        )
+        _insightsRecords.value = insights.records
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { insights.writeSnapshot(json) }
+            refreshWidget()
         }
     }
 
@@ -1674,15 +1877,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * treats the newest record as the current truth, so active exposure would drop to zero and
      * the app would report a clean device while the data sat there untouched.
      */
-    private fun recordDeviceScan(roots: List<DeviceScanSource>) {
+    private fun recordDeviceScan(roots: List<DeviceScanSource>, session: String) {
         if (!settings.value.saveScanHistory) return
         // History was cleared while this ran. Completing a scan is not consent to bring it back.
         if (insights.resetGeneration != scanStartResetGeneration) return
         val s = _state.value
         val coverage = coverageKeyForScan()
-        // ONE id across every location this session writes, so Home can show "your latest scan"
-        // as the session rather than as whichever location happened to be recorded last.
-        val session = UUID.randomUUID().toString()
         // Longest prefix wins, so a root nested inside another attributes its files to the
         // deeper one instead of both. The default set does not nest; a future one might.
         val byDepth = roots.sortedByDescending { it.directPath!!.length }
@@ -1860,6 +2060,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // memory capture or a debugger attach, and rendered again on return.
         _state.update { it.maskAllValues() }
 
+        // A device scan's photo OCR text, and the scanner's OCR cache: plaintext extracted from
+        // the user's photos, dropped on the same edge (the Photos screen does this in its own
+        // ON_STOP). A later Reveal on a photo row then says to scan again.
+        photoResults.clear()
+        if (photoScannerLazy.isInitialized()) photoScanner.clearCache()
+
         // The static verdict cache is keyed by a hash over the REVEALED value plus its
         // context, so it is derived from the plaintext above and must not outlive it
         // either. Its own KDoc said "wiped on wipeCache" and nothing called it, so it
@@ -1909,3 +2115,11 @@ data class ChecksState(
 /** Case-insensitive sort by a name selector, shared across the find paths. */
 private fun <T> List<T>.sortedByNameInsensitive(name: (T) -> String): List<T> =
     sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, name))
+
+/** How far a device scan's photo pass has got. */
+data class PhotoPassProgress(val done: Int, val total: Int) {
+    val label: String get() = "Reading photos · $done of $total"
+}
+
+/** A `photo:<hash>` row a device scan merged in, as opposed to a file. */
+internal fun isPhotoPath(path: String): Boolean = path.startsWith("photo:")

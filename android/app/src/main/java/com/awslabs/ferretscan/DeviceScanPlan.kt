@@ -7,11 +7,14 @@ package com.awslabs.ferretscan
  * One place the device scan will read.
  *
  * [directPath] is a real filesystem path, readable only with All-files access (Deep scan);
- * null means the source is reached some other way (a SAF tree the user granted).
+ * null means the source is reached some other way (a SAF tree the user granted, or the photo
+ * library when [isPhotoLibrary]).
  */
 data class DeviceScanSource(
     val label: String,
     val directPath: String?,
+    /** The photo library, read through MediaStore and OCR'd — not a folder walk. */
+    val isPhotoLibrary: Boolean = false,
 )
 
 /**
@@ -107,6 +110,10 @@ private fun joinList(items: List<String>): String = when (items.size) {
  */
 const val DEVICE_SCAN_LABEL = "This device"
 
+/** The device scan's photo-library source, under a full grant and under a partial one. */
+const val PHOTOS_LABEL = "Photos"
+const val SELECTED_PHOTOS_LABEL = "Selected photos"
+
 object DeviceScanPlanner {
 
     /**
@@ -115,14 +122,15 @@ object DeviceScanPlanner {
      *   absent. Injected rather than called directly so this stays free of `Environment`,
      *   which is a non-functional stub under JVM unit tests.
      * @param rememberedTreeName display name of a SAF folder the user has already granted.
-     * @param photosAvailable whether the photo library can be scanned without a picker. False
-     *   today — the photo-permission work has not landed — so photos are reported as a gap.
+     * @param photoAccess how much of the photo library the app may read. Anything but
+     *   [PhotoAccess.NONE] makes the library a source: one OS permission and the device scan
+     *   reads the newest photos with no picker, which is how iOS's device scan works.
      */
     fun plan(
         deepScanGranted: Boolean,
         directPathFor: (QuickScanPreset) -> String?,
         rememberedTreeName: String?,
-        photosAvailable: Boolean = false,
+        photoAccess: PhotoAccess = PhotoAccess.NONE,
     ): DeviceScanPlan {
         val sources = mutableListOf<DeviceScanSource>()
         val notCovered = mutableListOf<String>()
@@ -160,15 +168,24 @@ object DeviceScanPlanner {
             hint = "Turn on All-files access in Settings to include Downloads, Camera and Pictures."
         }
 
-        if (!photosAvailable) {
-            // "text inside your photos", not "your photo library". When All-files access is held
-            // the scan already READS the image files in DCIM and Pictures — it extracts their
-            // metadata. What it does not yet do is OCR them, so the gap is the text in the
-            // picture, and naming the whole library would understate the coverage it does have.
-            notCovered += "text inside your photos"
-            // Only when there is nothing more pressing to say: the storage gap is the one the
-            // user can fix in one step, so it keeps the single hint line.
-            if (hint == null) hint = "Scan photos from the tiles below."
+        when (photoAccess) {
+            // Last, after the folders: a folder pass is fast and its findings are files the user
+            // can act on, while an OCR pass over 200 photos is long. Same order as iOS.
+            PhotoAccess.FULL -> sources += DeviceScanSource(PHOTOS_LABEL, null, isPhotoLibrary = true)
+            // Named as the subset it is. Under a partial grant MediaStore returns only the
+            // photos the user picked, so "Photos" would describe a library the scan never saw.
+            PhotoAccess.SELECTED ->
+                sources += DeviceScanSource(SELECTED_PHOTOS_LABEL, null, isPhotoLibrary = true)
+            PhotoAccess.NONE -> {
+                // "text inside your photos", not "your photo library". When All-files access is
+                // held the scan already READS the image files in DCIM and Pictures — it extracts
+                // their metadata. What it does not do without photo access is OCR them, so the
+                // gap is the text in the picture.
+                notCovered += "text inside your photos"
+                // Only when there is nothing more pressing to say: the storage gap covers three
+                // folders in one step, so it keeps the single hint line.
+                if (hint == null) hint = "Allow photo access in Settings to include your photos."
+            }
         }
 
         return DeviceScanPlan(sources = sources, notCovered = notCovered, gapHint = hint)

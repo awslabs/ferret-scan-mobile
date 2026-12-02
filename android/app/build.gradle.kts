@@ -208,7 +208,13 @@ dependencies {
     // gomobile bind emits mobile.aar; it needs go's support runtime too.
     implementation(files("$rootDir/libs/mobile.aar"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
+    // Keep this BOM on the Compose line the RUNTIME classpath resolves to. TelemetryDeck's
+    // kotlin-sdk 7.1.0 pulls lifecycle 2.10, whose lifecycle-viewmodel-compose depends on
+    // Compose 1.9 — but only at runtime, so with an older BOM the app COMPILED against 1.7.3
+    // and RAN on 1.9.0. 1.9 dropped the FlowRow overload the 1.7 compiler emitted calls to,
+    // and the Dashboard crashed with NoSuchMethodError as soon as File Health came on
+    // screen. `verifyComposeAlignment` below fails the build if the two drift apart again.
+    val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -266,3 +272,41 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Compose must be the same version at compile time and at runtime. A library can raise Compose
+// on the runtime classpath alone (see the BOM comment above); the app then calls methods that
+// no longer exist, which compiles, passes every unit test, and crashes on a device. This makes
+// that drift a build failure. Runs before every build, for both build types.
+val verifyComposeAlignment by tasks.registering {
+    group = "verification"
+    description = "Fails when Compose resolves to different versions at compile time and runtime."
+    val pairs = listOf("debug", "release").map { variant ->
+        Triple(
+            variant,
+            configurations.named("${variant}CompileClasspath")
+                .flatMap { it.incoming.artifacts.resolvedArtifacts },
+            configurations.named("${variant}RuntimeClasspath")
+                .flatMap { it.incoming.artifacts.resolvedArtifacts },
+        )
+    }
+    pairs.forEach { (_, compile, runtime) -> inputs.files(compile.map { a -> a.map { it.file } }); inputs.files(runtime.map { a -> a.map { it.file } }) }
+    doLast {
+        fun composeVersions(artifacts: Set<org.gradle.api.artifacts.result.ResolvedArtifactResult>) =
+            artifacts.mapNotNull { it.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+                .filter { it.group.startsWith("androidx.compose.") }
+                .associate { "${it.group}:${it.module}" to it.version }
+        val problems = pairs.flatMap { (variant, compile, runtime) ->
+            val c = composeVersions(compile.get())
+            val r = composeVersions(runtime.get())
+            c.keys.intersect(r.keys).filter { c[it] != r[it] }
+                .map { "$variant: $it compiles against ${c[it]} but runs on ${r[it]}" }
+        }
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "Compose versions drifted between compile and runtime classpaths — raise the " +
+                    "compose-bom to the runtime line:\n  " + problems.joinToString("\n  "),
+            )
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyComposeAlignment) }

@@ -274,6 +274,12 @@ fun FerretScanApp(
     // Quick Scan falling back to a picker forever. Same treatment the notification
     // permission gets below.
     var deepScanGranted by remember { mutableStateOf(DeepScanAccess.isGranted()) }
+    val ctx = LocalContext.current
+    // Photo-library access, given the same live-grant treatment: it is changed in the system
+    // Settings app (or in the OS permission dialog), so nothing in this composition's snapshot
+    // moves when the user comes back and a plain call in the body would never be re-evaluated.
+    // Hoisted here because Home's device-scan plan and the Settings row both read it.
+    var photoAccess by remember { mutableStateOf(PhotoLibraryAccess.current(ctx)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -282,6 +288,7 @@ fun FerretScanApp(
                     showCover = false
                     // Pick up a grant that landed (or was revoked) while we were away.
                     deepScanGranted = DeepScanAccess.isGranted()
+                    photoAccess = PhotoLibraryAccess.current(ctx)
                 }
                 Lifecycle.Event.ON_STOP -> vm.onLeavingForeground()
                 else -> {}
@@ -295,7 +302,6 @@ fun FerretScanApp(
     // when the user opted into remembering the folder; otherwise the transient
     // grant the picker already returned is enough to scan this session and no
     // access survives process death — the privacy-first default.
-    val ctx = LocalContext.current
 
     // Move from the landing to the file list. Popping up to LANDING (and not
     // re-adding it) keeps the back stack a clean LANDING → FILES, so a second folder
@@ -322,6 +328,32 @@ fun FerretScanApp(
         vm.selectTree(uri, folderLabel(uri))
         // A folder was just picked → show its file list.
         openFiles()
+    }
+
+    // Set when the request comes from Home's device-scan card, which has nothing to scan yet:
+    // the grant is the setup, so it is followed straight by the scan. Set only there — the
+    // Settings row's "Allow" grants access and stays put.
+    var scanAfterPhotoGrant by remember { mutableStateOf(false) }
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        // Re-read rather than trusting the result map: on Android 14 the user's "Select photos"
+        // choice grants READ_MEDIA_VISUAL_USER_SELECTED and the map reports READ_MEDIA_IMAGES
+        // as denied, which read naively looks like a refusal. current() applies the same
+        // three-way rule everywhere.
+        photoAccess = PhotoLibraryAccess.current(ctx)
+        if (scanAfterPhotoGrant) {
+            scanAfterPhotoGrant = false
+            // Declined (or declined before, so Android showed no dialog at all): the folder
+            // picker is the remaining way to give the scan something to read.
+            if (photoAccess != PhotoAccess.NONE) vm.scanDevice() else treePicker.launch(null)
+        }
+    }
+    fun requestPhotoAccess(thenScan: Boolean) {
+        scanAfterPhotoGrant = thenScan
+        photoPermissionLauncher.launch(
+            PhotoLibraryAccess.permissionsFor(Build.VERSION.SDK_INT).toTypedArray(),
+        )
     }
 
     // Run a Quick-Scan preset (Downloads / Camera). The VM decides the door: with
@@ -463,14 +495,24 @@ fun FerretScanApp(
                     deepScanActive = deepScanActive,
                     // Recomputed when the grant changes (deepScanActive is live state re-read
                     // on ON_RESUME, since the grant is toggled in the system Settings app).
-                    deviceScanPlan = remember(deepScanActive, state.hasFolder, state.folderName) {
+                    deviceScanPlan = remember(deepScanActive, state.hasFolder, state.folderName, photoAccess) {
                         DeviceScanPlanner.plan(
                             deepScanGranted = deepScanActive,
                             directPathFor = { it.directPath() },
-                            rememberedTreeName = state.folderName.takeIf { state.hasFolder },
+                            // From the VM's actual source, not state.folderName: a device
+                            // session's label is not a folder. Re-read whenever the keys move.
+                            rememberedTreeName = vm.rememberedTreeName(),
+                            photoAccess = photoAccess,
                         )
                     },
                     isScanning = state.isScanning || state.isDetecting,
+                    scanProgressLabel = state.photoProgress?.label,
+                    // Nothing to scan yet: ask for the photo library first, the one permission
+                    // that gives the scan something to read with no further setup (iOS's device
+                    // scan works the same way). If declined, the folder picker follows.
+                    onSetUpDevice = if (photoAccess == PhotoAccess.NONE) {
+                        { requestPhotoAccess(thenScan = true) }
+                    } else null,
                     onScanDevice = { vm.scanDevice() },
                     onCancelScan = { vm.cancelScan() },
                     // Photo/OCR scan (backlog #14): pick images, OCR on-device, scan.
@@ -578,25 +620,8 @@ fun FerretScanApp(
                 // composition's snapshot moves when the user comes back and a plain call in the
                 // body would never be re-evaluated — leaving the row stuck on the pre-grant
                 // value, which is the bug deepScanGranted's comment already describes.
-                var photoAccess by remember { mutableStateOf(PhotoLibraryAccess.current(ctx)) }
-                DisposableEffect(settingsLifecycle) {
-                    val obs = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            photoAccess = PhotoLibraryAccess.current(ctx)
-                        }
-                    }
-                    settingsLifecycle.lifecycle.addObserver(obs)
-                    onDispose { settingsLifecycle.lifecycle.removeObserver(obs) }
-                }
-                val photoPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) {
-                    // Re-read rather than trusting the result map: on Android 14 the user's
-                    // "Select photos" choice grants READ_MEDIA_VISUAL_USER_SELECTED and the map
-                    // reports READ_MEDIA_IMAGES as denied, which read naively looks like a
-                    // refusal. current() applies the same three-way rule everywhere.
-                    photoAccess = PhotoLibraryAccess.current(ctx)
-                }
+                // Photo access is the hoisted `photoAccess` state (re-read on ON_RESUME and
+                // after the permission dialog), shared with Home's device-scan plan.
                 // The on-device-AI device capability, resolved OFF the main thread (the
                 // ML Kit status check is a suspend call) and refreshed when returning
                 // from the model-setup flow. Starts "checking"; on the >99% of devices
@@ -627,11 +652,7 @@ fun FerretScanApp(
                         }
                     },
                     photoAccess = photoAccess,
-                    onRequestPhotoAccess = {
-                        photoPermissionLauncher.launch(
-                            PhotoLibraryAccess.permissionsFor(Build.VERSION.SDK_INT).toTypedArray(),
-                        )
-                    },
+                    onRequestPhotoAccess = { requestPhotoAccess(thenScan = false) },
                     // Once a decision is recorded Android will not show the dialog again, so
                     // "Change" has to go to the OS page — an in-app request there would be a
                     // button that silently does nothing.

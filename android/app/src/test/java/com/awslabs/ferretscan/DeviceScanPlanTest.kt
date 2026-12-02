@@ -36,7 +36,9 @@ class DeviceScanPlanTest {
         paths: (QuickScanPreset) -> String? = allPresent,
         remembered: String? = null,
         photos: Boolean = false,
-    ) = DeviceScanPlanner.plan(deepScan, paths, remembered, photos)
+    ) = DeviceScanPlanner.plan(
+        deepScan, paths, remembered, if (photos) PhotoAccess.FULL else PhotoAccess.NONE,
+    )
 
     // --- the label can never outrun the scan ------------------------------------
 
@@ -114,7 +116,7 @@ class DeviceScanPlanTest {
         // the tiles below), Pictures (scan it from the tiles below) and your photo library" —
         // accurate and unreadable. One list, one instruction.
         val p = plan(deepScan = true)
-        assertEquals("Scan photos from the tiles below.", p.gapHint)
+        assertEquals("Allow photo access in Settings to include your photos.", p.gapHint)
         p.notCovered.forEach {
             assertFalse("a gap name must not carry its own reason: $it", it.contains("("))
         }
@@ -185,7 +187,118 @@ class DeviceScanPlanTest {
         val p = plan(deepScan = false, remembered = "Docs", photos = false)
         assertTrue(p.gapHint!!.contains("All-files access"))
         // …and with storage sorted, the photo hint gets the line.
-        assertEquals("Scan photos from the tiles below.", plan(deepScan = true).gapHint)
+        assertEquals(
+            "Allow photo access in Settings to include your photos.",
+            plan(deepScan = true).gapHint,
+        )
+    }
+
+    // --- the photo library as a source ------------------------------------------
+
+    @Test
+    fun photoAccessAloneIsEnoughForAOneTapScan() {
+        // THE point of the change: one permission dialog, and a fresh install has something to
+        // scan with no folder picking and no trip to the system Settings app.
+        val p = plan(deepScan = false, photos = true)
+        assertTrue(p.hasAnySource)
+        assertEquals(listOf("Photos"), p.sources.map { it.label })
+        assertTrue(p.sources.single().isPhotoLibrary)
+        assertEquals("Scan Photos", p.buttonLabel)
+        assertFalse(p.notCovered.contains("text inside your photos"))
+    }
+
+    @Test
+    fun photosJoinTheFoldersAndComeLast() {
+        // Folders first (fast, and their findings are files the user can act on), photos last
+        // (an OCR pass over 200 images is minutes) — iOS's order.
+        val p = plan(deepScan = true, photos = true)
+        assertEquals(listOf("Downloads", "Camera", "Pictures", "Photos"), p.sources.map { it.label })
+        assertEquals("Covers Downloads, Camera, Pictures and Photos", p.coverageLine)
+        assertEquals("Scan My Device", p.buttonLabel)
+
+        // A remembered folder plus photos is two places, so it earns the device-wide label.
+        val tree = plan(deepScan = false, remembered = "Documents", photos = true)
+        assertEquals(listOf("Documents", "Photos"), tree.sources.map { it.label })
+        assertEquals("Scan My Device", tree.buttonLabel)
+    }
+
+    @Test
+    fun aPartialGrantIsNamedAsTheSubsetItIs() {
+        // Under "Select photos" MediaStore returns only the picked photos, silently. Calling the
+        // source "Photos" would describe a library the scan never saw.
+        val p = DeviceScanPlanner.plan(false, allPresent, null, PhotoAccess.SELECTED)
+        assertEquals(listOf("Selected photos"), p.sources.map { it.label })
+        assertEquals("Scan Selected photos", p.buttonLabel)
+    }
+
+    @Test
+    fun thePhotoSourceIsNeverMistakenForAFolder() {
+        // scanDevice splits sources into direct-path roots, a SAF tree, and the photo library.
+        // A photo source with a path would be walked as a folder; one not flagged would be read
+        // as a SAF tree and send a photos-only scan down the tree path.
+        val photo = plan(deepScan = true, photos = true).sources.single { it.isPhotoLibrary }
+        assertNull(photo.directPath)
+        val fn = source("ScanViewModel.kt")
+            .substringAfter("fun scanDevice()").substringBefore("\n    }")
+        assertTrue(fn.contains("it.directPath == null && !it.isPhotoLibrary"))
+        assertTrue(
+            "the scan must re-read photo access, not trust the card",
+            fn.contains("photoAccess = PhotoLibraryAccess.current("),
+        )
+    }
+
+    @Test
+    fun thePhotoPassJoinsTheSessionRatherThanReplacingIt() {
+        val vm = source("ScanViewModel.kt")
+        val pass = vm.substringAfter("private suspend fun runPhotoPass(").substringBefore("\n    }")
+        // "All photos" is stored as 0, which recentImages reads as "none".
+        assertTrue(pass.contains("if (it <= 0) Int.MAX_VALUE"))
+        // An unread photo is unknown, not clean, so it rides the partial-results channel.
+        assertTrue(pass.contains("accessErrors = it.accessErrors +"))
+        val device = vm.substringAfter("fun scanDevice()").substringBefore("private suspend fun runPhotoPass(")
+        assertTrue("one session id for folders and photos",
+            device.contains("recordDeviceScan(roots, session)") &&
+                device.contains("recordPhotoPass(it, session)"))
+        // The photo record lives under the same location the Photos screen uses, so the two
+        // supersede each other, and keeps the read-something precondition.
+        val record = vm.substringAfter("private fun recordPhotoPass(").substringBefore("\n    }")
+        assertTrue(record.contains("folderPath = PhotoScanner.INSIGHTS_FOLDER_PATH"))
+        assertTrue(record.contains("if (outcome.scanned <= 0) return"))
+        assertTrue(record.contains("insights.resetGeneration != scanStartResetGeneration"))
+        // And a folder's record must not swallow the merged photo rows.
+        val folder = vm.substringAfter("private fun recordCompletedScan(").substringBefore("\n    }")
+        assertTrue(folder.contains("filterKeys { !isPhotoPath(it) }"))
+    }
+
+    @Test
+    fun photoTextIsDroppedWhenTheAppLeavesTheForeground() {
+        // The OCR text is plaintext extracted from the user's photos; it gets the same lifetime
+        // as a revealed value. The Photos screen does this in its own ON_STOP.
+        val fn = source("ScanViewModel.kt")
+            .substringAfter("fun onLeavingForeground()").substringBefore("\n    }")
+        assertTrue(fn.contains("photoResults.clear()"))
+        assertTrue(fn.contains("photoScanner.clearCache()"))
+    }
+
+    @Test
+    fun rescanReRunsTheDeviceScanAndTheCardReadsTheRealFolder() {
+        // Found on a device. scanContents() re-reads one folder, and a device session has none
+        // (or more than one), so Rescan was a button that did nothing.
+        val vm = source("ScanViewModel.kt")
+        val rescan = vm.substringAfter("fun scanContents()").substringBefore("\n    }")
+        assertTrue(rescan.contains("if (deviceSession) {") && rescan.contains("scanDevice()"))
+        // And a device session's label ("Photos", "This device") is not a remembered folder:
+        // reading it as one made the card say "Covers Photos and Photos".
+        assertTrue(vm.contains("if (sourceTreeUri != null) folderLabel.ifBlank { null } else null"))
+        assertTrue(source("MainActivity.kt").contains("rememberedTreeName = vm.rememberedTreeName()"))
+        assertFalse(source("MainActivity.kt").contains("rememberedTreeName = state.folderName"))
+    }
+
+    @Test
+    fun aPhotoPathIsRecognised() {
+        assertTrue(isPhotoPath(PhotoScanner.photoIdentity("some text")))
+        assertFalse(isPhotoPath("/storage/emulated/0/Download/photo.jpg"))
+        assertFalse(isPhotoPath(PhotoScanner.INSIGHTS_FOLDER_PATH))
     }
 
     // --- the wiring -------------------------------------------------------------
@@ -223,7 +336,7 @@ class DeviceScanPlanTest {
         // A lone SAF tree still goes through reload(), which already owns that path — the
         // session is for MULTIPLE direct-path roots, not a reimplementation of the single-tree
         // case.
-        assertTrue(fn.contains("reload(thenScanContents = true)"))
+        assertTrue(fn.contains("reload(thenScanContents = true, withPhotos = withPhotos"))
     }
 
     @Test
