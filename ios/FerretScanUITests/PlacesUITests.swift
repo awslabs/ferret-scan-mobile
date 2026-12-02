@@ -11,27 +11,37 @@ import XCTest
 /// here: it opens the system Files screen, which runs out of process, and the Photos
 /// question is a system alert. What each button does is pinned by PlacesFlowTests; these
 /// prove the screens offer them and that the way out works.
+///
+/// `-icloudAvailable <0|1>` pins what the device claims about iCloud, so both lists are
+/// testable on any machine regardless of its real sign-in state.
 final class PlacesUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private let title = "Where should Ferret Scan look?"
 
-    func testFirstLaunchAsksWhereToLookAndSkipForNowLeavesIt() {
+    func testFirstLaunchOffersOnlyPlacesThisDeviceCanHave() {
+        // Signed OUT of iCloud: the common case for a fresh device. iCloud Drive cannot
+        // exist, so its row must not be offered — tapping its Allow would open the Files
+        // screen somewhere else entirely, with Open enabled on the wrong folder.
         let app = Self.makeAppUnderTest()
-        app.launchArguments = ["-showPlacesSetup"]
+        app.launchArguments = ["-showPlacesSetup", "-icloudAvailable", "0"]
         app.launch()
 
         let heading = app.staticTexts[title]
         XCTAssertTrue(heading.waitForExistence(timeout: 20), "the first-launch places screen did not appear")
 
-        // Each offered folder place has a row with its one button (a fresh simulator has
-        // allowed nothing, so each says Allow), plus another folder and the walk.
-        for id in ["PlaceAction-downloads", "PlaceAction-iCloudDrive", "PlaceAction-onMyDevice"] {
+        for id in ["PlaceAction-downloads", "PlaceAction-onMyDevice"] {
             XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5),
                           "no Allow on \(id). Buttons: "
                           + "\(app.buttons.allElementsBoundByIndex.map(\.identifier).prefix(16))")
             XCTAssertEqual(app.buttons[id].label, "Allow")
         }
+        XCTAssertFalse(app.staticTexts["iCloud Drive"].exists,
+                       "iCloud Drive offered on a device with no iCloud account")
+        // The app's own folder needs no Allow, so the setup screen does not ask about
+        // it; Settings lists it (see testSettingsListsThePlacesIncludingTheAppsOwnFolder).
+        XCTAssertFalse(app.staticTexts["Ferret Scan's folder"].exists,
+                       "the setup screen should ask only about places that need an answer")
         XCTAssertTrue(app.buttons["AddFolder"].exists, "no way to choose another folder")
         XCTAssertTrue(app.buttons["AllowEverything"].exists, "Allow everything is not offered")
 
@@ -45,21 +55,42 @@ final class PlacesUITests: XCTestCase {
                       "closing the screen did not land on the tabs")
     }
 
-    func testHomeReOffersThePlacesScreenWhileNothingIsAllowed() {
+    func testICloudDriveIsOfferedOnceICloudIsAvailable() {
         let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-showPlacesSetup", "-icloudAvailable", "1"]
         app.launch()
 
-        // A plain UI-test launch must not open on the first-launch screen: every other
-        // suite depends on landing on the tabs.
-        let manage = app.buttons["ManagePlaces"]
-        XCTAssertTrue(manage.waitForExistence(timeout: 20), "Home has no Places card")
-        XCTAssertFalse(app.staticTexts[title].exists, "the first-launch screen covered a UI-test launch")
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 20),
+                      "the first-launch places screen did not appear")
+        XCTAssertTrue(app.buttons["PlaceAction-iCloudDrive"].waitForExistence(timeout: 5),
+                      "iCloud Drive missing although iCloud is available")
+        XCTAssertEqual(app.buttons["PlaceAction-iCloudDrive"].label, "Allow")
+    }
 
-        XCTAssertTrue(manage.waitForHittable(timeout: 10), "the Places card's button is not tappable")
-        manage.tap()
-        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10),
-                      "the Places card did not open the places screen")
-        XCTAssertTrue(app.buttons["PlaceAction-downloads"].waitForExistence(timeout: 5),
-                      "the places screen has no Downloads row")
+    func testSettingsListsThePlacesIncludingTheAppsOwnFolder() {
+        // Home no longer carries the "Scanning N places" card; Settings owns the list.
+        let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-icloudAvailable", "0"]
+        app.launch()
+
+        XCTAssertTrue(app.tabBars.buttons["Home"].waitForHittable(timeout: 20), "no tab bar")
+        XCTAssertFalse(app.buttons["ManagePlaces"].exists,
+                       "the places card should live in Settings now, not on Home")
+
+        app.buttons["Settings"].firstMatch.tap()
+        let header = app.staticTexts["PlacesCardTitle"]
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "Settings has no places section")
+        // The app's own folder is covered without asking, so it alone makes the count.
+        XCTAssertTrue(header.label.localizedCaseInsensitiveContains("scanning"),
+                      "with the app's own folder auto-covered the header should count it, "
+                      + "got: \(header.label)")
+        // The row sits at the end of the places section; a Form renders rows lazily, so
+        // scroll until it exists rather than asserting from the top.
+        let own = app.staticTexts["Ferret Scan's folder"]
+        for _ in 0..<4 where !own.exists { app.swipeUp() }
+        XCTAssertTrue(own.waitForExistence(timeout: 5),
+                      "Settings should list the auto-covered app folder")
+        XCTAssertFalse(app.staticTexts["iCloud Drive"].exists,
+                       "iCloud Drive listed in Settings on a device with no iCloud account")
     }
 }

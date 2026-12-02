@@ -38,7 +38,8 @@ struct DeviceScanSetupView: View {
                 header
             }
             Section {
-                PlacesListView(model: model, showsAllowEverything: false)
+                PlacesListView(model: model, showsAllowEverything: false,
+                               showsAutoMapped: false)
             } footer: {
                 PlacesFootnote(model: model)
             }
@@ -120,7 +121,11 @@ struct DeviceScanSetupView: View {
     /// opened to look at the places. Opened to start a scan it stays "Skip for now",
     /// because its way forward is Start Scan.
     private var dismissTitle: String {
-        (onStart == nil && model.allowedCount > 0) ? "Done" : "Skip for now"
+        // User-allowed only: the app's own folder is covered without an answer, and
+        // "Done" on a screen where the user answered nothing would misreport a skip.
+        (onStart == nil && PlacesFlow.userAllowedCount(photos: model.photos,
+                                                       places: model.places) > 0)
+            ? "Done" : "Skip for now"
     }
 }
 #endif

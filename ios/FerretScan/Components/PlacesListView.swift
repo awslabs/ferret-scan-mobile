@@ -92,6 +92,13 @@ final class PlacesModel: ObservableObject {
 
     var attention: [PlaceAttention] { PlacesFlow.attention(photos: photos, places: places) }
 
+    /// "Inside On My iPhone…" for a place another allowed place already covers.
+    func overlapNote(for place: ScanPlace) -> String? {
+        PlacesFlow.overlapNote(for: place, in: places,
+                               recursive: settings.recursive,
+                               includeHidden: settings.includeHidden)
+    }
+
     var hint: String { PlacesFlow.hint(focus: focus) }
 
     /// Re-read every status. Probing reads each granted folder's top level once, which is
@@ -219,11 +226,14 @@ struct PlacesListView: View {
     /// Settings shows "Allow everything" as a row; the first-launch screen puts it in its
     /// bottom bar instead, as the screen's main action.
     var showsAllowEverything = true
+    /// Settings lists the places covered without asking (the app's own folder); the
+    /// first-launch screen asks only about places that NEED an answer.
+    var showsAutoMapped = true
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         photosRow
-        ForEach(model.places) { place in
+        ForEach(model.places.filter { showsAutoMapped || $0.kind != .appFolder }) { place in
             folderRow(place)
         }
         anotherFolderRow
@@ -268,7 +278,8 @@ struct PlacesListView: View {
     private func folderRow(_ place: ScanPlace) -> some View {
         let row = PlaceRow(icon: place.kind.icon, title: PlacesFlow.title(of: place),
                            detail: PlacesFlow.detail(of: place), status: place.status.label,
-                           tone: PlaceTone(place.status), statusID: place.id) {
+                           tone: PlaceTone(place.status), statusID: place.id,
+                           overlapNote: model.overlapNote(for: place)) {
             if let title = PlacesFlow.actionTitle(for: place.status) {
                 Button(title) { model.allow(place) }
                     .buttonStyle(.bordered)
@@ -400,16 +411,21 @@ private struct PlaceRow<Action: View>: View {
     let status: String?
     let tone: PlaceTone
     let statusID: String
+    /// Set when another allowed place already covers this folder (RootOverlap), so the
+    /// user can see why its files are not scanned twice.
+    let overlapNote: String?
     let action: () -> Action
 
     init(icon: String, title: String, detail: String, status: String?, tone: PlaceTone,
-         statusID: String, @ViewBuilder action: @escaping () -> Action) {
+         statusID: String, overlapNote: String? = nil,
+         @ViewBuilder action: @escaping () -> Action) {
         self.icon = icon
         self.title = title
         self.detail = detail
         self.status = status
         self.tone = tone
         self.statusID = statusID
+        self.overlapNote = overlapNote
         self.action = action
     }
 
@@ -430,6 +446,13 @@ private struct PlaceRow<Action: View>: View {
                 if let status = status {
                     StatusChip(text: status, tone: tone)
                         .accessibilityIdentifier("PlaceStatus-\(statusID)")
+                }
+                if let overlapNote {
+                    Label(overlapNote, systemImage: "square.on.square")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("PlaceOverlap-\(statusID)")
                 }
             }
             Spacer(minLength: 8)

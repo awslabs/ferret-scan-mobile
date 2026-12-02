@@ -71,10 +71,10 @@ struct HomeView: View {
                     // The dials report on a scan that already happened; a user who has
                     // not scanned yet needs the verb, not the history.
                     deviceScanCard
-                    // What the button covers, and any place that needs fixing first
-                    // (issue #78). BELOW the button and in the flow, so a banner can never
-                    // cover it. With nothing allowed, the card re-offers the places screen.
-                    PlacesOverview(settings: settings, onManage: { placesSheet = .manage })
+                    // Any place that needs fixing first (issue #78). BELOW the button and
+                    // in the flow, so a banner can never cover it. The "Scanning N places"
+                    // card moved to Settings, where the places list lives.
+                    PlacesOverview(settings: settings)
                     #endif
                     riskCards
                     if !recentLocations.isEmpty { recentSection }

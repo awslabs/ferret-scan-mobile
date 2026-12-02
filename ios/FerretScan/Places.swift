@@ -36,6 +36,10 @@ enum PlaceKind: String, Codable, CaseIterable {
     case iCloudDrive
     /// iOS: the Files app's "On My iPhone" / "On My iPad" (the local file provider).
     case onMyDevice
+    /// iOS: the app's own Documents folder ("On My iPhone > Ferret Scan"). Readable
+    /// without any grant, so it is never recorded: `places()` synthesizes it, always
+    /// allowed, and the device scan covers it. Never offered (nothing to allow).
+    case appFolder
     /// macOS only.
     case desktop
     /// macOS only.
@@ -44,6 +48,8 @@ enum PlaceKind: String, Codable, CaseIterable {
     case custom
 
     /// The places offered on this platform, in the order the setup list shows them.
+    /// `appFolder` is deliberately absent: it needs no Allow, so it is synthesized by
+    /// `ScanSettings.places()` instead of offered.
     static var offered: [PlaceKind] {
         #if os(macOS)
         return [.downloads, .desktop, .documents, .iCloudDrive]
@@ -52,7 +58,17 @@ enum PlaceKind: String, Codable, CaseIterable {
         #endif
     }
 
-    /// Everything except Photos is a folder grant.
+    /// Whether this place can exist on this device right now. iCloud Drive exists only
+    /// while an iCloud account is signed in — checkable without any permission via
+    /// `ubiquityIdentityToken` — so a signed-out device does not offer it (it would
+    /// open a picker on a folder that is not there, and the grant could never match).
+    /// Re-read every time `places()` runs, so signing in makes the row appear on the
+    /// next look at the list. Everything else is always offerable.
+    func isAvailable(iCloud: Bool) -> Bool {
+        self == .iCloudDrive ? iCloud : true
+    }
+
+    /// Everything except Photos is a folder grant (appFolder a grant-free folder).
     var isFolder: Bool { self != .photos }
 
     /// The name a person knows the place by.
@@ -62,6 +78,7 @@ enum PlaceKind: String, Codable, CaseIterable {
         case .downloads: return "Downloads"
         case .iCloudDrive: return "iCloud Drive"
         case .onMyDevice: return "On My \(Self.deviceWord)"
+        case .appFolder: return "Ferret Scan's folder"
         case .desktop: return "Desktop"
         case .documents: return "Documents"
         case .custom: return "Another folder"
@@ -80,6 +97,8 @@ enum PlaceKind: String, Codable, CaseIterable {
             #endif
         case .iCloudDrive: return "Your files and folders in iCloud"
         case .onMyDevice: return "Files stored only on this \(Self.deviceWord)"
+        case .appFolder:
+            return "On My \(Self.deviceWord) > Ferret Scan. Covered automatically — no permission needed."
         case .desktop: return "Screenshots land here"
         case .documents: return "Your documents folder"
         case .custom: return "Pick any folder yourself"
@@ -93,6 +112,7 @@ enum PlaceKind: String, Codable, CaseIterable {
         case .downloads: return "arrow.down.circle"
         case .iCloudDrive: return "icloud"
         case .onMyDevice: return Self.deviceWord == "iPad" ? "ipad" : "iphone"
+        case .appFolder: return "folder.badge.gearshape"
         case .desktop: return "desktopcomputer"
         case .documents: return "doc.text"
         case .custom: return "folder"
@@ -105,13 +125,19 @@ enum PlaceKind: String, Codable, CaseIterable {
     /// (the iOS local provider) or is not a folder.
     var startingURL: URL? {
         switch self {
-        case .photos, .custom, .onMyDevice:
+        case .photos, .custom, .onMyDevice, .appFolder:
             return nil
         case .downloads:
             #if os(macOS)
             return Self.realHomeDirectory.appendingPathComponent("Downloads", isDirectory: true)
             #else
-            return Self.cloudDocs.appendingPathComponent("Downloads", isDirectory: true)
+            // The iCloud Downloads folder cannot exist while iCloud is signed out, and a
+            // hint the picker cannot honor silently opens it somewhere else (the local
+            // provider's root) with Open enabled — the trap behind issue "Allow Downloads
+            // recorded File Provider Storage". No hint beats a wrong hint.
+            return PlaceAvailability.isICloudAvailable
+                ? Self.cloudDocs.appendingPathComponent("Downloads", isDirectory: true)
+                : nil
             #endif
         case .iCloudDrive:
             return Self.cloudDocs
@@ -140,7 +166,10 @@ enum PlaceKind: String, Codable, CaseIterable {
             #if os(macOS)
             return "macOS asks whether Ferret Scan may read your Downloads folder. You can turn it off in System Settings > Privacy & Security > Files and Folders."
             #else
-            return "Safari saves downloads to iCloud Drive > Downloads, or On My \(Self.deviceWord) > Downloads. Open the folder, then tap Open."
+            if PlaceAvailability.isICloudAvailable {
+                return "Safari saves downloads to iCloud Drive > Downloads, or On My \(Self.deviceWord) > Downloads. Open the folder, then tap Open."
+            }
+            return "Browse > On My \(Self.deviceWord) > Downloads. Open the folder, then tap Open."
             #endif
         case .iCloudDrive:
             #if os(macOS)
@@ -149,6 +178,7 @@ enum PlaceKind: String, Codable, CaseIterable {
             return "Browse > iCloud Drive, then tap Open."
             #endif
         case .onMyDevice: return "Browse > On My \(Self.deviceWord), open the folder to scan, then tap Open."
+        case .appFolder: return "Already covered: files in On My \(Self.deviceWord) > Ferret Scan are always scanned."
         case .desktop, .documents: return "Click Allow with the folder shown. Nothing else is granted."
         case .custom:
             #if os(macOS)
@@ -166,6 +196,12 @@ enum PlaceKind: String, Codable, CaseIterable {
     /// row never claims a folder it does not stand for.
     static func infer(from url: URL, intended: PlaceKind? = nil) -> PlaceKind {
         if let known = knownKind(forPath: url.standardizedFileURL.path) { return known }
+        // The root of iOS's local provider is literally named "File Provider Storage".
+        // Whatever row the user came from, THAT folder is On My iPhone; recording it as
+        // "another folder" under its internal name reads as gibberish beside a row that
+        // still says Not set up (observed on a fresh device: Allow Downloads with no
+        // iCloud opens the picker here, and Open is one natural tap away).
+        if url.lastPathComponent == PlacesFlow.fileProviderRootName { return .onMyDevice }
         guard let intended, intended.isFolder, intended != .custom else { return .custom }
         let name = url.lastPathComponent
         switch intended {
@@ -294,6 +330,22 @@ struct ScanPlace: Identifiable, Equatable {
 }
 
 /// Bookmark creation and resolution, platform-correct in one place.
+/// What this device can offer right now, re-read on every look at the places list so
+/// signing in or out of iCloud changes the list on its next appearance. The check is
+/// permission-free: `ubiquityIdentityToken` is documented to be nil whenever no iCloud
+/// account (or iCloud Drive) is available to the app.
+enum PlaceAvailability {
+    /// Tests pin this so a suite never depends on the host's iCloud sign-in state.
+    static var overrideForTesting: Bool?
+
+    static var isICloudAvailable: Bool {
+        if let pinned = overrideForTesting { return pinned }
+        // The UI-test hook (DEBUG-only, like every LaunchOptions hook).
+        if let forced = LaunchOptions.icloudAvailable { return forced }
+        return FileManager.default.ubiquityIdentityToken != nil
+    }
+}
+
 enum PlaceGrantResolver {
     /// PLATFORM FORK: iOS bookmarks are implicitly security-scoped, so
     /// `.minimalBookmark` suffices; the macOS App Sandbox requires the bookmark to be

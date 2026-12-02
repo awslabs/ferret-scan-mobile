@@ -164,7 +164,7 @@ struct FerretScanApp: App {
         // whose access was lost would make the shortcut open nothing. (`places()` already
         // reports every folder as not set up while Keep access between launches is off.)
         let allowedFolders = settings.places(probe: true)
-            .filter { $0.kind.isFolder && $0.status == .allowed }.count
+            .filter { $0.kind.isFolder && $0.kind != .appFolder && $0.status == .allowed }.count
         if let title = PlacesFlow.rescanShortcutTitle(allowedFolders: allowedFolders) {
             shortcuts.insert(
                 UIApplicationShortcutItem(

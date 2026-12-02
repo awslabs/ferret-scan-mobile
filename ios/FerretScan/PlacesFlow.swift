@@ -145,9 +145,9 @@ enum PlacesFlow {
     }
 
     /// Remove is offered on a grant that exists, working or not. A row that was never set
-    /// up has nothing to remove.
+    /// up has nothing to remove, and the app's own folder has no grant to remove.
     static func canRemove(_ place: ScanPlace) -> Bool {
-        place.status == .allowed || place.status.needsAttention
+        place.kind != .appFolder && (place.status == .allowed || place.status.needsAttention)
     }
 
     /// The Photos row's chip.
@@ -198,16 +198,55 @@ enum PlacesFlow {
         var steps: [PlaceStep] = []
         if photos == .notAsked { steps.append(.photos) }
         guard canKeepFolders else { return steps }
-        for place in places where place.kind.isFolder && place.status != .allowed {
+        for place in places where place.kind.isFolder && place.kind != .appFolder
+            && place.status != .allowed {
             steps.append(.folder(place))
         }
         return steps
+    }
+
+    // MARK: - Overlapping places
+
+    /// The allowed place whose folder already covers `place`'s, if any (RootOverlap):
+    /// the same folder, or a folder it sits inside. A scan lists the shared files once,
+    /// and this is how the list says so. When two places are the SAME folder, the one
+    /// earlier in the list is the one kept, so exactly one of the two carries the note.
+    static func coveringPlace(for place: ScanPlace, in places: [ScanPlace],
+                              recursive: Bool, includeHidden: Bool) -> ScanPlace? {
+        guard place.status == .allowed, let url = place.url,
+              let index = places.firstIndex(where: { $0.id == place.id }) else { return nil }
+        let mine = RootOverlap.canonicalPath(url)
+        for (otherIndex, other) in places.enumerated() where otherIndex != index {
+            guard other.status == .allowed, let otherURL = other.url else { continue }
+            let theirs = RootOverlap.canonicalPath(otherURL)
+            guard RootOverlap.covers(theirs, mine, recursive: recursive, includeHidden: includeHidden)
+            else { continue }
+            if theirs == mine && otherIndex > index { continue }   // I am the one kept
+            return other
+        }
+        return nil
+    }
+
+    /// The line a covered place shows under its status.
+    static func overlapNote(for place: ScanPlace, in places: [ScanPlace],
+                            recursive: Bool, includeHidden: Bool) -> String? {
+        guard let cover = coveringPlace(for: place, in: places, recursive: recursive,
+                                        includeHidden: includeHidden),
+              let coverURL = cover.url, let url = place.url else { return nil }
+        let name = title(of: cover)
+        if RootOverlap.canonicalPath(coverURL) == RootOverlap.canonicalPath(url) {
+            return "Same folder as \(name). Its files are scanned once."
+        }
+        return "Inside \(name), which is already allowed. Its files are scanned once."
     }
 
     // MARK: - Home banner
 
     /// What Home says about a place that needs attention; nil for one that does not.
     static func attentionMessage(for place: ScanPlace) -> String? {
+        // The app's own folder has no grant to lose and no Allow again that could fix
+        // it; a probe failure there is not something the user can act on from here.
+        if place.kind == .appFolder { return nil }
         let name = title(of: place)
         switch place.status {
         case .accessLost: return "Ferret Scan lost access to \(name)"
@@ -233,10 +272,19 @@ enum PlacesFlow {
 
     // MARK: - Places card
 
-    /// How many places a device scan covers: every allowed folder place, and Photos when
-    /// allowed. A place that needs attention is not counted: it is not being scanned.
+    /// How many places a device scan covers: every allowed folder place (the app's own
+    /// folder included — it is scanned), and Photos when allowed. A place that needs
+    /// attention is not counted: it is not being scanned.
     static func allowedCount(photos: PhotosPlaceState?, places: [ScanPlace]) -> Int {
         places.filter { $0.kind.isFolder && $0.status == .allowed }.count + (photos == .allowed ? 1 : 0)
+    }
+
+    /// How many places the USER has allowed: `allowedCount` without the app's own
+    /// folder, which is covered without anyone answering anything. This is the count for
+    /// wording that means "you have answered" — the setup screen's Skip-vs-Done — and
+    /// for the quick action, which re-opens only remembered grants.
+    static func userAllowedCount(photos: PhotosPlaceState?, places: [ScanPlace]) -> Int {
+        allowedCount(photos: photos, places: places.filter { $0.kind != .appFolder })
     }
 
     static func cardTitle(allowedCount: Int) -> String {

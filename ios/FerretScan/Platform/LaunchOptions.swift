@@ -112,6 +112,11 @@ enum LaunchOptions {
     /// UI test reaches it.
     static var showPlacesSetup: Bool { debugArgs.contains("-showPlacesSetup") }
 
+    /// -icloudAvailable <0|1> pins what `PlaceAvailability` reports, so a UI test can
+    /// assert both the signed-in and the signed-out places list without controlling the
+    /// machine's real iCloud state. Read by PlaceAvailability; nil runs the real check.
+    static var icloudAvailable: Bool? { value(after: "-icloudAvailable").map { $0 == "1" } }
+
     /// This launch must NOT open on the first-launch places screen.
     ///
     /// Every UI suite launches through `makeAppUnderTest()`, which sets FERRET_UI_TESTING,

@@ -17,6 +17,10 @@ final class MacPlacesTests: XCTestCase {
 
     private let somewhere = URL(fileURLWithPath: "/tmp/ferret-places-test", isDirectory: true)
 
+    // Row composition must not depend on whether this Mac is signed into iCloud.
+    override func setUp() { PlaceAvailability.overrideForTesting = true }
+    override func tearDown() { PlaceAvailability.overrideForTesting = nil }
+
     /// A place as `ScanSettings.places()` would report it. A grant that resolves (allowed,
     /// access lost) has a URL; a place never set up or whose folder is gone has none.
     private func place(_ kind: PlaceKind, _ status: PlaceStatus,

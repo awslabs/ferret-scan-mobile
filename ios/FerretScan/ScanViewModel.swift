@@ -510,19 +510,58 @@ final class ScanViewModel: ObservableObject {
     /// - With several roots, the unreadable one is listed in `skippedFiles` with the
     ///   reason, counted in both totals so `unlistedFiles` stays exact, so the
     ///   "N skipped" sheet names the folder and the scan reads as partial.
+    ///
+    /// Overlapping roots — the same folder twice, or a folder and its own subfolder —
+    /// are listed ONCE (RootOverlap). Without this every file in the overlap was listed
+    /// twice and every finding in it reported twice. Two layers:
+    /// - A root already covered by a root walked cleanly (no fatal error, not truncated)
+    ///   is not walked at all. Roots are walked shallowest first so ancestors come first.
+    ///   A root covered only by one that failed or was cut is still walked, so nothing
+    ///   the user chose goes unlisted because a larger folder could not be read in full.
+    /// - Every listed file is keyed by its canonical path, and a file already listed is
+    ///   dropped with its count, so the totals stay exact for whatever got past the first.
     nonisolated static func findDocuments(in roots: [URL], recursive: Bool,
                                           includeHidden: Bool) async -> FindResult {
         var merged = FindResult()
         var unreadableRoots = 0
-        for root in roots {
+        var cleanlyWalked: [String] = []
+        var seenDocuments = Set<String>()
+        var seenSkipped = Set<String>()
+        for root in RootOverlap.walkOrder(roots) {
+            let canonical = RootOverlap.canonicalPath(root)
+            if cleanlyWalked.contains(where: {
+                RootOverlap.covers($0, canonical, recursive: recursive, includeHidden: includeHidden)
+            }) {
+                continue
+            }
             let result = await Task.detached {
                 DocumentFinder.find(in: root, recursive: recursive, includeHidden: includeHidden)
             }.value
-            merged.documents += result.documents
-            merged.skippedFiles += result.skippedFiles
-            merged.totalFiles += result.totalFiles
-            merged.skipped += result.skipped
+            var repeatedDocuments = 0
+            for doc in result.documents {
+                let key = RootOverlap.fileKey(doc.path, root: root, canonicalRoot: canonical)
+                if seenDocuments.insert(key).inserted {
+                    merged.documents.append(doc)
+                } else {
+                    repeatedDocuments += 1
+                }
+            }
+            var repeatedSkipped = 0
+            for file in result.skippedFiles {
+                let key = RootOverlap.fileKey(file.path, root: root, canonicalRoot: canonical)
+                if seenSkipped.insert(key).inserted {
+                    merged.skippedFiles.append(file)
+                } else {
+                    repeatedSkipped += 1
+                }
+            }
+            // A repeated file was counted in this root's totals too; take it back out.
+            merged.totalFiles += max(0, result.totalFiles - repeatedDocuments - repeatedSkipped)
+            merged.skipped += max(0, result.skipped - repeatedSkipped)
             merged.truncated = merged.truncated || result.truncated
+            if result.fatalError == nil && !result.truncated {
+                cleanlyWalked.append(canonical)
+            }
             guard let error = result.fatalError else { continue }
             unreadableRoots += 1
             if merged.fatalError == nil { merged.fatalError = error }

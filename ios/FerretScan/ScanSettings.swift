@@ -386,21 +386,48 @@ final class ScanSettings: ObservableObject {
     /// Photos is not a folder and is not listed here: the iOS UI composes its row
     /// from PhotoLibraryAccess. When "remember folders" is off nothing is kept, so
     /// every folder place reads as not set up.
-    func places(probe: Bool = true) -> [ScanPlace] {
+    func places(probe: Bool = true,
+                iCloudAvailable: Bool = PlaceAvailability.isICloudAvailable) -> [ScanPlace] {
         let records = rememberLastFolder ? placeRecords : []
         var result: [ScanPlace] = []
         for kind in PlaceKind.offered where kind.isFolder {
             if let record = records.last(where: { $0.kind == kind }) {
+                // An existing grant is always listed, available or not: signing out of
+                // iCloud turns the iCloud Drive row into "access lost" with Allow again,
+                // which is the honest report, not a silently vanished row.
                 result.append(PlaceStatusEngine.place(for: record, probe: probe))
-            } else {
+            } else if kind.isAvailable(iCloud: iCloudAvailable) {
                 result.append(ScanPlace(kind: kind, url: nil, name: kind.title,
                                         status: .notSetUp, addedAt: nil))
             }
+            // Unavailable and never granted: not shown. Offering Allow for a folder
+            // that cannot exist opens a picker somewhere else entirely.
         }
+        #if os(iOS)
+        // The app's own folder needs no grant, so it has no record: always present,
+        // always covered, shown so the user knows "On My iPhone > Ferret Scan" counts.
+        result.append(ScanSettings.appFolderPlace(probe: probe))
+        #endif
         for record in records where !PlaceKind.offered.contains(record.kind) {
             result.append(PlaceStatusEngine.place(for: record, probe: probe))
         }
         return result
+    }
+
+    /// The app's own Documents folder — "On My iPhone > Ferret Scan" in the Files app.
+    /// Readable without any grant, so the device scan always has at least this source.
+    /// Defined on both platforms (shared tests reach it); only iOS lists and scans it.
+    static var appFolderURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    static func appFolderPlace(probe: Bool) -> ScanPlace {
+        let url = appFolderURL
+        let status: PlaceStatus = probe
+            ? PlaceStatusEngine.probeStatus(of: url, securityScoped: false)
+            : .allowed
+        return ScanPlace(kind: .appFolder, url: url, name: PlaceKind.appFolder.title,
+                         status: status, addedAt: nil)
     }
 
     /// Stop remembering one folder. The grant itself ends when the app drops the

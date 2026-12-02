@@ -27,9 +27,12 @@ final class FolderBookmarksTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         suite = "folder-bookmarks-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
+        // Row composition must not depend on the host's iCloud sign-in state.
+        PlaceAvailability.overrideForTesting = true
     }
 
     override func tearDownWithError() throws {
+        PlaceAvailability.overrideForTesting = nil
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
