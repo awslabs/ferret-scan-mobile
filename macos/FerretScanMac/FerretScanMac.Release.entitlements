@@ -16,6 +16,14 @@
 	<true/>
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
+	<!-- Downloads (issue #78): read-only, and nothing is read until the user
+	     clicks Allow on its Places row, which makes macOS ask its own Files and
+	     Folders question (NSDownloadsFolderUsageDescription). The user turns it
+	     off in System Settings > Privacy & Security > Files and Folders and the
+	     app reports Downloads as access lost. Why there is no Desktop or
+	     Documents equivalent: see FerretScanMac.entitlements. -->
+	<key>com.apple.security.files.downloads.read-only</key>
+	<true/>
 	<!-- The anonymous-usage-telemetry egress (SPEC §2.14 / §7.1's one sanctioned
 	     exception). Required for any outbound HTTPS from a sandboxed macOS app.
 	     Dormant unless an App ID is injected; the Telemetry choke point can carry

@@ -3,8 +3,9 @@
 <plist version="1.0">
 <dict>
 	<!-- App Sandbox on in every channel (docs/macos-design.md §6): the
-	     NSOpenPanel/NSSavePanel powerbox grants exactly what the user picks,
-	     OS-enforcing the app's no-standing-access privacy model. -->
+	     NSOpenPanel/NSSavePanel powerbox grants exactly what the user picks.
+	     The one standing grant is read-only Downloads, which macOS asks the
+	     user about first (below). No temporary-exception entitlements. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<!-- Read-write: a sandboxed app needs user-selected.read-write for
@@ -12,9 +13,24 @@
 	     themselves never modify user files. This supersedes read-only. -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
-	<!-- "Remember last folder" (opt-in, default off) persists the grant as an
-	     app-scoped security bookmark. -->
+	<!-- Places (issue #78): every folder the user allows in the open panel is
+	     kept as an app-scoped security bookmark, so it is restored at launch
+	     ("Remember folders", on by default). -->
 	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- Downloads (issue #78): the one standard folder for which the App
+	     Sandbox offers a real permission, so it is the one place not granted
+	     through the open panel. READ-ONLY: scans never modify files. The app
+	     reads ~/Downloads only after the user clicks Allow on its row in
+	     Settings > Places; that first read makes macOS ask its own Files and
+	     Folders question, worded by NSDownloadsFolderUsageDescription in
+	     Info.plist. The user can turn it off at any time in System Settings >
+	     Privacy & Security > Files and Folders, and the app then reports
+	     Downloads as access lost instead of scanning around it. Desktop and
+	     Documents have no such entitlement under the sandbox and stay
+	     panel-granted. Same line in FerretScanMac.Release.entitlements;
+	     release-macos.yml fails a build without it. -->
+	<key>com.apple.security.files.downloads.read-only</key>
 	<true/>
 	<!-- This is the DEBUG/default set: com.apple.security.network.client is
 	     deliberately ABSENT, so a local/dev build is OS-guaranteed unable to send

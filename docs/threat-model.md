@@ -70,7 +70,7 @@ gomobile through `mobile-shared/`). See `SPEC.md` §0.
 | ID | Boundary | Why it's a boundary |
 |----|----------|---------------------|
 | **TB-1** | User ⇄ app UI | The user reveals/copies/exports raw values; screen-capture + app-switcher snapshots cross here. |
-| **TB-2** | App ⇄ OS file access | Untrusted **file content** enters here (user-picked folders/photos). The app gets a sandboxed, user-granted path; Android "Deep scan" widens it (opt-in). |
+| **TB-2** | App ⇄ OS file access | Untrusted **file content** enters here (user-picked folders/photos). The app gets a sandboxed, user-granted path; Android "Deep scan" widens it (opt-in); macOS Downloads is a standing read-only grant the user approves (§3). |
 | **TB-3** | App ⇄ App Group / shared storage | iOS widget + Insights read persisted data across a process/storage boundary. Must be masked-only. |
 | **TB-4** | App ⇄ on-device AI model | Untrusted file text is placed into an LLM prompt (Foundation Models, on-device). Prompt-injection surface. |
 | **TB-5** | Repo ⇄ build/supply chain | The engine + tools are fetched at build time; a compromised/drifted dependency reaches shipped bindings. Off-device but ships to every user. |
@@ -90,6 +90,21 @@ Single role: **the device's local user.** There is no privilege hierarchy, no
 remote actor with legitimate access, no admin/tenant separation. The app runs
 with ordinary app-sandbox privileges plus whatever file/photo access the user
 explicitly grants (and, on Android, an opt-in all-files "Deep scan").
+
+**macOS Downloads (Places, issue #78).** The Mac app carries one file entitlement
+beyond what the open panel grants: `com.apple.security.files.downloads.read-only`.
+It is read-only, and it grants nothing by itself. The app reads `~/Downloads` only
+after the user clicks Allow on the Downloads row in Settings ▸ Places, and that
+first read makes macOS ask its own Files and Folders question, worded by the app's
+`NSDownloadsFolderUsageDescription`. A yes is standing read-only access to that one
+folder, held by macOS rather than by the app, and the user can turn it off at any
+time in System Settings > Privacy & Security > Files and Folders; the app then
+reports Downloads as access lost, and a scan that could not read it as partial
+rather than clean. Removing the place in the app stops the scanning but leaves the
+macOS switch as it is, and the app says so. Desktop, Documents, iCloud Drive and any
+other folder stay granted only through the open panel, one security-scoped bookmark
+per folder the user confirmed. No temporary-exception entitlement is used, and the
+release lane fails a build whose signed entitlements or Info.plist lack either piece.
 
 ---
 

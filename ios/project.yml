@@ -294,6 +294,12 @@ targets:
         NSHumanReadableCopyright: "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved."
         # Photo OCR via the Photos-library picker (secondary source on macOS).
         NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."
+        # The text in macOS's own Files and Folders question, shown the first time the
+        # app reads ~/Downloads under com.apple.security.files.downloads.read-only
+        # (Places, issue #78; see FerretScanMac.entitlements). Keep it identical in the
+        # committed macos/FerretScanMac/Info.plist, which xcodegen regenerates from
+        # these properties; release-macos.yml fails a build that lacks it.
+        NSDownloadsFolderUsageDescription: "Ferret Scan reads the files in your Downloads folder, on this Mac only, to look for sensitive data such as account numbers and IDs. Nothing is uploaded."
         # macOS is its OWN TelemetryDeck app (separate App ID from iOS), so it
         # reads a DISTINCT build var. Dormant-by-default (empty unless injected).
         TelemetryDeckAppID: "$(TELEMETRY_DECK_APP_ID_MACOS)"

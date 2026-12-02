@@ -16,6 +16,8 @@ struct MacRootView: View {
     @ObservedObject var settings: ScanSettings
     @ObservedObject var vm: ScanViewModel
     @ObservedObject var insightsStore: InsightsStore
+    /// The places Scan My Mac covers (issue #78), shared with Settings ▸ Places.
+    @ObservedObject var places: MacPlacesStore
     @ObservedObject private var router = MacActionRouter.shared
 
     /// Photo-scan state is owned HERE, not inside the photo view: the Photos
@@ -38,6 +40,9 @@ struct MacRootView: View {
     /// PhotoScanContent, which opens the image panel — so that menu item does what
     /// its ellipsis promises rather than merely selecting the section.
     @State private var photoPickRequested = false
+    /// The Dock menu asked for Scan My Mac. Consumed by MacScanView, the same consumable
+    /// shape as `exportRequested` and for the same reason.
+    @State private var scanMyMacRequested = false
     /// Armed only by user-initiated content scans (Scan section / menu / Dock) —
     /// the Dashboard window opens once when that scan completes; silent rescans
     /// never arm it (exact iOS `autoShowDashboardOnScan` semantics).
@@ -70,9 +75,11 @@ struct MacRootView: View {
                          selectedTab: $selectedTab, scanIntent: $scanIntent)
             case .scan:
                 MacScanView(settings: settings, vm: vm, insightsStore: insightsStore,
+                            places: places,
                             scanIntent: $scanIntent,
                             autoShowDashboardOnScan: $autoShowDashboardOnScan,
                             exportRequested: $exportRequested,
+                            scanMyMacRequested: $scanMyMacRequested,
                             onScanPhotos: { selectedTab = .photos })
             case .photos:
                 PhotoScanContent(settings: settings, insightsStore: insightsStore,
@@ -86,6 +93,14 @@ struct MacRootView: View {
         .macWindowPrivacy()
         .onAppear { onLaunch() }
         .onChange(of: router.pending) { consumeRouterAction() }
+        // Places' statuses are recomputed when the app comes back to the front: that is
+        // when someone returns from System Settings (Downloads turned on or off) or from
+        // the Finder (a folder deleted or moved).
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            places.refresh(settings)
+        }
+        // Turning "Remember folders" off forgets every place; on shows them again.
+        .onChange(of: settings.rememberLastFolder) { places.refresh(settings) }
         // Appearance: one property replaces the whole iOS WindowStyleApplier —
         // NSApp.appearance is process-wide (all windows, sheets, panels, and
         // windows created later) and nil reverts to System cleanly.
@@ -132,15 +147,21 @@ struct MacRootView: View {
         // That is why exactly one test failed, always the alphabetically first one.
         if LaunchOptions.reportEverything { settings.sensitivity = .everything }
         #endif
-        // Seed a demo folder for previews/UI tests (DEBUG only), else restore a
-        // remembered folder (opt-in, default off) — RootTabView.onAppear parity.
+        // Seed a demo folder for previews/UI tests (DEBUG only), else restore EVERY
+        // allowed place (issue #78) — RootTabView.onAppear parity. This used to restore
+        // only the most recent folder (`resolveBookmark()`), so a person who had allowed
+        // Downloads and Documents reopened the app on one of them, and the scan bar's
+        // button covered half of what they had allowed.
         if !vm.hasFolder, let demo = LaunchOptions.seedDemoFolder ?? LaunchOptions.demoFolder {
             applySettingsToVM()
             vm.selectFolder(demo)
-        } else if !vm.hasFolder, let restored = settings.resolveBookmark() {
-            applySettingsToVM()
-            vm.selectFolder(restored)
+        } else if !vm.hasFolder {
+            MacPlaces.restore(into: vm, from: settings)
         }
+        // Reads only places that have a record, so a fresh container (a CI runner, the
+        // hosted unit-test app) reads no folder at all, and ~/Downloads is never read
+        // before the person clicked Allow on it.
+        places.refresh(settings)
         consumeRouterAction()
         // DEBUG launch hooks: jump straight to a section for screenshots/tests.
         if LaunchOptions.openInsights { selectedTab = .insights }
@@ -170,8 +191,9 @@ struct MacRootView: View {
             // request it was an exact duplicate of View ▸ Photos ⌘3.
             selectedTab = .photos
             photoPickRequested = true
-        case .scanLastFolder:
-            selectedTab = .scan; scanIntent = .rescanLastFolder
+        case .scanMyMac:
+            selectedTab = .scan
+            scanMyMacRequested = true   // consumed by MacScanView on appear/change
         case .rescan:
             // Rescan = re-run detection over the found documents (arms the
             // dashboard, like the results-bar Rescan).
@@ -234,10 +256,14 @@ struct MacRootView: View {
     private func handleScanCompleted() {
         // Record into Insights unless history was cleared mid-scan or the user
         // opted out (preventive — nothing written, not written-then-deleted).
-        if vm.hasScanned, settings.saveScanHistory, let folder = vm.folder,
+        // `recordLocationPath`, not the first folder's path: with every place restored
+        // a scan can cover several folders, and recording that under one of them would
+        // make a later scan of that one folder alone report the others' findings as
+        // resolved (ScanViewModel.recordLocationPath, ScanCompletion on iOS).
+        if vm.hasScanned, settings.saveScanHistory, let location = vm.recordLocationPath,
            insightsStore.resetGeneration == scanStartResetGeneration {
             insightsStore.recordScan(
-                folderPath: folder.path,
+                folderPath: location,
                 folderName: vm.folderName,
                 totalFiles: vm.documents.count,
                 findingsByPath: vm.findingsByPath)
@@ -263,6 +289,9 @@ struct MacRootView: View {
         autoShowDashboardOnScan = false
         if LaunchOptions.openDashboard { openWindow(id: MacWindowID.dashboard) }
         if LaunchOptions.openAllFindings { openWindow(id: MacWindowID.allFindings) }
+        // A scan is where an unreadable place shows itself; re-read the statuses so its
+        // banner appears beside the partial result.
+        places.refresh(settings)
     }
 }
 

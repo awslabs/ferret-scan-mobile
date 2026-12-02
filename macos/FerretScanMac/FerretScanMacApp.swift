@@ -10,7 +10,7 @@ final class MacActionRouter: ObservableObject {
     static let shared = MacActionRouter()
 
     enum Action: String {
-        case scanFolder, scanPhotos, scanLastFolder
+        case scanFolder, scanPhotos, scanMyMac
         case rescan, refreshFileList, exportReport
         case openDashboard, openAllFindings, openInsights, openHome, openScan, openPhotos
     }
@@ -34,12 +34,11 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         add("Scan Photos", .scanPhotos)
         add("Dashboard", .openDashboard)
         add("Insights", .openInsights)
-        // Exactly the iOS Quick Action rule: shown at slot 0 only when the
-        // opt-in is on AND a bookmark is actually stored.
-        let defaults = UserDefaults.standard
-        if defaults.bool(forKey: ScanSettings.Keys.rememberFolder),
-           defaults.data(forKey: ScanSettings.Keys.folderBookmark) != nil {
-            add("Scan Last Folder", .scanLastFolder, at: 0)
+        // The iOS Quick Action rule, for places: shown at slot 0 only when keeping
+        // folders is on AND a place is actually stored. It scans every place, so it is
+        // named for that (issue #78) rather than "Scan Last Folder".
+        if MacPlaces.dockOffersScanMyMac(UserDefaults.standard) {
+            add("Scan My Mac", .scanMyMac, at: 0)
         }
         return menu
     }
@@ -91,6 +90,9 @@ struct FerretScanMacApp: App {
     @StateObject private var settings = ScanSettings()
     @StateObject private var vm = ScanViewModel()
     @StateObject private var insightsStore = InsightsStore()
+    /// Places (issue #78), read by the main window AND the Settings window, so a place
+    /// allowed in one is shown in the other without waiting for a relaunch.
+    @StateObject private var placesStore = MacPlacesStore()
 
     init() {
         // Point the engine's transient extraction at the app's writable temp dir
@@ -148,7 +150,8 @@ struct FerretScanMacApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MacRootView(settings: settings, vm: vm, insightsStore: insightsStore)
+            MacRootView(settings: settings, vm: vm, insightsStore: insightsStore,
+                        places: placesStore)
                 .frame(minWidth: 900, minHeight: 600)
         }
         .commands { MacCommands() }
@@ -169,12 +172,12 @@ struct FerretScanMacApp: App {
         }
         .defaultSize(width: 760, height: 820)
 
-        // The standard macOS Settings scene (⌘,). The iOS "silent re-scan on
-        // Settings dismissal" trigger has no dismissal moment here — MacRootView
-        // debounces settings changes instead.
+        // The standard macOS Settings scene (⌘,), as two tabs: General (the shared
+        // SettingsView) and Places (issue #78). The iOS "silent re-scan on Settings
+        // dismissal" trigger has no dismissal moment here — MacRootView debounces
+        // settings changes instead.
         Settings {
-            SettingsView(settings: settings, currentFolders: vm.folders)
-                .frame(minWidth: 560, minHeight: 620)
+            MacSettingsView(settings: settings, places: placesStore, currentFolders: vm.folders)
         }
     }
 }

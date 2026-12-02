@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Ferret Scan reads the files in your Downloads folder, on this Mac only, to look for sensitive data such as account numbers and IDs. Nothing is uploaded.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

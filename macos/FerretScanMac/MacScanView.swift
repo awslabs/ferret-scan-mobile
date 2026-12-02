@@ -10,16 +10,27 @@ import UniformTypeIdentifiers
 /// list (columns are the sort control; grouping switches to sectioned lists),
 /// NSOpenPanel + drag-and-drop as folder doors, the same risk banner / scan
 /// bar / delta banner / alerts, and a soft >25k-file advisory before huge scans.
+///
+/// Above all of it sits the Places header (issue #78): what Scan My Mac covers, the
+/// button that runs it, "Manage places…", and a banner for each place that needs the
+/// person. When the window is showing the places themselves (restored at launch, or
+/// after Scan My Mac) the header carries the counts and the scan button is Scan My Mac;
+/// a folder picked or dropped for one scan keeps its own header, as before.
 struct MacScanView: View {
     @ObservedObject var settings: ScanSettings
     @ObservedObject var vm: ScanViewModel
     @ObservedObject var insightsStore: InsightsStore
+    /// The places Scan My Mac covers, shared with Settings ▸ Places.
+    @ObservedObject var places: MacPlacesStore
     @Binding var scanIntent: ScanIntent?
     @Binding var autoShowDashboardOnScan: Bool
     /// Set by the menu-bar / Dock "Export Report" command (possibly from another
     /// section); consumed here so the chooser shows even when this surface was
     /// just mounted by the tab switch.
     @Binding var exportRequested: Bool
+    /// Set by the Dock menu's "Scan My Mac" (possibly from another section); consumed
+    /// here for the same reason as `exportRequested`.
+    @Binding var scanMyMacRequested: Bool
     /// Hand a photo-scan request up to the shell, which selects the Photos
     /// sidebar section. Photos is a sibling section, not a sheet, so this view
     /// never presents it (a macOS sheet renders no toolbar, which is what hid
@@ -53,7 +64,8 @@ struct MacScanView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
+            VStack(spacing: 0) {
+                placesHeader
                 if !vm.hasFolder {
                     emptyState
                 } else {
@@ -146,8 +158,10 @@ struct MacScanView: View {
                 }
                 consumeScanIntent()
                 consumeExportRequest()   // a command may have arrived as this surface mounted
+                consumeScanMyMacRequest()
             }
             .onChange(of: scanIntent) { _ in consumeScanIntent() }
+            .onChange(of: scanMyMacRequested) { _ in consumeScanMyMacRequest() }
             .onChange(of: vm.isScanning) { scanning in
                 guard !scanning else { return }
                 if pendingContentScanAfterFind {
@@ -168,6 +182,85 @@ struct MacScanView: View {
                 return true
             }
         }
+    }
+
+    // MARK: - Places
+
+    /// The window is showing the places themselves (restored at launch, or after Scan My
+    /// Mac), not a folder picked or dropped for one scan.
+    private var showsPlaces: Bool {
+        vm.hasFolder && places.summary.isLoaded(vm.folders)
+    }
+
+    /// What Scan My Mac covers, the button that runs it, "Manage places…", and one banner
+    /// per place that needs the person: lost access (Downloads turned off in System
+    /// Settings, a revoked folder) or a folder that is gone. Shown above the empty state
+    /// and the file list alike, so a place that went away is said where the scan is.
+    private var placesHeader: some View {
+        let summary = places.summary
+        let loaded = showsPlaces
+        return VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: "laptopcomputer")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("PlacesSummaryTitle")
+                    Text(summary.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    // The listing IS the places, so its counts belong here rather than
+                    // under a second header naming the same folders.
+                    if loaded { countsLine }
+                }
+                Spacer()
+                // While the window shows the places, the scan bar's button is Scan My Mac;
+                // one button per action, never two that sound alike.
+                if !loaded && summary.allowedCount > 0 {
+                    Button("Scan My Mac") { scanMyMac() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(vm.isScanning || vm.isDetecting)
+                        .help("List every place again and scan them all")
+                        .accessibilityIdentifier("ScanMyMac")
+                }
+                Button("Manage places…") { managePlaces() }
+                    .accessibilityIdentifier("ManagePlaces")
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+            ForEach(summary.attention) { item in
+                placeAttentionBanner(item)
+            }
+        }
+        .background(.bar)
+    }
+
+    private func placeAttentionBanner(_ item: MacPlaceAttention) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(item.message)
+                .font(.subheadline)
+                .lineLimit(2)
+            Spacer()
+            Button(item.action.title) {
+                places.perform(item.action, for: item.place, settings: settings)
+            }
+            .accessibilityIdentifier("PlaceAttention_\(item.id)")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12))
+    }
+
+    /// The loaded places the last listing could not read, by the names the person knows.
+    private var unreadablePlaceNames: [String] {
+        MacPlaces.unreadableRoots(of: vm.folders, skipped: vm.skippedFiles)
+            .map { MacPlaces.displayName(of: $0, among: places.places) }
     }
 
     // MARK: - Empty state
@@ -222,7 +315,9 @@ struct MacScanView: View {
 
     private var documentArea: some View {
         VStack(spacing: 0) {
-            summaryHeader
+            // The places carry their counts in the Places header; a folder picked or
+            // dropped for one scan keeps its own header, as before.
+            if !showsPlaces { summaryHeader }
             if vm.hasScanned { riskBanner }
             if vm.isScanning {
                 Spacer()
@@ -369,35 +464,42 @@ struct MacScanView: View {
                 Text(vm.folderName)
                     .font(.headline)
                     .lineLimit(1)
-                HStack(spacing: 4) {
-                    Text("\(pluralized(vm.totalFiles, "file")) found")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if vm.skipped > 0 {
-                        Text("·").font(.caption).foregroundStyle(.secondary)
-                        Button { showingSkipped = true } label: {
-                            HStack(spacing: 2) {
-                                Text("\(vm.skipped) skipped")
-                                Image(systemName: "info.circle")
-                            }
-                            .font(.caption)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.tint)
-                    }
-                    if let date = settings.lastScanDate {
-                        Text("·").font(.caption).foregroundStyle(.secondary)
-                        Text(date, style: .relative)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                countsLine
             }
             Spacer()
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    /// Files found, skipped (opens the list of what was left out and why), and when the
+    /// last scan ran. Under the folder's header, or the Places header when the window is
+    /// showing the places.
+    private var countsLine: some View {
+        HStack(spacing: 4) {
+            Text("\(pluralized(vm.totalFiles, "file")) found")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if vm.skipped > 0 {
+                Text("·").font(.caption).foregroundStyle(.secondary)
+                Button { showingSkipped = true } label: {
+                    HStack(spacing: 2) {
+                        Text("\(vm.skipped) skipped")
+                        Image(systemName: "info.circle")
+                    }
+                    .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+            }
+            if let date = settings.lastScanDate {
+                Text("·").font(.caption).foregroundStyle(.secondary)
+                Text(date, style: .relative)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var riskBanner: some View {
@@ -422,6 +524,16 @@ struct MacScanView: View {
                     }
                     if vm.filesFailedToScan > 0 {
                         Label("\(pluralized(vm.filesFailedToScan, "file")) couldn’t be read — results are partial",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                    }
+                    // A place the listing could not read at all (access turned off, folder
+                    // moved) contributed no files and so no findings: the scan is partial,
+                    // never clean, and it says which place it missed (issue #78).
+                    if !unreadablePlaceNames.isEmpty {
+                        Label("Couldn’t read \(MacPlaces.joined(unreadablePlaceNames, conjunction: "and")) — results are partial",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(.orange)
@@ -499,23 +611,30 @@ struct MacScanView: View {
                     resultsSummaryBar
                         .transition(.opacity)
                 } else {
+                    // Showing the places: this IS Scan My Mac, so it says so (the Places
+                    // pane promises that button) and lists every place again before
+                    // scanning, rather than scanning a listing made at launch.
                     Button {
-                        runContentScan()
+                        if showsPlaces { scanMyMac() } else { runContentScan() }
                     } label: {
-                        Label("Scan \(pluralized(vm.documents.count, "file")) for sensitive data",
-                              systemImage: "magnifyingglass")
+                        Label(scanButtonTitle, systemImage: "magnifyingglass")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .padding(.horizontal)
                     .transition(.opacity)
+                    .accessibilityIdentifier(showsPlaces ? "ScanMyMac" : "ScanListedFiles")
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: vm.isDetecting)
             .padding(.vertical, 8)
             .background(.bar)
         }
+    }
+
+    private var scanButtonTitle: String {
+        showsPlaces ? "Scan My Mac" : "Scan \(pluralized(vm.documents.count, "file")) for sensitive data"
     }
 
     private var resultsSummaryBar: some View {
@@ -528,9 +647,11 @@ struct MacScanView: View {
                                   systemImage: "clock.badge.exclamationmark")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.orange)
-                        } else if vm.totalFindings == 0 && (vm.listingTruncated || vm.filesFailedToScan > 0) {
+                        } else if vm.totalFindings == 0
+                                    && (vm.listingTruncated || vm.filesFailedToScan > 0 || !unreadablePlaceNames.isEmpty) {
                             // Files that were never listed, or could not be read, also
-                            // contribute zero findings — not a clean result.
+                            // contribute zero findings — not a clean result. A place that
+                            // could not be read at all is the same case, a whole folder wide.
                             Label("No findings — results are partial",
                                   systemImage: "clock.badge.exclamationmark")
                                 .font(.subheadline.bold())
@@ -684,8 +805,41 @@ struct MacScanView: View {
         applySettingsToVM()
         vm.selectFolder(url)
         if settings.rememberLastFolder {
+            // Kept as one of the places (another folder, or the place it is when it is
+            // one of the four), so Scan My Mac covers it from now on.
             settings.saveBookmark(for: url)
+            places.refresh(settings)
         }
+    }
+
+    /// Scan My Mac: list every place again and scan them all in one pass (issue #78).
+    private func scanMyMac() {
+        guard !vm.isScanning, !vm.isDetecting else { return }
+        // Statuses are re-read before every scan, so a place that went away since the
+        // last look is named in its banner rather than only discovered by the scan.
+        places.refresh(settings)
+        let roots = settings.resolveBookmarks()
+        guard !roots.isEmpty else {
+            managePlaces()
+            return
+        }
+        applySettingsToVM()
+        vm.selectFolders(roots)
+        // selectFolders only lists. The content scan follows once the listing lands, the
+        // same chaining the Dashboard intent uses, so the big-folder advisory still runs.
+        pendingContentScanAfterFind = true
+    }
+
+    /// Settings, opened on the Places tab.
+    private func managePlaces() {
+        MacSettingsRouter.shared.tab = .places
+        openSettings()
+    }
+
+    private func consumeScanMyMacRequest() {
+        guard scanMyMacRequested else { return }
+        scanMyMacRequested = false
+        scanMyMac()
     }
 
     private func applySettingsToVM() {
