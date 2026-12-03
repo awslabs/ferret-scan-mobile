@@ -131,6 +131,62 @@ final class RootOverlapTests: XCTestCase {
                      "a place the scan cannot read covers nothing: Downloads is walked itself")
     }
 
+    // MARK: - Said at Allow time
+
+    func testGrantingACoveredFolderSaysSoAtAllowTime() {
+        let onMyDevice = place(.onMyDevice, "/p/File Provider Storage")
+        let downloads = place(.downloads, "/p/File Provider Storage/Downloads")
+        let note = PlacesFlow.grantOverlapNotice(for: downloads, in: [onMyDevice, downloads],
+                                                 recursive: true, includeHidden: false)
+        XCTAssertEqual(note, "Inside \(PlaceKind.onMyDevice.title), which is already allowed. "
+                       + "Its files are scanned once.")
+    }
+
+    func testGrantingAFolderThatContainsExistingPlacesNamesThem() {
+        let downloads = place(.downloads, "/p/File Provider Storage/Downloads")
+        let taxes = place(.custom, "/p/File Provider Storage/Taxes", name: "Taxes")
+        let onMyDevice = place(.onMyDevice, "/p/File Provider Storage")
+        let note = PlacesFlow.grantOverlapNotice(for: onMyDevice, in: [downloads, taxes, onMyDevice],
+                                                 recursive: true, includeHidden: false)
+        XCTAssertEqual(note, "This folder already contains Downloads and Taxes. "
+                       + "Shared files are scanned once.")
+        XCTAssertNil(PlacesFlow.grantOverlapNotice(for: onMyDevice, in: [onMyDevice],
+                                                   recursive: true, includeHidden: false),
+                     "no overlap, nothing to say")
+    }
+
+    #if os(iOS)
+    // PlacesModel drives the iOS places screens; the Mac pane is MacPlaces.
+    @MainActor
+    func testTheModelRaisesTheNoticeWhenAPickOverlaps() throws {
+        // Through the real pick path (pickerFinished → keep), with real folders and a
+        // real grant, so this breaks if the wiring — not just the wording — breaks.
+        let suite = "overlap-model-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        PlaceAvailability.overrideForTesting = true
+        defer { PlaceAvailability.overrideForTesting = nil }
+
+        let parent = try temporaryFolder()
+        let child = try makeFolder("Downloads", in: parent, files: ["a.txt"])
+        let settings = ScanSettings(defaults: defaults)
+        settings.recursive = true
+        settings.saveBookmark(for: parent, kind: .onMyDevice)
+
+        let model = PlacesModel(settings: settings)
+        model.pickerFinished(child, for: PlacePickerRequest(kind: nil, start: nil, replacing: nil))
+        let notice = try XCTUnwrap(model.notice, "an overlapping pick should say so at once")
+        XCTAssertTrue(notice.contains("already allowed"), "got: \(notice)")
+        XCTAssertNotNil(settings.places().first { $0.name == "Downloads" },
+                        "the grant is still kept: it costs nothing and survives removing the parent")
+
+        // A pick with no overlap stays quiet.
+        let elsewhere = try temporaryFolder()
+        model.pickerFinished(elsewhere, for: PlacePickerRequest(kind: nil, start: nil, replacing: nil))
+        XCTAssertNil(model.notice)
+    }
+    #endif
+
     // MARK: - Helpers
 
     private var made: [URL] = []

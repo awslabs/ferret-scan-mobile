@@ -55,6 +55,9 @@ final class PlacesModel: ObservableObject {
     /// Set when a pick could not be kept, so a tap on Open that changed nothing does not
     /// read as success.
     @Published private(set) var problem: String?
+    /// Set when a pick WAS kept but overlaps an existing place, so the user hears it at
+    /// Allow time rather than finding the note in the list later. Informational only.
+    @Published private(set) var notice: String?
 
     /// What is left of an "Allow everything" walk, and whether one is running.
     private var walk: [PlaceStep] = []
@@ -129,6 +132,7 @@ final class PlacesModel: ObservableObject {
         guard canKeepFolders else { return }
         focus = place.kind
         problem = nil
+        notice = nil
         let replacing: ScanPlace? = (place.kind == .custom && place.status.needsAttention) ? place : nil
         picker = PlacePickerRequest(kind: place.kind, start: place.reaskURL, replacing: replacing)
     }
@@ -138,10 +142,12 @@ final class PlacesModel: ObservableObject {
         guard canKeepFolders else { return }
         focus = .custom
         problem = nil
+        notice = nil
         picker = PlacePickerRequest(kind: nil, start: nil, replacing: nil)
     }
 
     func remove(_ place: ScanPlace) {
+        notice = nil
         settings.forgetPlace(place)
         refresh()
         announce()
@@ -177,6 +183,15 @@ final class PlacesModel: ObservableObject {
         }
         problem = nil
         refresh()
+        // Say at Allow time when this folder overlaps a place that is already allowed
+        // (either direction), instead of leaving it to the row notes in the list.
+        if let added = places.first(where: { place in
+            place.url.map { PlaceGrantResolver.sameFolder($0, url) } ?? false
+        }) {
+            notice = PlacesFlow.grantOverlapNotice(for: added, in: places,
+                                                   recursive: settings.recursive,
+                                                   includeHidden: settings.includeHidden)
+        }
         announce()
     }
 
@@ -338,6 +353,10 @@ struct PlacesFootnote: View {
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
+            }
+            if let notice = model.notice {
+                Label(notice, systemImage: "square.on.square")
+                    .accessibilityIdentifier("PlacesNotice")
             }
             if !model.canKeepFolders {
                 Text(PlacesFlow.keepAccessOffNote)

@@ -240,6 +240,34 @@ enum PlacesFlow {
         return "Inside \(name), which is already allowed. Its files are scanned once."
     }
 
+    /// What to say RIGHT AFTER a grant that overlaps an existing place, so the user
+    /// learns it at Allow time, not later in the list. `newPlace` is the place just
+    /// recorded, already present in `places`. Two directions:
+    /// - the new folder is covered by an existing place (chose Downloads after
+    ///   On My iPhone) — same wording as the row note it will keep showing;
+    /// - the new folder covers existing places (chose On My iPhone after Downloads) —
+    ///   named, because those rows now carry notes the user has not scrolled to.
+    /// The grant is kept either way: it costs nothing (a covered folder is skipped, not
+    /// walked twice) and keeps working if the covering place is removed later.
+    static func grantOverlapNotice(for newPlace: ScanPlace, in places: [ScanPlace],
+                                   recursive: Bool, includeHidden: Bool) -> String? {
+        if let note = overlapNote(for: newPlace, in: places,
+                                  recursive: recursive, includeHidden: includeHidden) {
+            return note
+        }
+        guard let url = newPlace.url else { return nil }
+        let mine = RootOverlap.canonicalPath(url)
+        let covered = places.filter { other in
+            guard other.id != newPlace.id, other.status == .allowed,
+                  let otherURL = other.url else { return false }
+            return RootOverlap.covers(mine, RootOverlap.canonicalPath(otherURL),
+                                      recursive: recursive, includeHidden: includeHidden)
+        }
+        guard !covered.isEmpty else { return nil }
+        return "This folder already contains \(joined(covered.map { title(of: $0) })). "
+            + "Shared files are scanned once."
+    }
+
     // MARK: - Home banner
 
     /// What Home says about a place that needs attention; nil for one that does not.
