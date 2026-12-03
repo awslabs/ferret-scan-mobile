@@ -108,10 +108,9 @@ flat, the trend chart's new-per-scan bar shows nothing, and the scan reminder th
 new-findings delta never fires. The user is told nothing changed, about the exact event they
 would most want to know about.
 
-Note this is a *different* bug from the one already pinned in
-`InsightsDeltaTests.swift` — that one is about the signature's identity collapsing distinct
-values (see `ios-issue-insights-signature-occurrence.md`); this one is about the baseline the
-set difference is taken against.
+Note this is a *different* bug from the signature-identity collapse that
+`InsightsDeltaTests.swift` pins: that one is about distinct values sharing a
+signature; this one is about the baseline the set difference is taken against.
 
 **Suggested fix:** compare against the location's **previous** record, not the union of all
 of them. Android's `InsightsMath.previousForLocation` picks it by `dateMillis` rather than

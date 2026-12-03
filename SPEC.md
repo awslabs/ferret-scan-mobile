@@ -272,16 +272,6 @@ same release, and behave identically (same options, same wording, same worst-fir
 ordering, same masked-by-default safety).** Navigation *idiom* may differ per
 platform; the *feature surface* may not.
 
-### Open gap (iOS trails Android) — NOT yet ported
-
-- **[MED] `FindingSignature` collapses distinct values, breaking two Insights numbers.** The signature's identity is value-blind (`masked` erases the characters), so several DIFFERENT values of the same shape on the same line share one signature. Two numbers derive from that set and both are wrong: **All-Time Total displays LOWER than Active Findings** (measured 131 vs 90 on a real 6-file scan), and **New (Last Scan) misses a genuinely new value** on an already-flagged line. One root cause, one fix.
-
-  **Android: FIXED** — `FindingSignature.occurrence` (a per-group occurrence index, assigned in `extractSigned` over a stable file order), persisted via `InsightsJson` with `optInt` ⇒ 0 so legacy history decodes unchanged. Six regression tests in `InsightsStoreTest.kt`, mutation-tested. On-device re-scan of the same files now reports 128 active / 128 all-time.
-
-  **iOS: outstanding.** `ios/FerretScan/InsightsStore.swift` has the identical five-field signature, and transcribing its own formulas (`currentExposure.total` / `totalUniqueFindings`) over the same history reproduces the same inversion. The delta half is already pinned there as a known defect (`InsightsDeltaTests.swift`, branch `fix/golden-counts-and-defect-tests`) — that test's assertion needs to flip once fixed.
-
-  Full write-up, including why the existing `Finding.ordinal` is the WRONG key (it is file-wide, so deleting a finding shifts later ordinals and the delta reports untouched findings as new) and the Swift `Codable` migration trap (a non-optional `occurrence` makes legacy records fail to decode, and `decode()` skips unparseable records — history would silently vanish): [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md).
-
 ### Open gap (Android trails iOS) — NOT yet ported
 
 - **[MED] All Findings is read-only on Android.** iOS's `AllFindingsView` is, in its own words, "the app's single ACTIONABLE findings surface": each row **expands in place** to reveal its value and show the on-device AI second opinion, plus toolbar **Reveal All / Hide All** and **"Double-check revealed with AI"** (scoped to the files with a revealed value). Android's `AllFindingsScreen` (`Sheets.kt`) only *navigates* — tapping a row drills into `FileFindingsScreen`, which is where reveal and AI live.

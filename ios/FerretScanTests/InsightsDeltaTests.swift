@@ -19,8 +19,8 @@ import XCTest
 ///     line, so no notification fired.
 ///
 /// `occurrence` — the index within a same-shape group, in the engine's deterministic
-/// order — is what separates them. See
-/// `docs/ios-issue-insights-signature-occurrence.md`.
+/// order — is what separates them. It is persisted with a default of 0, so legacy
+/// history decodes unchanged.
 @MainActor
 final class InsightsDeltaTests: XCTestCase {
 

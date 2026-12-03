@@ -91,9 +91,6 @@ defaults:
     # the directory also holds bind.sh and check-third-party.sh, which carry no
     # fake data and must stay scanned (both measured at 0 findings on v2.6.1).
     - seed-sim-testdata.sh
-    # Verifier evaluation corpus: a synthetic SSN/card/email set with
-    # expectTest assertions, used to grade test-vs-real classification.
-    - tools/ai-experiment/
 
     # ── Vendored Gradle wrapper — third-party, tracked on purpose ──
     # gradle-wrapper.jar is a binary; gradlew/gradlew.bat are upstream Gradle
@@ -234,7 +231,6 @@ validators:
 #   ios/FerretScan/PhotoOCRScanner.swift  canned OCR text for the sim
 #   ios/FerretScan{Tests,UITests}/        assertions on seeded values
 #   android/.../SampleData.kt             Compose preview data
-#   tools/ai-experiment/main.swift        verifier eval corpus
 #
 # Suppress those individually rather than adding them to exclude_patterns —
 # excluding whole source files would blind the scan to a real leak landing in

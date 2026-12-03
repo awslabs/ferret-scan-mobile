@@ -872,9 +872,9 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   landing on an already-flagged line, so the delta stayed flat and the reminder never
   fired. Fixed with a per-group `occurrence` index in the signature; legacy history
   decodes as occurrence 0 (its original identity), so nothing is lost or re-counted,
-  though records written earlier keep their understated counts. **iOS has the identical
-  structure and is not yet fixed** — see
-  `docs/ios-issue-insights-signature-occurrence.md`.
+  though records written earlier keep their understated counts. **iOS had the identical
+  structure** and was fixed later with the same `occurrence` index (see
+  `InsightsDeltaTests.swift`).
 - **Android: the minified release build crashed on launch.** R8 stripped the
   no-arg constructor of Room's generated `WorkDatabase_Impl`, which WorkManager
   instantiates reflectively from a `ContentProvider`, so the process died before

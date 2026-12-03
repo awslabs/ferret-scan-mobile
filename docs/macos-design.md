@@ -405,9 +405,7 @@ excluded from identity, never `Finding.ordinal` — plus the invariant test
 the same commit (coordinate the release so histories stay comparable).
 
 **§2.13 On-device AI second opinion.** Foundation Models is native on
-macOS 26 — **already proven by this repo's `tools/ai-experiment`, which is a
-macOS CLI**. Port verbatim, explicitly do not redesign (experiment-backed):
-single-object `@Generable` schema, one finding per call, `maxConcurrent = 4`,
+macOS 26. Keep the proven design: single-object `@Generable` schema, one finding per call, `maxConcurrent = 4`,
 the jittered retry policy, sanitize/fence prompt-injection guards, the
 coherence guard, **raise-only** `adjusted` mapping (likelyTest stays
 advisory), contentKey dedup + fan-out + `CachingVerifier`, unchecked/Retry
@@ -678,7 +676,7 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 
 | Phase | Work | Exit criteria | Size |
 |---|---|---|---|
-| **P0 — De-risk spike** | `bind.sh macos`; golden corpus + facade tests through the macOS slice (GOOS audit); `EngineStdoutGuard` + fixture test; **App Group ID decision**; Table 50k–100k perf spike; capture/notification/screenIsLocked empirical checks; FoundationModels smoke (ai-experiment already passes) | Goldens match iOS; stdout test green; verification matrix answered | 1–1.5 wk |
+| **P0 — De-risk spike** | `bind.sh macos`; golden corpus + facade tests through the macOS slice (GOOS audit); `EngineStdoutGuard` + fixture test; **App Group ID decision**; Table 50k–100k perf spike; capture/notification/screenIsLocked empirical checks; FoundationModels smoke test | Goldens match iOS; stdout test green; verification matrix answered | 1–1.5 wk |
 | **P1 — Refactor in place** | Core/SharedUI/Platform split (move-only commits, iOS tests green each step); seams: `LifecycleMonitor`, `PlatformImage`, clipboard/protection/bookmark/theme forks; **occurrence + incomplete-banner fixes in Core** (heals iOS same commit) | iOS suite green; new invariant tests green on iOS | 2 wk |
 | **P2 — Mac skeleton** | project.yml targets, `Makefile.macos`, `MacRootView` split view, NSOpenPanel + drag-drop, find → Table → scan end-to-end, scratch/purge lifecycle, delta banner, not-yet-scanned state | Folder scan E2E on a real Mac; peak-plaintext audit | 2 wk |
 | **P3 — Findings & privacy** | File detail / All Findings window / Skipped; reveal + re-mask triggers + `sharingType`; `SecureClipboardMac` incl. ⌘C interception + reaper; Dashboard window + auto-open; `MacPDFRenderer` + NSSavePanel/share export | Privacy test suite green; §5.2 copy written from test results | 2–2.5 wk |
