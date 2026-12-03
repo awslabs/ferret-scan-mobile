@@ -1,0 +1,42 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Release notes live one file per pull request in changelog.d/, so two open PRs never
+# edit the same file and never conflict on CHANGELOG.md. This check requires the note,
+# validates every fragment's format, and refuses a direct edit of [Unreleased].
+#
+# The `edited`, `labeled` and `unlabeled` types are included because the requirement can
+# be lifted with the `no-changelog` label and re-applied when it is removed.
+
+name: CHANGELOG
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    name: Check the release note
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the merge result against main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: go run ./tools/changelog check -dir changelog.d -changelog CHANGELOG.md -base-ref origin/main

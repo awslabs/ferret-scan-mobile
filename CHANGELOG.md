@@ -11,82 +11,10 @@ and this project adheres to
 
 ## [Unreleased]
 
-### Added
-
-- **Places on iOS: allow each common folder with one tap, keep the access, and be asked
-  again only when it is lost** (#78, part 2). The first launch asks "Where should Ferret
-  Scan look?" and lists Photos, Downloads, iCloud Drive and On My iPhone, each with a
-  status and one button: Allow opens the Files screen on that folder (iOS lets an app see
-  a folder only after you confirm it once), Allow again re-asks for a folder whose access
-  was revoked or that went missing, Open Settings fixes refused Photos, and Allow
-  everything walks through them in turn. Home shows a Places card ("Scanning N places")
-  with amber banners when a place needs attention, Settings gains "Places Ferret Scan can
-  scan", and "Remember folders" is now "Keep access between launches". A device scan skips
-  a place that needs attention and reads as partial, never as clean.
-
-### Changed
-
-- **Android: "Scan My Device" includes your photos — one permission and there is
-  nothing else to set up.** The device scan now OCRs the newest photos (Settings →
-  Photos to scan, 200 by default) after any folders, the way the iOS device scan does,
-  and merges them into the same results: photo rows sit beside files, reveal from their
-  cached OCR text, and record into the same Insights session under the Photos location.
-  On a fresh install, the card's "Choose what to scan" asks for photo access first and
-  scans as soon as it is granted; declining falls through to the folder picker. A
-  "Select photos" grant is named as "Selected photos", unread photos go on the
-  partial-results warning, and the OCR text is dropped when the app is backgrounded.
-- **Android: Rescan on a device scan's results re-runs the device scan.** It used to do
-  nothing, because there was no single folder to re-read. The card also no longer
-  mistakes a device session's label for a remembered folder (which showed as
-  "Covers Photos and Photos").
-- **Remembered folders are now "places" with a status** (first part of #78). Each folder
-  grant is stored with the place it stands for (Downloads, iCloud Drive, On My iPhone,
-  Desktop, Documents, or another folder) and its name, and the app can tell, for each one,
-  whether it is allowed, never set up, has lost access (revoked in Settings) or is missing
-  (deleted, moved, iCloud signed out). A folder that stops working is no longer dropped
-  silently from Scan My Device: it is kept and named so the next release can show it and
-  offer to allow it again. Existing saved folders are migrated once; scans cover the same
-  folders as before.
-- **Places on the Mac** (#78, part 3). Settings gains a Places pane listing Downloads,
-  Desktop, Documents and iCloud Drive with a status and one button each. Downloads uses
-  the App Sandbox's Downloads entitlement (read-only), so Allow makes macOS ask its own
-  Files and Folders question once; turning it off in System Settings > Privacy & Security
-  > Files and Folders shows as "access lost" with a button to System Settings. Desktop,
-  Documents and iCloud Drive have no such entitlement and are allowed through the open
-  panel pre-opened on that folder with one Allow click; the grant is kept as before.
-  Every allowed place is restored at launch and covered by Scan My Mac (not only the most
-  recent folder), and the window shows a Places summary with an attention banner. The
-  release lane checks the entitlement and `NSDownloadsFolderUsageDescription` in the
-  built app. docs/macos-design.md and the threat model say that Downloads is standing
-  read-only access the user approved and can turn off.
-
-### Fixed
-
-- **Overlapping folders are scanned once.** Choosing the same folder twice, or a folder
-  and one of its own subfolders (On My iPhone and On My iPhone > Downloads), listed the
-  shared files twice and reported every finding in them twice. Each file is now listed
-  once and the counts match. The places list says when one place is already covered by
-  another ("Inside On My iPhone, which is already allowed. Its files are scanned once."),
-  and says it the moment the pick lands, with "Don't keep it" to take the pick back in
-  one tap (iOS completes the grant when you tap Open in its Files screen; an app cannot
-  decline it there, so right after is the earliest catch). Every allowed folder row now
-  shows a visible Remove button — removal existed only behind swipe or long-press, and
-  nothing on screen said so.
-- **iOS: the places list offers only places this device has.** On a phone with no iCloud
-  account, Allow on Downloads opened the Files screen at the top of On My iPhone, and
-  tapping Open there left Downloads "Not set up" beside a new "File Provider Storage"
-  row. iCloud Drive is now offered only while an iCloud account is available, Downloads
-  points at On My iPhone > Downloads when it isn't, and the top of On My iPhone is
-  recorded as On My iPhone. The app's own folder (On My iPhone > Ferret Scan) needs no
-  permission: Settings lists it as always allowed and Scan My Device always covers it.
-  "Scanning N places" now heads the places list in Settings instead of a card on Home.
-- **Android: the Dashboard no longer crashes when File Health comes on screen.** The app
-  compiled against Compose 1.7.3 (BOM 2024.09.03) but ran on 1.9.0: TelemetryDeck's
-  kotlin-sdk 7.1.0 pulls lifecycle 2.10, which raises Compose on the runtime classpath
-  only, and 1.9 dropped the `FlowRow` overload the app was compiled to call
-  (`NoSuchMethodError`). The BOM is now 2025.08.00, the line the runtime already used, and
-  a new `verifyComposeAlignment` task (run before every build) fails the build if compile
-  and runtime Compose versions ever drift apart again.
+Entries for the next release live as one file per pull request in
+[`changelog.d/`](changelog.d/) and become a dated section below this heading
+when the release tag is pushed; `make changelog-preview` shows that section now.
+Nothing else goes under this heading.
 
 ## [0.2.0] - 2026-11-29
 

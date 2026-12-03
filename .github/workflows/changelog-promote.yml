@@ -1,0 +1,74 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# A `v*` tag promotes the changelog.d/ fragments into a dated section of
+# CHANGELOG.md, below [Unreleased], updates the compare links, and deletes the
+# fragments in one commit on main. The tagged commit itself is not changed; the
+# release builds (release-ios.yml, release-macos.yml, release-android.yml) run on
+# the tag exactly as before, and the release notes on GitHub come from the tag.
+#
+# Runs on main rather than the tag because the promotion is a new commit. The
+# [skip ci] marker keeps it from starting a fresh CI round on that commit. The
+# promotion is idempotent: a re-run, or a tag with no fragments, changes nothing.
+
+name: Promote CHANGELOG on release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to promote (vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Promote the fragments
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: go run ./tools/changelog promote -dir changelog.d -changelog CHANGELOG.md -tag "$TAG"
+
+      - name: Commit and push if the file changed
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet CHANGELOG.md changelog.d; then
+            echo "No changelog change to push (idempotent re-run, or nothing collected)."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- CHANGELOG.md changelog.d
+          git commit -m "chore(changelog): promote [Unreleased] to ${TAG} [skip ci]"
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push rejected (attempt ${attempt}); rebasing onto current main"
+            git pull --rebase origin main
+          done
+          echo "::error::could not push the promoted CHANGELOG.md after 5 attempts"
+          exit 1
