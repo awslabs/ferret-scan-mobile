@@ -59,9 +59,9 @@ is a full page with a native Compose trend chart:
 
 ## What it detects
 
-20 validators as of engine v2.6.2, all running on-device via the Go engine. The app
+20 validators as of engine v2.7.0, all running on-device via the Go engine. The app
 reads the list from the linked engine at run time (`Scanner.availableChecks()`), so
-Settings always shows what the build actually ships; this table is the v2.6.2 list:
+Settings always shows what the build actually ships; this table is the v2.7.0 list:
 
 | Validator | What it finds |
 |---|---|
@@ -75,7 +75,7 @@ Settings always shows what the build actually ships; this table is the v2.6.2 li
 | `IP_ADDRESS` | IPv4 and IPv6 addresses |
 | `MEDICAL_ID` | NPI, DEA, MRN, insurance IDs, Medicare MBI, UK NHS and Scottish CHI numbers |
 | `METADATA` | PII and PHI in file metadata (EXIF, document properties, audio/video tags) |
-| `NATIONAL_ID` | labelled national IDs of the Americas: BR CPF, CL RUT, AR CUIL, CA SIN, MX CURP and RFC |
+| `NATIONAL_ID` | labelled national IDs of the Americas and Europe: BR CPF, CL RUT, AR CUIL, CA SIN, MX CURP and RFC, plus ES DNI/NIE, IT codice fiscale, FI HETU, CH AHV, PL PESEL, DE Steuer-ID, FR NIR, SE personnummer, NL BSN, HR OIB, DK CPR, GB NINO, BE NRN, NO fødselsnummer, TR kimlik, BG EGN, RO CNP and EE isikukood |
 | `OTP` | two-factor secrets, provisioning URIs and recovery codes |
 | `PASSPORT` | passport numbers from various countries |
 | `PERSON_NAME` | people's names, by pattern and name databases |
