@@ -169,9 +169,10 @@ enum PlacesFlow {
     }
 
     /// The line under the list when no row's Allow has been pressed yet (iOS wording; the
-    /// Mac shows its own panel).
-    static let generalHint = "Allow opens the Files screen on that folder; tap Open once. "
-        + "Apple lets an app see a folder only after you confirm it."
+    /// Mac shows its own panel). One actionable sentence: the earlier "Apple lets an app
+    /// see a folder only after you confirm it" explained the WHY, which reads as filler
+    /// at the moment of doing — the row details and per-place hints carry what to do.
+    static let generalHint = "Allow opens the Files screen on that folder; tap Open once."
 
     /// Where to look, for the row whose Allow was pressed last, so a Files screen that
     /// opened somewhere else (the starting folder is only a hint) still leaves the user one

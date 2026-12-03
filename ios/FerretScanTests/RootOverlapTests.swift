@@ -177,13 +177,23 @@ final class RootOverlapTests: XCTestCase {
         model.pickerFinished(child, for: PlacePickerRequest(kind: nil, start: nil, replacing: nil))
         let notice = try XCTUnwrap(model.notice, "an overlapping pick should say so at once")
         XCTAssertTrue(notice.contains("already allowed"), "got: \(notice)")
-        XCTAssertNotNil(settings.places().first { $0.name == "Downloads" },
+        XCTAssertNotNil(settings.places().first { $0.kind == .custom && $0.name == "Downloads" },
                         "the grant is still kept: it costs nothing and survives removing the parent")
+
+        // "Don't keep it" takes the pick back: the grant is forgotten, the notice gone.
+        XCTAssertEqual(model.noticedPlace?.name, "Downloads")
+        model.removeNoticedPick()
+        XCTAssertNil(model.notice)
+        XCTAssertNil(model.noticedPlace)
+        XCTAssertNil(settings.places().first { $0.kind == .custom && $0.name == "Downloads" },
+                     "Don't keep it must forget the overlapping grant "
+                     + "(the offered Downloads row stays, Not set up)")
 
         // A pick with no overlap stays quiet.
         let elsewhere = try temporaryFolder()
         model.pickerFinished(elsewhere, for: PlacePickerRequest(kind: nil, start: nil, replacing: nil))
         XCTAssertNil(model.notice)
+        XCTAssertNil(model.noticedPlace)
     }
     #endif
 
