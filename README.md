@@ -3,14 +3,14 @@
 
 # Ferret Scan Mobile
 
-Native **iOS** and **Android** apps that find and review sensitive data (PII,
-secrets, credit cards, SSNs, document/image metadata) **on-device, no network**.
+Native **iOS**, **macOS** and **Android** apps that find and review sensitive data
+(PII, secrets, credit cards, SSNs, document/image metadata) **on-device, no network**.
 
-Both apps are thin UI over the same [ferret-scan](https://github.com/awslabs/ferret-scan)
+All three are thin UI over the same [ferret-scan](https://github.com/awslabs/ferret-scan)
 Go engine, bound with [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile):
-an `.xcframework` for iOS, an `.aar` for Android. Detection is never
-reimplemented per platform. **This is just the mobile app for now** — it runs
-entirely on-device (no accounts, no backend).
+an `.xcframework` for iOS and macOS, an `.aar` for Android. Detection is never
+reimplemented per platform, and everything runs on the device (no accounts, no
+backend).
 
 > **New here? Read [`SPEC.md`](SPEC.md).** It is the source of truth for features,
 > architecture, the iOS↔Android parity contract, and future work.
@@ -38,9 +38,12 @@ same masked-by-default safety, same engine underneath ([SPEC §5](SPEC.md#5-uife
 | ![Android Home](docs/screenshots/android-home.png)                  | ![Android scan results](docs/screenshots/android-scan-results.png) | ![Android dashboard](docs/screenshots/android-dashboard.png) | ![Android all findings](docs/screenshots/android-findings.png) |
 | Latest-scan and all-time risk rings, Quick Scan tiles, recent scans | Per-file verdicts with severity counts and a review-now footer     | Threat gauge, stat tiles, findings-by-type breakdown         | Grouped by confidence — **values masked by default**           |
 
-Android adds two things iOS doesn't have: **Quick Scan tiles** that scan a whole
-public folder in one tap (Downloads / Camera, via the opt-in Deep scan below), and
-a **home-screen widget**. Insights is a full page with a native Compose trend chart:
+Android has one thing iOS cannot: an opt-in **Deep scan** (Android's all-files
+permission) that lets its **Quick Scan tiles** read a whole public folder such as
+Downloads or Camera in one tap. iOS and macOS offer no such permission, so they use
+**Places** instead: each common folder is allowed once with one tap and kept between
+launches (see [Status](#status)). Both platforms have a home-screen widget. Insights
+is a full page with a native Compose trend chart:
 
 | Insights                                                                                            |
 |-----------------------------------------------------------------------------------------------------|
@@ -56,18 +59,54 @@ a **home-screen widget**. Insights is a full page with a native Compose trend ch
 
 ## What it detects
 
-19 validators, all running on-device via the Go engine:
+20 validators as of engine v2.6.2, all running on-device via the Go engine. The app
+reads the list from the linked engine at run time (`Scanner.availableChecks()`), so
+Settings always shows what the build actually ships; this table is the v2.6.2 list:
 
-`BANK_ACCOUNT` · `CLOUD_RESOURCES` · `CREDIT_CARD` · `DATE_OF_BIRTH` ·
-`DRIVERS_LICENSE` · `EMAIL` · `INTELLECTUAL_PROPERTY` · `IP_ADDRESS` ·
-`MEDICAL_ID` · `METADATA` · `OTP` · `PASSPORT` · `PERSON_NAME` · `PHONE` ·
-`PHYSICAL_ADDRESS` · `SECRETS` · `SOCIAL_MEDIA` · `SSN` · `VIN`
+| Validator | What it finds |
+|---|---|
+| `BANK_ACCOUNT` | bank account and routing numbers, IBANs, SWIFT/BIC codes |
+| `CLOUD_RESOURCES` | cloud resource identifiers (ARNs, resource IDs, OCIDs) |
+| `CREDIT_CARD` | card numbers from the major providers |
+| `DATE_OF_BIRTH` | dates of birth in a PII context |
+| `DRIVERS_LICENSE` | driver's license numbers (US states, GB DVLA, Ontario, Quebec) with keyword context |
+| `EMAIL` | email addresses, with the provider identified |
+| `INTELLECTUAL_PROPERTY` | confidential/proprietary markers and internal references |
+| `IP_ADDRESS` | IPv4 and IPv6 addresses |
+| `MEDICAL_ID` | NPI, DEA, MRN, insurance IDs, Medicare MBI, UK NHS and Scottish CHI numbers |
+| `METADATA` | PII and PHI in file metadata (EXIF, document properties, audio/video tags) |
+| `NATIONAL_ID` | labelled national IDs of the Americas: BR CPF, CL RUT, AR CUIL, CA SIN, MX CURP and RFC |
+| `OTP` | two-factor secrets, provisioning URIs and recovery codes |
+| `PASSPORT` | passport numbers from various countries |
+| `PERSON_NAME` | people's names, by pattern and name databases |
+| `PHONE` | phone numbers in international formats |
+| `PHYSICAL_ADDRESS` | US street and PO Box addresses |
+| `SECRETS` | API keys, tokens and passwords, by pattern and entropy |
+| `SOCIAL_MEDIA` | profiles, usernames and handles on the major platforms |
+| `SSN` | US Social Security Numbers and ITINs |
+| `VIN` | vehicle identification numbers |
 
-Across text and structured files (`.txt` `.csv` `.tsv` `.json` `.yaml` `.xml`
-`.md`, source code), PDFs, images (`.jpg` `.png` `.heic` `.tiff` + RAW, with
-metadata extraction), audio/video metadata, and Office documents — both modern
-OOXML (`.docx` `.xlsx` `.pptx`) and **legacy OLE (`.doc` `.xls` `.ppt`)**. Office
-document properties are scanned in addition to body text.
+Descriptions are the engine's own (`ferret-scan --help checks`); the engine's
+[checks reference](https://github.com/awslabs/ferret-scan/blob/main/docs/checks.md) has
+the detail per validator.
+
+**File types.** What a folder scan reads is decided by the engine's own gate, the same
+one its CLI uses:
+
+- text, structured data and source code (`.txt` `.csv` `.tsv` `.json` `.yaml` `.xml`
+  `.md` `.html` `.rtf` `.svg`, config files, scripts and code);
+- PDFs;
+- Office documents: modern OOXML (`.docx` `.xlsx` `.pptx`, including the macro-enabled
+  `.docm` `.xlsm` `.pptm`), OpenDocument (`.odt` `.ods` `.odp` and their templates) and
+  **legacy OLE (`.doc` `.xls` `.ppt`)**; document properties are scanned in addition to
+  body text, and files embedded in a document are scanned too;
+- image metadata (`.jpg` `.png` `.gif` `.bmp` `.webp` `.tiff`), audio metadata (`.mp3`
+  `.wav` `.m4a` `.flac`) and video metadata (`.mp4` `.m4v` `.mov` `.3gp`).
+
+A file of any other kind (HEIC and RAW images included) is listed as skipped, never
+reported as clean. **Photos** are a separate path: the app reads them from your photo
+library in whatever format it holds them, extracts the text on-device with Vision OCR,
+and runs that text through the same engine.
 
 ## Privacy
 
@@ -80,6 +119,8 @@ The properties the app is built to hold, in one place:
 | Temp copies deleted | Scanned content is materialized, scanned, then deleted — the same lifecycle for files and photos. |
 | Screen-capture protection | Every value-revealing sheet gets an app-switcher privacy cover. |
 | Clipboard auto-clear | Copied values clear on a configurable timer (Never / 30s / 1m / 2m). |
+| Only the folders you allow | Apple gives an app no way to read Downloads, iCloud Drive, Desktop or Documents on its own. Each place is allowed once by you (the Files screen on iOS, the open panel or macOS's own Downloads question on the Mac), kept as a security-scoped bookmark, and shown with its status; access that is revoked in Settings > Privacy & Security > Files and Folders or lost to a moved folder is reported and re-asked, never assumed. The Mac app runs in the App Sandbox in every build. |
+| Privacy manifest | `ios/FerretScan/Shared/PrivacyInfo.xcprivacy`, shipped in the iOS app, the widget and the Mac app, declares the required-reason APIs used and the two data types telemetry collects (product interaction, a per-install ID); no tracking. |
 | No accounts, no backend | Nothing to sign into; results stay on the device. |
 
 See [`docs/threat-model.md`](docs/threat-model.md) for the STRIDE analysis and
@@ -102,13 +143,16 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 
 | Path | What |
 |---|---|
-| `mobile-shared/` | gomobile facade: `FindDocuments`, `ScanDocuments`, `CheckNames` (JSON in/out). The only Go here. |
+| `mobile-shared/` | gomobile facade: `FindDocuments`, `ScanDocuments`, `CheckNames`, `SetScratchDir` (JSON in/out). The only Go here. |
 | `scripts/bind.sh` | Runs `gomobile bind ./mobile-shared` for iOS, macOS and Android |
 | `scripts/check-third-party.sh` | CI check that `THIRD-PARTY` matches the Go modules `go.mod` links |
-| `ios/` | SwiftUI app (`FerretScan/`, `project.yml`) |
+| `scripts/seed-sim-testdata.sh` | Writes a synthetic test corpus (fake PII only) into the iOS Simulator for manual testing |
+| `scripts/make-mac-icons.py` | Derives the macOS app-icon set from `icon-1024.png` |
+| `ios/` | SwiftUI app (`FerretScan/`, the `FerretScanWidget/` extension, unit and UI tests, `project.yml`). The Mac app compiles everything in `FerretScan/` except the iOS shell (app, tab bar, scan screen, folder picker), so most of the Swift is shared |
 | `macos/` | native macOS SwiftUI app (`FerretScanMac/`, plus unit and UI tests); its Xcode project is generated from `ios/project.yml` |
 | `android/` | Jetpack Compose app |
 | `Makefile.ios`, `Makefile.macos`, `Makefile.android` | build pipelines |
+| `.github/` | CI: `tests-apple.yml` (unit + UI suites for iOS and macOS), `release-ios.yml` / `release-macos.yml` (tag-triggered release builds that verify the built apps), CodeQL, the Android equivalents, and the pinned-toolchain actions |
 | `go.mod` / `go.sum` | the pinned engine version every build resolves to (`go mod verify` checks it) |
 | `THIRD-PARTY` | attribution + license texts for the Go modules linked into the binding |
 
@@ -122,13 +166,15 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md) | open iOS parity issue: Insights signature collapses distinct values (fixed on Android) |
 | [`docs/ios-issues-coverage-and-remediation.md`](docs/ios-issues-coverage-and-remediation.md) | open iOS parity issues: the exported report makes an unqualified clean claim, the Insights delta never re-reports a returning finding, and remediation tracking is absent (all fixed/added on Android) |
 | [`docs/upstream-request-pkg-scan-context.md`](docs/upstream-request-pkg-scan-context.md) | the match-context ask (**shipped** in engine `aed0678`), kept as the rationale |
+| [`docs/macos-design.md`](docs/macos-design.md) | the macOS app: decisions (native SwiftUI, App Sandbox in every channel, one standing read-only grant for Downloads), what shipped and what is left (notarization) |
 | [`docs/threat-model.md`](docs/threat-model.md) | STRIDE threat model |
 | [`docs/telemetry.md`](docs/telemetry.md) | what the opt-in telemetry sends |
 | [`docs/backlog.md`](docs/backlog.md) | shipped / in-flight / not-yet-built |
 | [`docs/iphone-data-surface.md`](docs/iphone-data-surface.md) | what is reachable on iOS and what is sandboxed away |
 | [`docs/ios-sensitive-data-lifecycle-parity.md`](docs/ios-sensitive-data-lifecycle-parity.md) | the materialize → scan → delete contract |
 | [`docs/android-design-guide.md`](docs/android-design-guide.md) | Android UI conventions |
-| [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) | notable changes · how to contribute |
+| [`docs/android-security-findings-2026-07.md`](docs/android-security-findings-2026-07.md) · [`docs/android-ux-audit-2026-07.md`](docs/android-ux-audit-2026-07.md) | the July 2026 Android security review and UX audit |
+| [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) | notable changes · how to contribute · how to report a vulnerability |
 
 ## Prerequisites
 
@@ -289,6 +335,15 @@ GitHub release with the macOS zip and checksums, for a human to publish or not. 
 
 ### Recently shipped (iOS)
 
+- **Places** (#78) — iOS cannot read Downloads, iCloud Drive or On My iPhone without
+  the user confirming each folder once in the Files screen, so the app makes that one
+  tap: the first launch asks "Where should Ferret Scan look?", lists Photos and each
+  folder place with a status and one button (Allow, Allow again, Open Settings), and
+  **Allow everything** walks through the prompts in turn. Every grant is kept between
+  launches; access that is revoked in Settings or lost to a moved folder shows as
+  "Needs attention" with a one-tap fix, and a device scan that had to skip a place
+  reads as partial, never as clean. (`Places.swift`, `PlacesFlow.swift`,
+  `PlacesListView`, `PlacesCard`)
 - **Legacy MS Office support** (engine v2.3.0) — `.doc` / `.xls` / `.ppt` (OLE
   Compound File) now scan, both body text and document properties. Before this the
   engine rejected them outright, so nothing in such a file was examined at all.
@@ -320,13 +375,31 @@ GitHub release with the macOS zip and checksums, for a human to publish or not. 
 - **Delta banner** — Non-blocking "3 new · 1 removed" capsule on file-list refresh.
 - **Export Report** — On-device PDF + CSV (never raw values), via the share sheet.
 - **App icon badge**, **scan reminder**, **home-screen widget** (WidgetKit, 3 sizes),
-  **Quick Actions**, **Remember folders** (every granted folder is kept and scanned by Scan My Device; #78).
+  **Quick Actions**.
 - **Scan honesty / Android-parity guardrails** — refuses to scan when every detector
   is disabled (with a clear message); a "Save scan history" opt-out; a coverage caveat
   that NAMES the bands withheld ("Scanned with N of M detectors · high-risk findings
   only") on the risk banner and dashboard; and fail-loud handling of files that can't
   be decoded (marked Skipped ·
   "Could not be read", with a partial-results banner).
+
+### macOS
+
+- **Native Mac app** (`macos/`), not Catalyst: the same engine and most of the same
+  Swift as iOS, with AppKit doors (open panel, drag-and-drop, Dock badge, a Settings
+  window) where the Mac idiom differs. Design and status in
+  [`docs/macos-design.md`](docs/macos-design.md).
+- **App Sandbox in every build.** The app reads only what you allow: folders through
+  the open panel, kept as security-scoped bookmarks, plus **Downloads** through the
+  sandbox's read-only Downloads entitlement, which makes macOS ask its own Files and
+  Folders question once (turn it off in System Settings > Privacy & Security > Files
+  and Folders). A **Places** pane in Settings shows each place with its status and one
+  button; every allowed place is restored at launch and covered by Scan My Mac.
+- **Release lane checks the built app**, not the project: version, privacy manifest,
+  icon and category, the sandbox and Downloads entitlements, hardened runtime without
+  `get-task-allow`, and a ten-second launch of the Release binary
+  ([`release-macos.yml`](.github/workflows/release-macos.yml)). Signing and
+  notarization are the open items; see [Unsigned, untrusted builds](#unsigned-untrusted-builds).
 
 ## Contributing
 
