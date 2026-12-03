@@ -56,8 +56,12 @@ final class PlacesModel: ObservableObject {
     /// read as success.
     @Published private(set) var problem: String?
     /// Set when a pick WAS kept but overlaps an existing place, so the user hears it at
-    /// Allow time rather than finding the note in the list later. Informational only.
+    /// Allow time rather than finding the note in the list later. The grant has already
+    /// happened by then — iOS completes it when the user taps Open in the Files screen,
+    /// and the app cannot veto it there — so the catch is offered right after instead:
+    /// `noticedPlace` is the kept place, and "Don't keep it" removes it in one tap.
     @Published private(set) var notice: String?
+    @Published private(set) var noticedPlace: ScanPlace?
 
     /// What is left of an "Allow everything" walk, and whether one is running.
     private var walk: [PlaceStep] = []
@@ -133,6 +137,7 @@ final class PlacesModel: ObservableObject {
         focus = place.kind
         problem = nil
         notice = nil
+        noticedPlace = nil
         let replacing: ScanPlace? = (place.kind == .custom && place.status.needsAttention) ? place : nil
         picker = PlacePickerRequest(kind: place.kind, start: place.reaskURL, replacing: replacing)
     }
@@ -143,11 +148,19 @@ final class PlacesModel: ObservableObject {
         focus = .custom
         problem = nil
         notice = nil
+        noticedPlace = nil
         picker = PlacePickerRequest(kind: nil, start: nil, replacing: nil)
+    }
+
+    /// "Don't keep it" on the overlap notice: forget the pick the notice is about.
+    func removeNoticedPick() {
+        guard let place = noticedPlace else { return }
+        remove(place)
     }
 
     func remove(_ place: ScanPlace) {
         notice = nil
+        noticedPlace = nil
         settings.forgetPlace(place)
         refresh()
         announce()
@@ -191,6 +204,7 @@ final class PlacesModel: ObservableObject {
             notice = PlacesFlow.grantOverlapNotice(for: added, in: places,
                                                    recursive: settings.recursive,
                                                    includeHidden: settings.includeHidden)
+            noticedPlace = notice == nil ? nil : added
         }
         announce()
     }
@@ -300,6 +314,13 @@ struct PlacesListView: View {
                     .buttonStyle(.bordered)
                     .disabled(!model.canKeepFolders)
                     .accessibilityIdentifier("PlaceAction-\(place.id)")
+            } else if PlacesFlow.canRemove(place) {
+                // An allowed row has nothing to allow, so its slot shows the way OUT.
+                // Swipe and long-press also work, but nothing on screen said so, and a
+                // permission a user cannot see how to take back reads as a trap.
+                Button("Remove", role: .destructive) { model.remove(place) }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("PlaceRemove-\(place.id)")
             }
         }
         if PlacesFlow.canRemove(place) {
@@ -357,6 +378,11 @@ struct PlacesFootnote: View {
             if let notice = model.notice {
                 Label(notice, systemImage: "square.on.square")
                     .accessibilityIdentifier("PlacesNotice")
+                if model.noticedPlace != nil {
+                    Button("Don't keep it", role: .destructive) { model.removeNoticedPick() }
+                        .font(.caption.weight(.semibold))
+                        .accessibilityIdentifier("PlacesNoticeRemove")
+                }
             }
             if !model.canKeepFolders {
                 Text(PlacesFlow.keepAccessOffNote)

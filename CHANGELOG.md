@@ -66,7 +66,12 @@ and this project adheres to
   and one of its own subfolders (On My iPhone and On My iPhone > Downloads), listed the
   shared files twice and reported every finding in them twice. Each file is now listed
   once and the counts match. The places list says when one place is already covered by
-  another ("Inside On My iPhone, which is already allowed. Its files are scanned once.").
+  another ("Inside On My iPhone, which is already allowed. Its files are scanned once."),
+  and says it the moment the pick lands, with "Don't keep it" to take the pick back in
+  one tap (iOS completes the grant when you tap Open in its Files screen; an app cannot
+  decline it there, so right after is the earliest catch). Every allowed folder row now
+  shows a visible Remove button — removal existed only behind swipe or long-press, and
+  nothing on screen said so.
 - **iOS: the places list offers only places this device has.** On a phone with no iCloud
   account, Allow on Downloads opened the Files screen at the top of On My iPhone, and
   tapping Open there left Downloads "Not set up" beside a new "File Provider Storage"
