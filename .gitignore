@@ -81,13 +81,6 @@ dist/
 # DevSecOps - Generated files (safe to ignore)
 ferret-sast-report.json
 ferret-scan-results.sarif
-.ash/*
-# A negation cannot re-include a file inside an EXCLUDED DIRECTORY, so the pattern
-# above is .ash/* (contents) rather than .ash/ (the directory itself). The ASH
-# CONFIG must be tracked: it carries the path exclusions and the documented
-# per-finding exceptions. Ignore it and every clone re-fails with 146 findings,
-# and everyone learns to reach for CODE_DEFENDER_SKIP_LOCAL_HOOKS instead.
-!.ash/.ash.yaml
 .eslintcache
 
 # DevSecOps - Tool cache directories

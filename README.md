@@ -163,7 +163,6 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | [`SPEC.md`](SPEC.md) | source of truth: features, architecture, parity contract |
 | [`FEATURES.md`](FEATURES.md) | feature list and implementation status |
 | [`UPSTREAM.md`](UPSTREAM.md) | history of the ask to ferret-scan for a public file-scan API — **landed; the inject step is gone** |
-| [`docs/ios-issue-insights-signature-occurrence.md`](docs/ios-issue-insights-signature-occurrence.md) | open iOS parity issue: Insights signature collapses distinct values (fixed on Android) |
 | [`docs/ios-issues-coverage-and-remediation.md`](docs/ios-issues-coverage-and-remediation.md) | open iOS parity issues: the exported report makes an unqualified clean claim, the Insights delta never re-reports a returning finding, and remediation tracking is absent (all fixed/added on Android) |
 | [`docs/upstream-request-pkg-scan-context.md`](docs/upstream-request-pkg-scan-context.md) | the match-context ask (**shipped** in engine `aed0678`), kept as the rationale |
 | [`docs/macos-design.md`](docs/macos-design.md) | the macOS app: decisions (native SwiftUI, App Sandbox in every channel, one standing read-only grant for Downloads), what shipped and what is left (notarization) |
@@ -285,11 +284,7 @@ fetched at the version the config pins.
 | Hook | Covers |
 | --- | --- |
 | [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) | large files, JSON/YAML validity, private keys, test file names, no direct commits to `main`/`master` |
-| [pip-audit](https://github.com/pypa/pip-audit) | Python requirements (only runs if a `requirements.txt` changes) |
-| [ASH](https://github.com/awslabs/automated-security-helper) (`ash-simple-scan`) | Automated Security Helper scan |
 | [ferret-scan](https://github.com/awslabs/ferret-scan) | sensitive-data scan of the staged files, using the same engine this app ships |
-| [cfn-lint](https://github.com/aws-cloudformation/cfn-lint), [tflint](https://github.com/terraform-linters/tflint) | CloudFormation / Terraform linting (`.tf` files only for tflint) |
-| [LicenseCheck](https://github.com/FHPythonUtils/LicenseCheck) | license compliance, per `licensecheck.toml` |
 
 ```bash
 pre-commit install            # activate the git hook (one time per clone)

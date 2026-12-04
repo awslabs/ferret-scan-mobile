@@ -603,8 +603,7 @@ Candidates to benchmark on-device:
 - **Piiranha** — a small encoder fine-tuned specifically for PII token
   classification; strong PII recall at a tiny footprint.
 
-What to measure (mirror the AI-second-opinion experiment harness in
-`tools/ai-experiment/`):
+What to measure:
 
 - **Feasibility on device** — convert to Core ML / run via an on-device runtime;
   model size, memory, cold-start, and per-scan latency on a real iPhone.
