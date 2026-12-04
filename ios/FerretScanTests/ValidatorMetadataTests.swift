@@ -54,6 +54,11 @@ final class ValidatorMetadataTests: XCTestCase {
             "OTP_SECRET", "OTPAUTH_URI", "RECOVERY_CODES",
             "US_STREET_ADDRESS", "PO_BOX", "US_RURAL_ROUTE", "US_MILITARY_ADDRESS",
             "BR_CPF", "CL_RUT", "AR_CUIL", "CA_SIN", "MX_CURP",
+            // European national IDs (engine v2.7.0+)
+            "ES_DNI", "ES_NIE", "IT_CODICE_FISCALE", "FI_HETU", "CH_AHV",
+            "PL_PESEL", "DE_STEUER_ID", "FR_NIR", "SE_PERSONNUMMER", "NL_BSN",
+            "HR_OIB", "DK_CPR", "GB_NINO", "BE_NRN", "NO_FNR", "TR_KIMLIK",
+            "BG_EGN", "RO_CNP", "EE_ISIKUKOOD",
         ]
         for type in newTypes {
             XCTAssertNotNil(FindingTypeNames.map[type],

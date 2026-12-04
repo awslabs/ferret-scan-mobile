@@ -4,5 +4,5 @@
 enum EngineVersion {
     static let sha = ""
     static let short = ""
-    static let version = "v2.6.2"
+    static let version = "v2.7.0"
 }
