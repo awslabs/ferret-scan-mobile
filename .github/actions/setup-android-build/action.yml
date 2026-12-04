@@ -112,23 +112,6 @@ runs:
         echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
         echo "==> NDK: $ndk"
 
-    - name: Install the pinned gomobile/gobind
-      shell: bash
-      run: |
-        set -euo pipefail
-        # Take the version from go.mod (the same source scripts/bind.sh now uses via
-        # `go tool gomobile`) instead of repeating it here, so CI cannot drift from the
-        # version `go mod verify` checks.
-        ref="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
-        if [ -z "$ref" ]; then
-          echo "::error file=go.mod::cannot read the golang.org/x/mobile version"
-          exit 1
-        fi
-        echo "==> gomobile/gobind @ $ref"
-        go install "golang.org/x/mobile/cmd/gomobile@$ref"
-        go install "golang.org/x/mobile/cmd/gobind@$ref"
-        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
     - name: Build the engine AAR (gomobile bind)
       shell: bash
       env:

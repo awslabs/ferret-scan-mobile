@@ -212,8 +212,8 @@ version the Android Gradle Plugin requires; if a committed
 auto-provisioned), the **Android SDK + NDK** (via Android Studio's SDK Manager:
 SDK Platform 36, Build-Tools, **NDK (Side by side)** — gomobile needs it — and
 CMake), and a **Gradle** wrapper (`android/gradlew`; generate the wrapper jar once
-with a system `gradle`, or open `android/` in Android Studio). Point gomobile at the
-NDK with `go tool gomobile init` (the locked module's binary, not an installed one).
+with a system `gradle`, or open `android/` in Android Studio). gomobile needs no
+`init`: setting `ANDROID_NDK_HOME` is enough for the bind.
 Env: `ANDROID_HOME`, `ANDROID_NDK_HOME`. See [`android/README.md`](android/README.md)
 for the full one-time setup.
 

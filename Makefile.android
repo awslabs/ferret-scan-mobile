@@ -15,15 +15,11 @@
 #   - JDK 17            (brew install --cask corretto@17)  # Amazon Corretto 17
 #   - Android Studio    (brew install --cask android-studio) — provides SDK + NDK + emulator
 #       In SDK Manager, install: SDK Platform 36, Build-Tools, NDK (Side by side), CMake.
-#   Install gomobile/gobind PINNED to the x/mobile pseudo-version bind.sh pins
-#   the library to (not @latest — the CLI generates the AAR; an unpinned tool
-#   could trojan the shipped binary):
-#     V=v0.0.0-20260709172247-6129f5bee9d5
-#     go install golang.org/x/mobile/cmd/gomobile@$V
-#     go install golang.org/x/mobile/cmd/gobind@$V
 #   - export ANDROID_HOME=$HOME/Library/Android/sdk
 #   - export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/<version>
-#   - gomobile init
+#   Nothing to install for gomobile, and no `gomobile init`: scripts/bind.sh runs
+#   `go tool gomobile` (the tool directive in go.mod) and builds gobind from the same
+#   locked module, so the generator is the version `go mod verify` checks.
 
 # Java package the gomobile AAR exposes (Go `mobile` package -> `mobile.Mobile`).
 JAVA_PKG   := com.awslabs.ferretscan.gomobile

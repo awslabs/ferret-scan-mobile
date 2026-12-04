@@ -68,10 +68,9 @@ make -f Makefile.macos all      # bind → generate → build → run on this Ma
 make -f Makefile.android all    # bind → assemble → install → launch
 ```
 
-Prereqs: install the `gomobile` and `gobind` CLIs at the x/mobile version pinned in
-`scripts/bind.sh` (`X_MOBILE_REF`) — never `@latest` (see the header of
-`Makefile.ios` for the exact commands) — then `gomobile init` and
-`brew install xcodegen`.
+Prereqs: `brew install xcodegen`. Nothing to install for gomobile: `scripts/bind.sh`
+runs `go tool gomobile` from the `tool` directive in `go.mod` and builds `gobind` from
+the same locked module, so `go mod verify` covers the code generator.
 
 ---
 
