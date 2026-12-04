@@ -47,12 +47,16 @@ To send us a pull request, please:
    If you also reformat all the code, it will be hard for us to focus on your
    change.
 3. Ensure local tests pass (see [Development](#development) below).
-4. Commit to your fork using clear commit messages
+4. Add a release-note fragment under [changelog.d/](changelog.d/) if your change
+   affects what a release ships (see [Changelog entries](#changelog-entries)
+   below). Never edit `CHANGELOG.md` for it: that is what makes two open PRs
+   conflict.
+5. Commit to your fork using clear commit messages
    (this repo follows [Conventional Commits](https://www.conventionalcommits.org/),
    e.g. `feat(ios): …`, `fix(android): …`, `refactor(ios): …`).
-5. Send us a pull request, answering any default questions in the pull request
+6. Send us a pull request, answering any default questions in the pull request
    interface.
-6. Pay attention to any automated CI failures reported in the pull request, and
+7. Pay attention to any automated CI failures reported in the pull request, and
    stay involved in the conversation.
 
 ## Development
@@ -92,6 +96,34 @@ Build and test:
   `THIRD-PARTY` (see its header), and re-derive the golden-docx counts in
   `ios/FerretScanTests/RealDocScanTests.swift` locally (that test skips in CI).
 
+### Changelog entries
+
+`CHANGELOG.md` is hand-written prose, and the release notes are built from it. Each
+pull request writes its entry as a file of its own under [changelog.d/](changelog.d/)
+instead of editing `## [Unreleased]`: every open pull request used to edit the same
+lines, so any two of them conflicted, and resolving those conflicts by hand is how
+notes got lost. A `v*` tag renders the fragments into a dated section below
+`[Unreleased]` and removes them, in one commit on `main`.
+
+A pull request **needs a fragment** when it changes something a user runs: files
+under `ios/`, `macos/`, `android/` or `mobile-shared/` (tests and test directories
+excluded), `go.mod`, `go.sum`, or `scripts/bind.sh`. Documentation, CI, the other
+scripts, the Makefiles and test-only changes need none. The `CHANGELOG` check on
+the pull request computes the list and names your files. A change that is real but
+not user-visible (a pure refactor) takes the `no-changelog` label instead; that
+records the decision on the pull request, and it does not allow a direct edit of
+`[Unreleased]`.
+
+Name the file `changelog.d/NNNN-slug.md`, where `NNNN` is the issue number
+zero-padded to four digits and the slug is lowercase kebab-case. A pull request
+without an issue names the pull request: `changelog.d/pr123-some-fix.md`. Its
+content is exactly the entry you would have written under `[Unreleased]`: one
+heading (`### Added`, `### Changed`, `### Fixed`, `### Security`), a blank line,
+then `- ` bullets with continuation lines indented two spaces, and nothing else.
+An entry that belongs under two headings is two fragments. `changelog.d/README.md`
+has the full rules and an example, and `make changelog-preview` prints the section
+the next release would add.
+
 ### Cutting a release (iOS and macOS)
 
 iOS and macOS share one version line: `MARKETING_VERSION` in `ios/project.yml`
@@ -101,15 +133,20 @@ per release. Android keeps its own `versionName`/`versionCode` on purpose (SPEC 
 Nothing is signed with a certificate or notarized; every release build is untrusted.
 
 1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`.
-2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add an
-   empty `## [Unreleased]` above it, and add the two link references at the bottom.
-3. Open a PR with both, get it reviewed and merged.
-4. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs all three release
+2. Open a PR with that change, get it reviewed and merged. Do **not** edit
+   `CHANGELOG.md`: the entries are already in `changelog.d/`, one file per pull
+   request, and the tag promotes them.
+3. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs all three release
    workflows: `release-macos.yml` builds, verifies the App Sandbox, and attaches
    `FerretScanMac.zip` plus checksums to a **draft, prerelease** GitHub release named
    after the tag, which a human then decides to publish or not; `release-ios.yml`
    uploads the unsigned `.app` as a run artifact; `release-android.yml` also fires,
    so tell the Android maintainer before the first tag of a cycle.
+4. The same tag runs `changelog-promote.yml`, which renders the `changelog.d/`
+   fragments into `## [X.Y.Z] - YYYY-MM-DD` below `[Unreleased]` (this project drops
+   the `v` in headings), updates the compare links, and deletes the fragments in one
+   commit on `main`. Check that commit before announcing the release; if it is
+   missing, run the workflow by hand with the tag.
 
 Both Apple release workflows refuse a tag that does not equal `vMARKETING_VERSION`,
 and after building they read the version back out of the app (and the widget) and
