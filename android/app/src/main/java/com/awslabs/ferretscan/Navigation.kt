@@ -33,6 +33,9 @@ object Routes {
     const val DASHBOARD = "dashboard"
     const val INSIGHTS = "insights"
     const val PHOTOS = "photos"
+    // The places list (#78): PLACES_INTRO is its first-launch framing, PLACES plain management.
+    const val PLACES = "places"
+    const val PLACES_INTRO = "places-intro"
 
     // Patterns (registered with the NavHost).
     const val INSIGHTS_DETAIL_PATTERN = "insights/{recordId}"

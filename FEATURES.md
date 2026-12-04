@@ -17,7 +17,7 @@
 | Include/exclude subfolders and hidden files                   |                                              |
 | Per-detector toggles (enable/disable validators)              |                                              |
 | All-detectors-disabled guard (refuses the scan)               | Empty list would else "run all"              |
-| Remember folders (several; default on)                        | Scan My Device covers every remembered folder |
+| Places, kept between launches (default on)                    | One tap per place; re-asked when access is lost |
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
 
@@ -127,11 +127,16 @@ The engine ships multiple validators (SSN, credit card, email, secrets, etc.).
 Users can turn individual detectors on or off in Settings. Stored as an opt-out
 set so new validators added in engine updates are enabled by default.
 
-**Remember folders**
-On by default on both platforms. Every folder the user picks is remembered (an iOS
-security-scoped bookmark, an Android persistable SAF grant), listed in Settings with
-a remove control, and covered by Scan My Device; the most recent one is re-opened on
-launch. Turning it off forgets every folder and releases every standing access grant.
+**Places and keeping access** (#78)
+"Where should Ferret Scan look?" on first launch, and again from Home and Settings:
+each place (Photos, Downloads and common folders, plus any folder the user adds) is
+allowed with one tap and shows its status. A place whose access is lost or whose
+folder went missing is shown with an "Allow again" fix, skipped by Scan My Device,
+and the scan reads as partial, never clean. On Android, Documents, Camera and
+Pictures open the folder picker at that folder; Downloads' only door is All-files
+access, which also covers Camera and Pictures. "Keep access between launches" (on by
+default on both platforms) keeps every grant; turning it off forgets every folder
+and releases every standing access grant.
 
 **Refresh file list with delta banner**
 Re-enumerate the current folder to pick up new, removed, or renamed files. A

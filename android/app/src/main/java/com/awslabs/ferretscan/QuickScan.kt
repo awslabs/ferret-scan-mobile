@@ -187,3 +187,8 @@ sealed interface ScanSource {
         val deletable: Boolean get() = false
     }
 }
+
+/** The picker's starting point for an external-storage document id ("primary:Documents"). */
+internal fun primaryDocumentUri(docId: String): Uri = Uri.parse(
+    "content://com.android.externalstorage.documents/document/" + Uri.encode(docId),
+)

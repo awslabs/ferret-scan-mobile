@@ -128,8 +128,13 @@ A scan needs a folder the app can read. By default a **tool that surfaces the us
 sensitive files should hold no standing access** — so remembering the folder across
 launches is an explicit opt-in.
 
-**Android (done).** A "Remember folders" toggle in Settings, default **on** since the
-remembered-folder list (it was "Remember last folder", one folder, default off, before).
+**Android (done).** A "Keep access between launches" toggle in Settings (labelled
+"Remember folders" for one release), default **on** since the remembered-folder list (it
+was "Remember last folder", one folder, default off, before). Since Places (#78) each
+folder is also a place with a status: before a device scan reads a remembered folder it
+checks the grant is still held and the folder still exists, and a place that fails is
+skipped and named in the partial-results line rather than walked (a deleted folder
+enumerates as an empty one, which would read as clean).
 The stored key is unchanged, so an install where the user turned it off stays off. On:
 each picked folder (from the launch pad, or Settings' "Add a folder") gets a persistable
 read grant and joins a list (`SettingsStore.rememberedTreeUris`, oldest first; the single

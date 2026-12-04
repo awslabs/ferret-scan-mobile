@@ -199,7 +199,19 @@ data class ScanUiState(
     // Null otherwise. The pass is minutes long, so the card says where it is rather than
     // sitting on "Scanning…".
     val photoProgress: PhotoPassProgress? = null,
+    // A device scan's places that were skipped because they need attention (#78), named. Kept
+    // apart from accessErrors (unreadable FILES) so the partial-results line can say which.
+    val skippedPlaces: List<String> = emptyList(),
+    // Photos a device scan's photo pass could not read or scan.
+    val unreadPhotos: Int = 0,
 ) {
+    /** Something the scan was meant to read was not read: its verdict is partial, never clean. */
+    val isPartial: Boolean
+        get() = accessErrors.isNotEmpty() || skippedPlaces.isNotEmpty() || unreadPhotos > 0
+
+    /** "1 place skipped and 2 files could not be read — results are partial", or null. */
+    val partialLine: String?
+        get() = partialResultsLine(skippedPlaces.size, accessErrors.size, unreadPhotos)
     /**
      * True when the app has results to show OR a content scan completed at all
      * (even one that only produced access errors). The findings-present sense is
@@ -397,6 +409,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val _rememberedFolders = MutableStateFlow<List<RememberedFolder>>(emptyList())
     val rememberedFolders: StateFlow<List<RememberedFolder>> = _rememberedFolders.asStateFlow()
 
+    /**
+     * Every place and its status (see Places.kt). Recomputed by [refreshPlaces]: at launch, on
+     * return to the foreground, when a folder or a permission changes, and before every scan.
+     */
+    private val _places = MutableStateFlow<List<ScanPlace>>(emptyList())
+    val places: StateFlow<List<ScanPlace>> = _places.asStateFlow()
+    // True once the statuses were computed at least once, so the first-launch list is decided
+    // on real statuses rather than on the empty list it starts as.
+    private val _placesReady = MutableStateFlow(false)
+    val placesReady: StateFlow<Boolean> = _placesReady.asStateFlow()
+
+    /** Whether the app has asked for the photo permission before (see MainActivity). */
+    val photosRequested: StateFlow<Boolean> =
+        store.photosRequested.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    fun notePhotosRequested() { viewModelScope.launch { store.setPhotosRequested() } }
+
+    /** False until the first-launch places list has been shown once (or skipped). */
+    val placesIntroSeen: StateFlow<Boolean?> =
+        store.placesIntroSeen.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val _insightsRecords = MutableStateFlow(insights.records)
     val insightsRecords: StateFlow<List<ScanRecord>> = _insightsRecords.asStateFlow()
 
@@ -498,6 +530,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 _rememberedFolders.value = uris.map {
                     RememberedFolder(it, folderLabelFor(it), primaryPathOf(it))
                 }
+                refreshPlaces()
             }
         }
         // Reschedule the scan reminder on launch (mirrors iOS scheduling on launch),
@@ -566,6 +599,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     store.setRememberedTreeUris(emptyList())
                 }
             }
+            // Downloads follows the Deep scan opt-in, and Keep access decides what is kept.
+            if (prev.deepScanEnabled != next.deepScanEnabled ||
+                prev.rememberLastFolder != next.rememberLastFolder) refreshPlaces()
             // (Re)schedule or cancel the scan reminder when either reminder setting
             // changes — toggling on schedules from the last scan; changing the
             // interval reschedules; toggling off cancels the pending job.
@@ -676,6 +712,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // Only remember the folder across launches when the user opted in.
         if (settings.value.rememberLastFolder) {
             viewModelScope.launch { rememberTree(treeUri) }
+        } else {
+            refreshPlaces()  // the session's folder is a place for this session
         }
         reload(thenScanContents = false)
     }
@@ -714,6 +752,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 isScanning = true, errorMessage = null, accessErrors = emptyList(),
+                skippedPlaces = emptyList(), unreadPhotos = 0,
                 folderName = label, hasFolder = true,
                 // Direct-path sources aren't pull-to-refreshed (refresh() re-enumerates
                 // only a SAF tree); the user re-taps the preset/sample to rescan. Reset
@@ -834,6 +873,76 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * A place's Allow / Allow again landed on [uri]. Kept like any picked folder; with Keep
+     * access off it becomes this session's folder instead, so the scan can still read it. A
+     * re-pick of a folder that lost access or went missing replaces the broken entry, so the
+     * list does not keep a dead row beside the working one.
+     */
+    fun allowFolder(uri: Uri, replacing: String?) {
+        if (!settings.value.rememberLastFolder) {
+            sourceTreeUri = uri
+            folderLabel = folderLabelFor(uri.toString())
+            _state.update { it.copy(folderName = folderLabel, hasFolder = true, canRefresh = true) }
+            refreshPlaces()
+            return
+        }
+        takePersistedGrant(uri)
+        viewModelScope.launch {
+            val list = store.rememberedTreeUris.first()
+                .filterNot { replacing != null && it == replacing && it != uri.toString() }
+            store.setRememberedTreeUris(RememberedTrees.adding(list, uri.toString()))
+            if (replacing != null && replacing != uri.toString()) releasePersistedGrant(Uri.parse(replacing))
+            refreshPlaces()
+        }
+    }
+
+    fun markPlacesIntroSeen() {
+        viewModelScope.launch { store.setPlacesIntroSeen() }
+    }
+
+    /**
+     * Whether the app can still read [uri] and whether it is still a folder. Blocking — call on
+     * the IO dispatcher. A refused read (SecurityException) is a lost grant; a read that works
+     * but finds nothing there is a missing folder. A remembered folder must also still hold its
+     * persisted grant: without it, access would end with this process.
+     */
+    private fun probe(folder: RememberedFolder, persisted: Set<String>): ProbedFolder {
+        val remembered = _rememberedFolders.value.any { it.uri == folder.uri }
+        val r = runCatching {
+            androidx.documentfile.provider.DocumentFile
+                .fromTreeUri(getApplication(), Uri.parse(folder.uri))
+                ?.let { it.exists() && it.isDirectory } ?: false
+        }
+        val refused = r.exceptionOrNull() is SecurityException
+        val held = !refused && (!remembered || folder.uri in persisted)
+        return ProbedFolder(folder, grantHeld = held, exists = r.getOrDefault(false))
+    }
+
+    private fun persistedGrants(): Set<String> = runCatching {
+        getApplication<Application>().contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** Recompute every place's status (folder probes run off the main thread). */
+    fun refreshPlaces() {
+        viewModelScope.launch {
+            val trees = deviceTrees()
+            val computed = withContext(Dispatchers.IO) {
+                val persisted = persistedGrants()
+                PlaceStatusEngine.places(
+                    photoAccess = PhotoLibraryAccess.current(getApplication()),
+                    allFilesGranted = DeepScanAccess.isGranted(),
+                    allFilesOptedIn = settings.value.deepScanEnabled,
+                    folders = trees.map { probe(it, persisted) },
+                    primaryRoot = primaryRootPath(),
+                )
+            }
+            _places.value = computed
+            _placesReady.value = true
+        }
+    }
+
+    /**
      * Stop remembering one folder: remove it from the list and release its standing grant, so
      * the app can no longer read it after this session. Settings' per-folder remove control.
      * A session already showing that folder keeps its results; a rescan of it needs a re-pick.
@@ -841,9 +950,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun forgetFolder(uri: String) {
         viewModelScope.launch {
             store.setRememberedTreeUris(store.rememberedTreeUris.first().filterNot { it == uri })
-            // Not released while it is the folder on screen with remembering on: the session
-            // still reads it for Reveal, and the grant goes at the next launch's reconcile.
-            if (sourceTreeUri?.toString() != uri) releasePersistedGrant(Uri.parse(uri))
+            // Not released while it is the folder on screen: the session still reads it for
+            // Reveal, and the grant goes at the next launch's reconcile. It does stop being a
+            // scan source now, so a removed place is not quietly read by the next device scan.
+            if (sourceTreeUri?.toString() == uri) sourceTreeUri = null
+            else releasePersistedGrant(Uri.parse(uri))
+            refreshPlaces()
         }
     }
 
@@ -868,6 +980,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 isScanning = true,
                 errorMessage = null,
                 accessErrors = emptyList(),
+                skippedPlaces = emptyList(), unreadPhotos = 0,
                 delta = null,   // clear any prior banner while the new find runs
                 folderName = folderLabel.ifBlank { "Selected files" },
                 hasFolder = true,
@@ -1734,6 +1847,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 isScanning = true, errorMessage = null, accessErrors = emptyList(),
+                skippedPlaces = emptyList(), unreadPhotos = 0,
                 folderName = sessionLabel, hasFolder = true,
                 // Pull-to-refresh re-enumerates a single SAF tree; it has no meaning for a
                 // multi-root session, and offering it would re-run only part of the scan.
@@ -1798,9 +1912,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 importLock.withLock {
                     withContext(Dispatchers.IO) { importer.clearMirror() }
                     val allEntries = mutableListOf<SafImporter.Entry>()
+                    val persisted = withContext(Dispatchers.IO) { persistedGrants() }
                     for (tree in trees) {
                         currentCoroutineContext().ensureActive()
                         val uri = Uri.parse(tree.treeUri!!)
+                        // Checked BEFORE the walk: a deleted folder enumerates as an EMPTY one,
+                        // which would read as clean. A place needing attention is skipped and
+                        // named on the partial-results channel instead (#78).
+                        val probed = withContext(Dispatchers.IO) {
+                            probe(RememberedFolder(tree.treeUri, tree.label), persisted)
+                        }
+                        val problem = when {
+                            !probed.grantHeld -> "access was lost — tap Allow again in Places"
+                            !probed.exists -> "the folder is missing — tap Allow again in Places"
+                            else -> null
+                        }
+                        if (problem != null) {
+                            val line = "${tree.label}: $problem"
+                            _state.update { it.copy(skippedPlaces = it.skippedPlaces + line) }
+                            continue
+                        }
                         val discovered = withContext(Dispatchers.IO) {
                             runCatching {
                                 importer.enumerate(uri, recursive, includeHidden, treeSubdir(tree.treeUri))
@@ -1809,8 +1940,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
                             // The grant is gone (revoked in system settings, or the folder was
                             // removed). Said, not skipped: a silent gap would read as clean.
-                            errors += "${tree.label}: access was removed — pick the folder again"
-                            publish()
+                            val line = "${tree.label}: access was lost — tap Allow again in Places"
+                            _state.update { it.copy(skippedPlaces = it.skippedPlaces + line) }
                             emptyList()
                         }
                         discovered.forEach { treeOfPath[it.cachePath] = tree }
@@ -1931,12 +2062,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             if (missed > 0) {
                 // On the same channel as an unreadable file, so the Dashboard's partial-results
                 // warning covers it: an unread photo is unknown, not clean.
-                _state.update {
-                    it.copy(
-                        accessErrors = it.accessErrors +
-                            "$missed of ${uris.size} photos could not be read, so they were not scanned",
-                    )
-                }
+                _state.update { it.copy(unreadPhotos = it.unreadPhotos + missed) }
             }
             reportPhotoScanCompleted(
                 outcome.results.associate { it.findings.path to it.findings },
@@ -2295,3 +2421,24 @@ internal fun primaryPathOf(treeUri: String): String? = runCatching {
     val root = android.os.Environment.getExternalStorageDirectory().absolutePath
     if (rel.isEmpty()) root else "$root/$rel"
 }.getOrNull()
+
+/** The primary shared volume's root path ("/storage/emulated/0"), or "" when unavailable. */
+@Suppress("DEPRECATION")
+internal fun primaryRootPath(): String =
+    runCatching { android.os.Environment.getExternalStorageDirectory().absolutePath }.getOrDefault("")
+
+/**
+ * The partial-results line, naming what was not read in the user's terms. Null when everything
+ * was read. A skipped place and an unreadable file are different facts, and a count of one
+ * reported as the other told the user to look for a file that does not exist.
+ */
+internal fun partialResultsLine(places: Int, files: Int, photos: Int): String? {
+    val parts = buildList {
+        if (places > 0) add(if (places == 1) "1 place was skipped" else "$places places were skipped")
+        if (files > 0) add(if (files == 1) "1 file could not be read" else "$files files could not be read")
+        if (photos > 0) add(if (photos == 1) "1 photo could not be read" else "$photos photos could not be read")
+    }
+    if (parts.isEmpty()) return null
+    val joined = if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    return "$joined — results are partial"
+}

@@ -133,6 +133,11 @@ class SettingsStore(private val context: Context) {
     // newline). A list rather than a set because order is meaning: the most recent folder is
     // the one the launch restore re-opens.
     private val rememberedTreesKey = stringPreferencesKey("remembered_tree_uris")
+    // Set once the first-launch "Where should Ferret Scan look?" list was shown or skipped.
+    private val placesIntroSeenKey = booleanPreferencesKey("places_intro_seen")
+    // Set once the app has asked for the photo permission, so a later Allow can tell "Android
+    // will show its dialog" from "the decision is recorded; only Settings can change it".
+    private val photosRequestedKey = booleanPreferencesKey("photos_requested")
 
     /** The persisted theme mode, defaulting to SYSTEM. */
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
@@ -189,6 +194,12 @@ class SettingsStore(private val context: Context) {
             prefs[disabledChecksKey] = settings.disabledChecks
         }
     }
+
+    val placesIntroSeen: Flow<Boolean> = context.dataStore.data.map { it[placesIntroSeenKey] ?: false }
+    suspend fun setPlacesIntroSeen() { context.dataStore.edit { it[placesIntroSeenKey] = true } }
+
+    val photosRequested: Flow<Boolean> = context.dataStore.data.map { it[photosRequestedKey] ?: false }
+    suspend fun setPhotosRequested() { context.dataStore.edit { it[photosRequestedKey] = true } }
 
     /** Replace the remembered list (oldest first). Empty forgets every folder. */
     suspend fun setRememberedTreeUris(uris: List<String>) {

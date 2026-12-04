@@ -53,9 +53,9 @@ writable `DocumentFile`-based delete against the SAF tree.
 
 No storage permissions are declared in the manifest — the app only ever reads
 what the user explicitly picks (plus, opt-in, photos and All-files access for Deep
-scan). "Remember folders" (Settings, on by default) keeps a _persistable_ read grant
-for each picked folder so Scan My Device covers them all; each is listed in Settings
-with a remove control. Turning it off releases every grant, so the app then holds
+scan). Places (first launch, Home and Settings) allows each place with one tap and shows
+its status; "Keep access between launches" (Settings, on by default) keeps a
+_persistable_ read grant for each allowed folder so Scan My Device covers them all. Turning it off releases every grant, so the app then holds
 **no standing access** across launches.
 
 ## Prerequisites (one-time)

@@ -231,6 +231,11 @@ fun HomeLandingScreen(
     // The card's action when the plan has no source yet. Defaults to the folder picker; the
     // Activity passes the photo-permission request, which is the one-step setup.
     onSetUpDevice: (() -> Unit)? = null,
+    // Places (#78): those needing attention get an amber line with their fix on the card, and
+    // "Manage places" opens the list.
+    places: List<ScanPlace> = emptyList(),
+    onPlaceAction: (ScanPlace) -> Unit = {},
+    onManagePlaces: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onOpenScanDetail: (ScanRecord) -> Unit,
     onOpenInsights: () -> Unit,
@@ -281,6 +286,9 @@ fun HomeLandingScreen(
                 onScan = onScanDevice,
                 onCancel = onCancelScan,
                 onSetUp = onSetUpDevice ?: onScanFolder,
+                places = places,
+                onPlaceAction = onPlaceAction,
+                onManagePlaces = onManagePlaces,
             )
 
             // 2. Risk cards (or the never-scanned empty state).
@@ -569,6 +577,9 @@ private fun DeviceScanCard(
     onScan: () -> Unit,
     onCancel: () -> Unit,
     onSetUp: () -> Unit,
+    places: List<ScanPlace> = emptyList(),
+    onPlaceAction: (ScanPlace) -> Unit = {},
+    onManagePlaces: (() -> Unit)? = null,
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -592,6 +603,12 @@ private fun DeviceScanCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
+            }
+
+            // Before the button: a place needing attention is skipped by the scan, so the user
+            // sees which and why before tapping it, with the one-tap fix right there.
+            places.filter { it.status.needsAttention }.forEach { place ->
+                PlaceAttentionBanner(place, onAction = { onPlaceAction(place) })
             }
 
             if (isScanning) {
@@ -638,6 +655,11 @@ private fun DeviceScanCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (onManagePlaces != null && places.isNotEmpty()) {
+                    TextButton(onClick = onManagePlaces, contentPadding = PaddingValues(0.dp)) {
+                        Text("${PlaceStatusEngine.summary(places)} · Manage places")
+                    }
                 }
                 if (!plan.hasAnySource) {
                     Text(

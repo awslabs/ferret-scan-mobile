@@ -169,6 +169,9 @@ fun FerretScanApp(
     val checks by vm.checks.collectAsStateWithLifecycle()
     val insightsRecords by vm.insightsRecords.collectAsStateWithLifecycle()
     val rememberedFolders by vm.rememberedFolders.collectAsStateWithLifecycle()
+    val places by vm.places.collectAsStateWithLifecycle()
+    val placesReady by vm.placesReady.collectAsStateWithLifecycle()
+    val placesIntroSeen by vm.placesIntroSeen.collectAsStateWithLifecycle()
 
     // One real back stack: system/predictive back pops in-app hierarchy (never
     // exits from a nested screen), each destination keeps its own saved state
@@ -189,6 +192,19 @@ fun FerretScanApp(
     LaunchedEffect(Unit) {
         vm.reconcilePersistedGrants()
         vm.restoreLastTreeIfAvailable(::folderLabel)
+    }
+
+    // First launch (#78): "Where should Ferret Scan look?", once, and only when nothing is
+    // allowed yet — an upgrade that already scans somewhere is not interrupted. Decided on
+    // computed statuses (placesReady), never on the empty list places starts as.
+    LaunchedEffect(placesIntroSeen, placesReady) {
+        if (placesIntroSeen == false && placesReady) {
+            if (PlaceStatusEngine.noneAllowed(places)) {
+                navController.navigate(Routes.PLACES_INTRO) { launchSingleTop = true }
+            } else {
+                vm.markPlacesIntroSeen()
+            }
+        }
     }
 
     // A content scan just finished (true→false edge of isDetecting; only a real
@@ -236,9 +252,15 @@ fun FerretScanApp(
             if (navController.currentDestination?.route == Routes.FILES) {
                 navController.navigate(Routes.DASHBOARD) { launchSingleTop = true }
             } else {
-                val msg = if (state.totalFindings == 0) "Scan complete — no sensitive data found"
-                else "Scan complete — ${pluralize(state.totalFindings, "finding")} in " +
-                    pluralize(state.filesWithHits, "file")
+                // A partial scan never announces "no sensitive data found": what it skipped is
+                // unknown, not clean (#78). The partial line says what was not read.
+                val msg = when {
+                    state.totalFindings == 0 && state.isPartial ->
+                        "Scan finished — nothing found in what was read. ${state.partialLine}"
+                    state.totalFindings == 0 -> "Scan complete — no sensitive data found"
+                    else -> "Scan complete — ${pluralize(state.totalFindings, "finding")} in " +
+                        pluralize(state.filesWithHits, "file")
+                }
                 scope.launch {
                     val result = snackbarHostState.showSnackbar(
                         message = msg,
@@ -290,6 +312,9 @@ fun FerretScanApp(
                     // Pick up a grant that landed (or was revoked) while we were away.
                     deepScanGranted = DeepScanAccess.isGranted()
                     photoAccess = PhotoLibraryAccess.current(ctx)
+                    // Statuses are recomputed on return: access can be revoked, a folder
+                    // deleted, or All-files access turned off while the app was away (#78).
+                    vm.refreshPlaces()
                 }
                 Lifecycle.Event.ON_STOP -> vm.onLeavingForeground()
                 else -> {}
@@ -331,16 +356,6 @@ fun FerretScanApp(
         openFiles()
     }
 
-    // Settings' "Add a folder": remember it for Scan My Device WITHOUT opening it — the user is
-    // managing the list, not starting a scan, so this neither switches the session nor
-    // navigates away from Settings.
-    val addFolderPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        vm.addRememberedFolder(uri)
-    }
-
     // Set when the request comes from Home's device-scan card, which has nothing to scan yet:
     // the grant is the setup, so it is followed straight by the scan. Set only there — the
     // Settings row's "Allow" grants access and stays put.
@@ -365,6 +380,73 @@ fun FerretScanApp(
         photoPermissionLauncher.launch(
             PhotoLibraryAccess.permissionsFor(Build.VERSION.SDK_INT).toTypedArray(),
         )
+    }
+
+    // ---- Places (#78): each place's one action, and "Allow everything" ----
+
+    // "Allow everything" walks the places not yet allowed one at a time; each launcher's result
+    // continues the walk. Downloads is last (its door is a system page with no result).
+    var allowQueue by remember { mutableStateOf<List<ScanPlace>>(emptyList()) }
+    // The folder an Allow again re-picks, so the broken entry is replaced rather than kept.
+    var replacingTree by remember { mutableStateOf<String?>(null) }
+    // Set below, once onPlaceAction exists; the launchers call through it.
+    var continueAllowQueue by remember { mutableStateOf({}) }
+    val placePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) vm.allowFolder(uri, replacing = replacingTree)
+        replacingTree = null
+        continueAllowQueue()
+    }
+    val placePhotoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        photoAccess = PhotoLibraryAccess.current(ctx)
+        vm.refreshPlaces()
+        continueAllowQueue()
+    }
+    val photosRequested by vm.photosRequested.collectAsStateWithLifecycle()
+    val activity = ctx as? androidx.activity.ComponentActivity
+    fun onPlaceAction(place: ScanPlace) {
+        when (place.action) {
+            PlaceAction.PICK_FOLDER, PlaceAction.PICK_AGAIN -> {
+                replacingTree = place.treeUri.takeIf { place.action == PlaceAction.PICK_AGAIN }
+                // Opened AT the place's folder; the user confirms with "Use this folder".
+                placePicker.launch(place.kind.docId?.let { primaryDocumentUri(it) })
+            }
+            PlaceAction.REQUEST_PHOTOS -> {
+                val perms = PhotoLibraryAccess.permissionsFor(Build.VERSION.SDK_INT)
+                // After a second refusal Android shows no dialog at all, and a request returns
+                // at once: the honest door is then the app's permission page.
+                val dialogGone = photosRequested &&
+                    perms.none { activity?.shouldShowRequestPermissionRationale(it) == true }
+                if (dialogGone) {
+                    openAppPermissionSettings(ctx)
+                } else {
+                    vm.notePhotosRequested()
+                    placePhotoLauncher.launch(perms.toTypedArray())
+                }
+            }
+            PlaceAction.ALL_FILES_SETTINGS, PlaceAction.ALL_FILES_SETTINGS_AGAIN -> {
+                // Downloads' only door. Opting in here is what the place's Allow means; the
+                // status follows the OS toggle when the user comes back (ON_RESUME).
+                vm.updateSettings { it.copy(deepScanEnabled = true) }
+                openAllFilesAccessSettings(ctx)
+            }
+            PlaceAction.APP_SETTINGS -> openAppPermissionSettings(ctx)
+            PlaceAction.REMOVE -> place.treeUri?.let { vm.forgetFolder(it) }
+            PlaceAction.NONE -> {}
+        }
+    }
+    continueAllowQueue = {
+        allowQueue.firstOrNull()?.let { next ->
+            allowQueue = allowQueue.drop(1)
+            onPlaceAction(next)
+        }
+    }
+    fun startAllowEverything() {
+        allowQueue = PlaceStatusEngine.allowEverythingQueue(places)
+        continueAllowQueue()
     }
 
     // Run a Quick-Scan preset (Downloads / Camera). The VM decides the door: with
@@ -508,24 +590,28 @@ fun FerretScanApp(
                     // on ON_RESUME, since the grant is toggled in the system Settings app).
                     deviceScanPlan = remember(
                         deepScanActive, state.hasFolder, state.folderName, photoAccess, rememberedFolders,
+                        places,
                     ) {
+                        // A place needing attention is skipped by the scan, so the card does not
+                        // claim it: its amber banner above says why and offers the fix (#78).
+                        val broken = places.filter { it.status.needsAttention }.mapNotNull { it.treeUri }
                         DeviceScanPlanner.plan(
                             deepScanGranted = deepScanActive,
                             directPathFor = { it.directPath() },
                             // From the VM's actual sources, not state.folderName: a device
                             // session's label is not a folder. Re-read whenever the keys move.
-                            rememberedTrees = vm.deviceTrees(),
+                            rememberedTrees = vm.deviceTrees().filterNot { it.uri in broken },
                             photoAccess = photoAccess,
                         )
                     },
                     isScanning = state.isScanning || state.isDetecting,
                     scanProgressLabel = state.photoProgress?.label,
-                    // Nothing to scan yet: ask for the photo library first, the one permission
-                    // that gives the scan something to read with no further setup (iOS's device
-                    // scan works the same way). If declined, the folder picker follows.
-                    onSetUpDevice = if (photoAccess == PhotoAccess.NONE) {
-                        { requestPhotoAccess(thenScan = true) }
-                    } else null,
+                    // Nothing to scan yet: the places list, where each place is one tap (iOS's
+                    // device scan card does the same, #78).
+                    onSetUpDevice = { navController.navigate(Routes.PLACES) { launchSingleTop = true } },
+                    places = places,
+                    onPlaceAction = { onPlaceAction(it) },
+                    onManagePlaces = { navController.navigate(Routes.PLACES) { launchSingleTop = true } },
                     onScanDevice = { vm.scanDevice() },
                     onCancelScan = { vm.cancelScan() },
                     // Photo/OCR scan (backlog #14): pick images, OCR on-device, scan.
@@ -666,9 +752,9 @@ fun FerretScanApp(
                     },
                     photoAccess = photoAccess,
                     onRequestPhotoAccess = { requestPhotoAccess(thenScan = false) },
-                    rememberedFolders = rememberedFolders,
-                    onAddFolder = { addFolderPicker.launch(null) },
-                    onForgetFolder = { vm.forgetFolder(it.uri) },
+                    places = places,
+                    onPlaceAction = { onPlaceAction(it) },
+                    onAddFolder = { placePicker.launch(null) },
                     // Once a decision is recorded Android will not show the dialog again, so
                     // "Change" has to go to the OS page — an in-app request there would be a
                     // button that silently does nothing.
@@ -724,6 +810,33 @@ fun FerretScanApp(
                     onSelect = { push(Routes.insightsDetail(it.id)) },
                     onReset = { vm.resetInsights() },
                     onBack = { navController.popBackStack() },
+                )
+            }
+
+            composable(Routes.PLACES) {
+                PlacesScreen(
+                    places = places, intro = false,
+                    onAction = { onPlaceAction(it) },
+                    onAddFolder = { placePicker.launch(null) },
+                    onAllowEverything = { startAllowEverything() },
+                    onDone = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.PLACES_INTRO) {
+                // Leaving by Back counts as Skip: the list is offered once, never forced.
+                BackHandler {
+                    vm.markPlacesIntroSeen()
+                    navController.popBackStack()
+                }
+                PlacesScreen(
+                    places = places, intro = true,
+                    onAction = { onPlaceAction(it) },
+                    onAddFolder = { placePicker.launch(null) },
+                    onAllowEverything = { startAllowEverything() },
+                    onDone = {
+                        vm.markPlacesIntroSeen()
+                        navController.popBackStack()
+                    },
                 )
             }
 
@@ -1823,13 +1936,13 @@ private fun ResultsSummaryBar(
         }
         // Files that could not be read mean the verdict below is PARTIAL — say so
         // before the verdict, in the error color (fail loudly, design guide §2).
-        if (state.accessErrors.isNotEmpty()) {
+        if (state.isPartial) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
                 Icon(Icons.Default.Warning, contentDescription = null,
                     tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "${pluralize(state.accessErrors.size, "file")} could not be read — results are partial",
+                    state.partialLine.orEmpty(),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )

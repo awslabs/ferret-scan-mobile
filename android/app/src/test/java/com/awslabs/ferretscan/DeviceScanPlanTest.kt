@@ -259,7 +259,7 @@ class DeviceScanPlanTest {
         // "All photos" is stored as 0, which recentImages reads as "none".
         assertTrue(pass.contains("if (it <= 0) Int.MAX_VALUE"))
         // An unread photo is unknown, not clean, so it rides the partial-results channel.
-        assertTrue(pass.contains("accessErrors = it.accessErrors +"))
+        assertTrue(pass.contains("unreadPhotos = it.unreadPhotos + missed"))
         val device = vm.substringAfter("fun scanDevice()").substringBefore("private suspend fun runPhotoPass(")
         assertTrue("one session id for folders and photos",
             device.contains("recordDeviceScan(roots, session)") &&

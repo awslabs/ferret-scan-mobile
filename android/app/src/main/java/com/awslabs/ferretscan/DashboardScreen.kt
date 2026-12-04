@@ -231,9 +231,9 @@ private fun ThreatGauge(level: ThreatLevel, state: ScanUiState, coverage: Covera
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            if (state.accessErrors.isNotEmpty()) {
+            if (state.isPartial) {
                 Text(
-                    "${pluralize(state.accessErrors.size, "file")} could not be read — results are partial",
+                    state.partialLine.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
