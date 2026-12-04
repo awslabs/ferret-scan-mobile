@@ -36,9 +36,13 @@ class DeviceScanPlanTest {
         paths: (QuickScanPreset) -> String? = allPresent,
         remembered: String? = null,
         photos: Boolean = false,
+        trees: List<RememberedFolder> = listOfNotNull(remembered?.let { folder(it) }),
     ) = DeviceScanPlanner.plan(
-        deepScan, paths, remembered, if (photos) PhotoAccess.FULL else PhotoAccess.NONE,
+        deepScan, paths, trees, if (photos) PhotoAccess.FULL else PhotoAccess.NONE,
     )
+
+    private fun folder(label: String, path: String? = null) =
+        RememberedFolder("content://tree/$label", label, path)
 
     // --- the label can never outrun the scan ------------------------------------
 
@@ -226,21 +230,22 @@ class DeviceScanPlanTest {
     fun aPartialGrantIsNamedAsTheSubsetItIs() {
         // Under "Select photos" MediaStore returns only the picked photos, silently. Calling the
         // source "Photos" would describe a library the scan never saw.
-        val p = DeviceScanPlanner.plan(false, allPresent, null, PhotoAccess.SELECTED)
+        val p = DeviceScanPlanner.plan(false, allPresent, emptyList(), PhotoAccess.SELECTED)
         assertEquals(listOf("Selected photos"), p.sources.map { it.label })
         assertEquals("Scan Selected photos", p.buttonLabel)
     }
 
     @Test
     fun thePhotoSourceIsNeverMistakenForAFolder() {
-        // scanDevice splits sources into direct-path roots, a SAF tree, and the photo library.
-        // A photo source with a path would be walked as a folder; one not flagged would be read
-        // as a SAF tree and send a photos-only scan down the tree path.
+        // scanDevice splits sources into direct-path roots, remembered folders and the photo
+        // library by their own fields. A photo source with a path would be walked as a folder;
+        // one with a tree URI would be enumerated as a SAF tree.
         val photo = plan(deepScan = true, photos = true).sources.single { it.isPhotoLibrary }
         assertNull(photo.directPath)
+        assertNull(photo.treeUri)
         val fn = source("ScanViewModel.kt")
             .substringAfter("fun scanDevice()").substringBefore("\n    }")
-        assertTrue(fn.contains("it.directPath == null && !it.isPhotoLibrary"))
+        assertTrue(fn.contains("plan.sources.filter { it.treeUri != null }"))
         assertTrue(
             "the scan must re-read photo access, not trust the card",
             fn.contains("photoAccess = PhotoLibraryAccess.current("),
@@ -289,9 +294,9 @@ class DeviceScanPlanTest {
         assertTrue(rescan.contains("if (deviceSession) {") && rescan.contains("scanDevice()"))
         // And a device session's label ("Photos", "This device") is not a remembered folder:
         // reading it as one made the card say "Covers Photos and Photos".
-        assertTrue(vm.contains("if (sourceTreeUri != null) folderLabel.ifBlank { null } else null"))
-        assertTrue(source("MainActivity.kt").contains("rememberedTreeName = vm.rememberedTreeName()"))
-        assertFalse(source("MainActivity.kt").contains("rememberedTreeName = state.folderName"))
+        assertTrue(vm.contains("val current = sourceTreeUri?.toString()"))
+        assertTrue(source("MainActivity.kt").contains("rememberedTrees = vm.deviceTrees()"))
+        assertFalse(source("MainActivity.kt").contains("state.folderName.takeIf"))
     }
 
     @Test
@@ -299,6 +304,74 @@ class DeviceScanPlanTest {
         assertTrue(isPhotoPath(PhotoScanner.photoIdentity("some text")))
         assertFalse(isPhotoPath("/storage/emulated/0/Download/photo.jpg"))
         assertFalse(isPhotoPath(PhotoScanner.INSIGHTS_FOLDER_PATH))
+    }
+
+    // --- remembered folders (several, with or without All-files access) --------
+
+    @Test
+    fun everyRememberedFolderIsASource() {
+        val p = plan(deepScan = false, trees = listOf(folder("Docs"), folder("Taxes")))
+        assertEquals(listOf("Docs", "Taxes"), p.sources.map { it.label })
+        assertEquals(listOf("content://tree/Docs", "content://tree/Taxes"), p.sources.map { it.treeUri })
+        assertEquals("Scan My Device", p.buttonLabel)
+    }
+
+    @Test
+    fun rememberedFoldersJoinADeepScanRatherThanBeingDropped() {
+        // #3: All-files access used to replace the remembered folder outright, so a folder on
+        // an SD card or in another app's provider silently left the device scan.
+        val p = plan(deepScan = true, trees = listOf(folder("Docs", "/storage/1234-ABCD/Docs")))
+        assertEquals(listOf("Downloads", "Camera", "Pictures", "Docs"), p.sources.map { it.label })
+    }
+
+    @Test
+    fun aRememberedFolderAlreadyInsideADeepScanRootIsNotReadTwice() {
+        // A Download subfolder picked before All-files access was on: its files are already in
+        // the Downloads walk, and reading them twice would double every count.
+        val inside = folder("Bank", "/storage/emulated/0/Downloads/Bank")
+        val p = plan(deepScan = true, trees = listOf(inside))
+        assertFalse(p.sources.any { it.label == "Bank" })
+        // Without All-files access there is no Downloads walk, so the same folder IS a source.
+        assertTrue(plan(deepScan = false, trees = listOf(inside)).sources.any { it.label == "Bank" })
+    }
+
+    @Test
+    fun aRememberedFolderInsideAnotherIsNotReadTwice() {
+        val outer = folder("Documents", "/storage/emulated/0/Documents")
+        val inner = folder("Taxes", "/storage/emulated/0/Documents/Taxes")
+        val p = plan(deepScan = false, trees = listOf(outer, inner))
+        assertEquals(listOf("Documents"), p.sources.map { it.label })
+        // A folder whose location is unknown (another provider) is kept: null means separate.
+        val other = folder("Drive", null)
+        assertTrue(plan(deepScan = false, trees = listOf(outer, other)).sources.any { it.label == "Drive" })
+    }
+
+    @Test
+    fun insideMeansStrictlyBelowNotANamePrefix() {
+        assertTrue(DeviceScanPlanner.isInside("/a/Docs/x", "/a/Docs"))
+        assertFalse("a sibling sharing a prefix", DeviceScanPlanner.isInside("/a/Docs2", "/a/Docs"))
+        assertFalse("the folder itself", DeviceScanPlanner.isInside("/a/Docs", "/a/Docs/"))
+    }
+
+    @Test
+    fun aFolderScannedInADeviceScanRecordsTheSamePathsAsOnItsOwn() {
+        // Each folder mirrors under its own subdirectory in a device scan so two folders' files
+        // cannot share a cache path — but Insights identifies a finding by its path, so the
+        // record must use the single-folder layout or every finding reads as new/cleaned up.
+        val root = java.io.File("/data/scan-import")
+        val sub = treeSubdir("content://tree/Docs")
+        val inDevice = java.io.File(java.io.File(root, sub), "a/report.pdf").absolutePath
+        assertEquals("/data/scan-import/a/report.pdf", SafImporter.singleTreePath(root, inDevice, sub))
+        // Anything not under that folder's subdirectory is left alone.
+        assertEquals("/elsewhere/x.txt", SafImporter.singleTreePath(root, "/elsewhere/x.txt", sub))
+        assertTrue("the subdirectory is stable per folder", sub == treeSubdir("content://tree/Docs"))
+        assertFalse(sub == treeSubdir("content://tree/Taxes"))
+        val record = source("ScanViewModel.kt")
+            .substringAfter("private fun recordTreeSlices(").substringBefore("\n    }")
+        assertTrue(record.contains("importer.singleTreePath(path, subdir)"))
+        assertTrue(record.contains("folderPath = tree.treeUri"))
+        assertTrue(record.contains("if (slice.isEmpty()) continue"))
+        assertTrue(record.contains("insights.resetGeneration != scanStartResetGeneration"))
     }
 
     // --- the wiring -------------------------------------------------------------
@@ -333,10 +406,12 @@ class DeviceScanPlanTest {
         val fn = vm.substringAfter("fun scanDevice()").substringBefore("\n    }")
         assertTrue("must re-plan inside the scan", fn.contains("DeviceScanPlanner.plan("))
         assertFalse("must not take a plan as a parameter", vm.contains("fun scanDevice(plan:"))
-        // A lone SAF tree still goes through reload(), which already owns that path — the
-        // session is for MULTIPLE direct-path roots, not a reimplementation of the single-tree
-        // case.
-        assertTrue(fn.contains("reload(thenScanContents = true, withPhotos = withPhotos"))
+        // Remembered folders go through the SAME per-file step reload() uses, not a copy of it,
+        // so the fail-loud rules (an unreadable file is a skip, never a clean file) cannot drift.
+        assertTrue(fn.contains("materializeAndScan(entry, scanNow = true, checks)"))
+        assertTrue(source("ScanViewModel.kt").contains(
+            "withContext(Dispatchers.IO) { materializeAndScan(entry, scanNow, checks) }",
+        ))
     }
 
     @Test

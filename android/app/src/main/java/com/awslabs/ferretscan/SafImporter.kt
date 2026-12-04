@@ -77,6 +77,13 @@ class SafImporter(private val context: Context) {
          * root dir), so accepting the root itself is inert. Pure over [File]s so it is
          * unit-testable without a Context.
          */
+        /** [SafImporter.singleTreePath] against an explicit [root], so it is unit-testable. */
+        internal fun singleTreePath(root: File, cachePath: String, subdir: String): String {
+            val prefix = File(root, safe(subdir)).absolutePath + File.separator
+            if (!cachePath.startsWith(prefix)) return cachePath
+            return root.absolutePath + File.separator + cachePath.removePrefix(prefix)
+        }
+
         internal fun contains(root: File, f: File): Boolean = runCatching {
             val prefix = root.canonicalFile.path + File.separator
             (f.canonicalPath + File.separator).startsWith(prefix)
@@ -123,13 +130,34 @@ class SafImporter(private val context: Context) {
      * maliciously deep provider tree from overflowing the stack (CWE-674), which no
      * amount of user patience makes safe.
      */
-    suspend fun enumerate(treeUri: Uri, recursive: Boolean, includeHidden: Boolean): List<Entry> {
+    suspend fun enumerate(
+        treeUri: Uri,
+        recursive: Boolean,
+        includeHidden: Boolean,
+        // Set when several trees share one session (a device scan over every remembered
+        // folder): each tree then mirrors under its own subdirectory, so two folders that both
+        // hold a `report.pdf` cannot be handed the same cache path. Null keeps the single-tree
+        // layout every other entry point (and every Insights record so far) uses.
+        subdir: String? = null,
+    ): List<Entry> {
         val tree = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
         val out = mutableListOf<Entry>()
         val used = HashSet<String>()
-        collect(tree, mirrorRoot, recursive, includeHidden, out, used)
+        val dest = subdir?.let { File(mirrorRoot, safe(it)) } ?: mirrorRoot
+        collect(tree, dest, recursive, includeHidden, out, used)
         return out
     }
+
+    /**
+     * [cachePath] as the single-tree layout would have named it: the [subdir] prefix removed.
+     *
+     * Insights identifies a finding by its file path WITHIN a location, so a folder scanned on
+     * its own and the same folder scanned as part of a device scan must record the same paths —
+     * otherwise every finding in it would read as "new" on one and "cleaned up" on the other.
+     * Paths not under [subdir] are returned unchanged.
+     */
+    fun singleTreePath(cachePath: String, subdir: String): String =
+        singleTreePath(mirrorRoot, cachePath, subdir)
 
     /**
      * Materialize a single [entry]'s bytes into its cache path so the engine can

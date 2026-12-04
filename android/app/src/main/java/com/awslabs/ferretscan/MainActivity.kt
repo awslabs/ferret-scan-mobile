@@ -168,6 +168,7 @@ fun FerretScanApp(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val checks by vm.checks.collectAsStateWithLifecycle()
     val insightsRecords by vm.insightsRecords.collectAsStateWithLifecycle()
+    val rememberedFolders by vm.rememberedFolders.collectAsStateWithLifecycle()
 
     // One real back stack: system/predictive back pops in-app hierarchy (never
     // exits from a nested screen), each destination keeps its own saved state
@@ -328,6 +329,16 @@ fun FerretScanApp(
         vm.selectTree(uri, folderLabel(uri))
         // A folder was just picked → show its file list.
         openFiles()
+    }
+
+    // Settings' "Add a folder": remember it for Scan My Device WITHOUT opening it — the user is
+    // managing the list, not starting a scan, so this neither switches the session nor
+    // navigates away from Settings.
+    val addFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        vm.addRememberedFolder(uri)
     }
 
     // Set when the request comes from Home's device-scan card, which has nothing to scan yet:
@@ -495,13 +506,15 @@ fun FerretScanApp(
                     deepScanActive = deepScanActive,
                     // Recomputed when the grant changes (deepScanActive is live state re-read
                     // on ON_RESUME, since the grant is toggled in the system Settings app).
-                    deviceScanPlan = remember(deepScanActive, state.hasFolder, state.folderName, photoAccess) {
+                    deviceScanPlan = remember(
+                        deepScanActive, state.hasFolder, state.folderName, photoAccess, rememberedFolders,
+                    ) {
                         DeviceScanPlanner.plan(
                             deepScanGranted = deepScanActive,
                             directPathFor = { it.directPath() },
-                            // From the VM's actual source, not state.folderName: a device
+                            // From the VM's actual sources, not state.folderName: a device
                             // session's label is not a folder. Re-read whenever the keys move.
-                            rememberedTreeName = vm.rememberedTreeName(),
+                            rememberedTrees = vm.deviceTrees(),
                             photoAccess = photoAccess,
                         )
                     },
@@ -653,6 +666,9 @@ fun FerretScanApp(
                     },
                     photoAccess = photoAccess,
                     onRequestPhotoAccess = { requestPhotoAccess(thenScan = false) },
+                    rememberedFolders = rememberedFolders,
+                    onAddFolder = { addFolderPicker.launch(null) },
+                    onForgetFolder = { vm.forgetFolder(it.uri) },
                     // Once a decision is recorded Android will not show the dialog again, so
                     // "Change" has to go to the OS page — an in-app request there would be a
                     // button that silently does nothing.
@@ -1120,7 +1136,7 @@ private fun shareApp(ctx: android.content.Context) {
 }
 
 /** A readable label for a picked SAF tree URI. */
-private fun folderLabel(uri: Uri): String {
+internal fun folderLabel(uri: Uri): String {
     val last = uri.lastPathSegment ?: return "Selected folder"
     // The user picked the folder, but its NAME still comes from the filesystem, so
     // it is neutralized like any other untrusted display string.

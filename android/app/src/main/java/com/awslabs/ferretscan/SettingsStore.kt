@@ -127,7 +127,12 @@ class SettingsStore(private val context: Context) {
     private val clipboardClearKey = intPreferencesKey("clipboard_clear_seconds")
     private val photoScanLimitKey = intPreferencesKey("photo_scan_limit")
     private val disabledChecksKey = stringSetPreferencesKey("scan_disabled_checks")
+    // Legacy: the one folder Android remembered before it kept a list. Read only to migrate.
     private val lastTreeUriKey = stringPreferencesKey("last_tree_uri")
+    // Every remembered SAF folder, oldest first, newline-separated (a tree URI never contains a
+    // newline). A list rather than a set because order is meaning: the most recent folder is
+    // the one the launch restore re-opens.
+    private val rememberedTreesKey = stringPreferencesKey("remembered_tree_uris")
 
     /** The persisted theme mode, defaulting to SYSTEM. */
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
@@ -138,8 +143,15 @@ class SettingsStore(private val context: Context) {
     /** The persisted scan settings, defaulting to [ScanSettings]. */
     val scanSettings: Flow<ScanSettings> = context.dataStore.data.map { it.toScanSettings() }
 
-    /** The last SAF tree URI (as a string), or null if none has been picked. */
-    val lastTreeUri: Flow<String?> = context.dataStore.data.map { it[lastTreeUriKey] }
+    /**
+     * Every remembered SAF tree URI, oldest first. An install from before the list existed
+     * reads as its one remembered folder until the list is first written, which also drops the
+     * legacy key — the iOS migration from `lastFolderBookmark` to `folderBookmarks`.
+     */
+    val rememberedTreeUris: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[rememberedTreesKey]?.let { RememberedTrees.decode(it) }
+            ?: listOfNotNull(prefs[lastTreeUriKey])
+    }
 
     /** Epoch millis of the most recent completed scan, or null if never scanned. */
     val lastScanMillis: Flow<Long?> = context.dataStore.data.map { it[lastScanMillisKey] }
@@ -178,9 +190,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setLastTreeUri(uri: String?) {
+    /** Replace the remembered list (oldest first). Empty forgets every folder. */
+    suspend fun setRememberedTreeUris(uris: List<String>) {
         context.dataStore.edit { prefs ->
-            if (uri == null) prefs.remove(lastTreeUriKey) else prefs[lastTreeUriKey] = uri
+            prefs.remove(lastTreeUriKey)
+            if (uris.isEmpty()) prefs.remove(rememberedTreesKey)
+            else prefs[rememberedTreesKey] = RememberedTrees.encode(uris)
         }
     }
 
@@ -205,4 +220,24 @@ class SettingsStore(private val context: Context) {
             disabledChecks = this[disabledChecksKey] ?: d.disabledChecks,
         )
     }
+}
+
+/** The remembered-folder list's storage format and its one rule. Pure, so it is unit-tested. */
+internal object RememberedTrees {
+    fun encode(uris: List<String>): String = uris.joinToString("\n")
+    fun decode(raw: String): List<String> = raw.split('\n').filter { it.isNotBlank() }
+
+    /**
+     * [uri] added as the most recent folder. A folder picked again moves to the end rather than
+     * appearing twice — it is still one folder, and it is now the most recent one.
+     */
+    fun adding(list: List<String>, uri: String): List<String> = list.filterNot { it == uri } + uri
+
+    /**
+     * The standing grants a launch should release: every persisted grant when remembering is
+     * off (the app then holds no standing access at all), otherwise every grant that is not
+     * for a remembered folder — which reaps grants a removed folder or a crash left behind.
+     */
+    fun grantsToRelease(persisted: List<String>, remembered: List<String>, rememberOn: Boolean) =
+        if (!rememberOn) persisted else persisted.filterNot { it in remembered }
 }

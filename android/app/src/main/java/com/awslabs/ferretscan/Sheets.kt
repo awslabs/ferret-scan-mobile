@@ -68,6 +68,10 @@ fun SettingsScreen(
     photoAccess: PhotoAccess,
     onRequestPhotoAccess: () -> Unit,
     onManagePhotoAccess: () -> Unit,
+    // The folders Scan My Device covers, with a way to add one and to stop remembering one.
+    rememberedFolders: List<RememberedFolder> = emptyList(),
+    onAddFolder: () -> Unit = {},
+    onForgetFolder: (RememberedFolder) -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onChange: (ScanSettings) -> Unit,
     onShare: () -> Unit,
@@ -141,10 +145,28 @@ fun SettingsScreen(
             item {
                 // The single most privacy-sensitive setting — explain its consequence
                 // so the user can give informed consent (design guide §5; audit E2).
-                ToggleRow("Remember last folder", Icons.Default.History, settings.rememberLastFolder,
-                    subtitle = "Keeps read access to the folder so scans resume after " +
-                        "relaunch. When off, access ends when you close the app.") {
+                ToggleRow("Remember folders", Icons.Default.History, settings.rememberLastFolder,
+                    subtitle = "Keeps read access to every folder you pick, so Scan My Device " +
+                        "covers them without asking again. When off, access ends when you " +
+                        "close the app and nothing is remembered.") {
                     onChange(settings.copy(rememberLastFolder = it))
+                }
+            }
+            if (settings.rememberLastFolder) {
+                // Every folder the app can read is listed with its own remove control: standing
+                // access the user cannot see is access they cannot withdraw.
+                items(rememberedFolders, key = { it.uri }) { folder ->
+                    RememberedFolderRow(folder, onRemove = { onForgetFolder(folder) })
+                }
+                item {
+                    TextButton(
+                        onClick = onAddFolder,
+                        modifier = Modifier.padding(start = 44.dp).heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (rememberedFolders.isEmpty()) "Add a folder" else "Add another folder")
+                    }
                 }
             }
             item {
@@ -712,6 +734,24 @@ private fun PhotoAccessRow(
         }
         TextButton(onClick = if (access == PhotoAccess.NONE) onRequest else onManage) {
             Text(if (access == PhotoAccess.NONE) "Allow" else "Change")
+        }
+    }
+}
+
+/** One remembered folder in Settings, with a control to stop remembering it. */
+@Composable
+private fun RememberedFolderRow(folder: RememberedFolder, onRemove: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 52.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Folder, contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(folder.label, Modifier.weight(1f), maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Default.Close, contentDescription = "Stop remembering ${folder.label}")
         }
     }
 }

@@ -15,6 +15,22 @@ data class DeviceScanSource(
     val directPath: String?,
     /** The photo library, read through MediaStore and OCR'd — not a folder walk. */
     val isPhotoLibrary: Boolean = false,
+    /** A remembered SAF folder, read through its standing grant. */
+    val treeUri: String? = null,
+)
+
+/**
+ * A folder the user granted and the app remembers (Settings → Remember folders).
+ *
+ * [path] is where the folder sits on shared storage when that can be worked out from its URI
+ * (a folder on the primary volume), or null. It only serves to avoid reading the same files
+ * twice: a remembered folder inside a Deep-scan root, or inside another remembered folder, is
+ * already covered.
+ */
+data class RememberedFolder(
+    val uri: String,
+    val label: String,
+    val path: String? = null,
 )
 
 /**
@@ -116,12 +132,21 @@ const val SELECTED_PHOTOS_LABEL = "Selected photos"
 
 object DeviceScanPlanner {
 
+    /** True when [path] is strictly inside [root] (not equal to it, not a name-prefix sibling). */
+    internal fun isInside(path: String, root: String): Boolean {
+        val r = root.trimEnd('/')
+        val p = path.trimEnd('/')
+        return p != r && p.startsWith("$r/")
+    }
+
     /**
      * @param deepScanGranted the app holds All-files access, so [directPathFor] is readable.
      * @param directPathFor resolves a preset to a real path, or null when the volume/folder is
      *   absent. Injected rather than called directly so this stays free of `Environment`,
      *   which is a non-functional stub under JVM unit tests.
-     * @param rememberedTreeName display name of a SAF folder the user has already granted.
+     * @param rememberedTrees the SAF folders the user has granted (oldest first), plus the
+     *   session's own folder when remembering is off. Each is read through its grant, with or
+     *   without All-files access.
      * @param photoAccess how much of the photo library the app may read. Anything but
      *   [PhotoAccess.NONE] makes the library a source: one OS permission and the device scan
      *   reads the newest photos with no picker, which is how iOS's device scan works.
@@ -129,7 +154,7 @@ object DeviceScanPlanner {
     fun plan(
         deepScanGranted: Boolean,
         directPathFor: (QuickScanPreset) -> String?,
-        rememberedTreeName: String?,
+        rememberedTrees: List<RememberedFolder>,
         photoAccess: PhotoAccess = PhotoAccess.NONE,
     ): DeviceScanPlan {
         val sources = mutableListOf<DeviceScanSource>()
@@ -158,14 +183,20 @@ object DeviceScanPlanner {
             // exactly the upgrade path the previous single-source version was written for.
             sources += present
         } else {
-            if (rememberedTreeName != null) {
-                sources += DeviceScanSource(rememberedTreeName, directPath = null)
-            }
             // Named explicitly rather than left silent. Without All-files access the OS gives
             // no way to reach these at all, so a user who expects "my device" to include them
             // needs to be told why it does not — and what would change it.
             notCovered += listOf("Downloads", "Camera", "Pictures")
             hint = "Turn on All-files access in Settings to include Downloads, Camera and Pictures."
+        }
+
+        // Every remembered folder, with or without All-files access: a folder the user picked
+        // for a reason is part of "my device" either way. Skipped only when its files are
+        // already read — inside a Deep-scan root, or inside another remembered folder.
+        val coveringPaths = sources.mapNotNull { it.directPath } + rememberedTrees.mapNotNull { it.path }
+        for (tree in rememberedTrees.distinctBy { it.uri }) {
+            val inside = tree.path != null && coveringPaths.any { isInside(tree.path, it) }
+            if (!inside) sources += DeviceScanSource(tree.label, null, treeUri = tree.uri)
         }
 
         when (photoAccess) {
