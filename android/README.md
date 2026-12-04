@@ -73,18 +73,17 @@ brew install --cask android-studio
 #     - NDK (Side by side)      <- gomobile needs this
 #     - CMake
 
-# gomobile toolchain (same tools the iOS build uses)
-go install golang.org/x/mobile/cmd/gomobile@latest
-go install golang.org/x/mobile/cmd/gobind@latest
-
 # Environment (add to ~/.zshrc)
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<installed-version>"
-export PATH="$PATH:$(go env GOPATH)/bin:$ANDROID_HOME/platform-tools"
-
-# Point gomobile at the NDK
-gomobile init
+export PATH="$PATH:$ANDROID_HOME/platform-tools"
 ```
+
+Nothing to install for gomobile. `scripts/bind.sh` runs `go tool gomobile` from the
+`tool` directive in `go.mod` and builds `gobind` from the same locked module, so the
+code generator is the version `go mod verify` checks (a `go install ...@latest` copy
+would not be, and would not be used anyway). No `gomobile init` either:
+`ANDROID_NDK_HOME` is all the bind needs.
 
 You need **Go 1.26** (the version the pinned engine checkout pins in its own
 `.go-version`), which is all the Go side needs.

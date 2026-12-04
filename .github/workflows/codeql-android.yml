@@ -55,7 +55,7 @@
 # cleanup task — and flipping it affects every language at once, which is why it is
 # worth coordinating with whoever owns codeql.yml rather than doing it unilaterally.
 #
-# Note the cost: this job installs the JDK, Go, the Android SDK/NDK and gomobile, then
+# Note the cost: this job installs the JDK, Go and the Android SDK/NDK, then
 # runs `gomobile bind` before it can compile a single line of Kotlin — the engine
 # binding is not in git and the app does not compile without it. Expect ~10-15 minutes
 # from a cold cache. Kotlin also already has SAST coverage from the semgrep `p/kotlin`
