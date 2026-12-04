@@ -33,11 +33,19 @@
 # Failing would block release builds for anyone without dashboard access and would
 # punish exactly the fork case the design wants to keep quiet.
 #
-# NOT DONE HERE: code signing, archiving to IPA, and upload to TestFlight. Those
-# need a distribution certificate and provisioning profile in secrets, which this
-# repo does not have yet. This builds Release UNSIGNED, which is enough to prove
-# the injection works and to catch Release-only compile breakage. Wire signing in
-# when there is an account to sign against.
+# NOT DONE HERE: code signing and upload to TestFlight. Those need a distribution
+# certificate and provisioning profile in secrets, which this repo does not have
+# yet. This builds Release UNSIGNED, which is enough to prove the injection works
+# and to catch Release-only compile breakage. Wire signing in when there is an
+# account to sign against.
+#
+# WHAT IS SHIPPED: the unsigned app, packaged as FerretScan.ipa (the .app under
+# Payload/ in a zip, which is all an IPA is) and attached to the same draft release
+# the macOS lane creates on a tag. An iPhone refuses an unsigned IPA as it is; a
+# tester signs it with their own Apple ID (a free Personal Team, 7-day profile) and
+# installs it from a Mac, which is what sideloading tools automate. The IPA is the
+# one layout those tools and Xcode accept, where the bare .app directory the lane
+# used to upload was not. No signing identity is involved anywhere here.
 
 name: iOS Release Build
 
@@ -357,6 +365,80 @@ jobs:
         if: always()
         run: rm -f ios/Config/Local.xcconfig
 
+      # An IPA is a zip with the .app under a top-level Payload/ directory; nothing
+      # else is required, and nothing here signs it. `ditto -c -k --keepParent` is
+      # the macOS-native archiver the macOS lane already uses: it keeps the
+      # executable bits and, with --keepParent, makes Payload/ the archive root.
+      # No --sequesterRsrc: that adds a __MACOSX/ tree, which an IPA must not have.
+      #
+      # The layout is then CHECKED rather than assumed, because an IPA with the app
+      # at the wrong depth is refused by every installer with a message that does
+      # not say why. Two tripwires ride along: the archive must not carry a
+      # provisioning profile (the build is unsigned and the README says so; if a
+      # future change signs it, this step must change with it), and must not carry
+      # a __MACOSX/ tree.
+      - name: Package the app as an unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+          STAGE=$(mktemp -d)
+          mkdir -p "$STAGE/Payload" dist
+          ditto "$APP" "$STAGE/Payload/FerretScan.app"
+          ditto -c -k --keepParent "$STAGE/Payload" dist/FerretScan.ipa
+
+          ENTRIES=$(unzip -Z1 dist/FerretScan.ipa)
+          if ! grep -qx 'Payload/FerretScan.app/Info.plist' <<<"$ENTRIES"; then
+            echo "::error title=Bad IPA layout::FerretScan.ipa does not have Payload/FerretScan.app/Info.plist at its root, so no installer will accept it."
+            exit 1
+          fi
+          if grep -q '^__MACOSX/' <<<"$ENTRIES"; then
+            echo "::error title=Bad IPA layout::FerretScan.ipa carries a __MACOSX/ tree."
+            exit 1
+          fi
+          if grep -q 'embedded\.mobileprovision$' <<<"$ENTRIES"; then
+            echo "::error title=Unexpected signing::FerretScan.ipa carries a provisioning profile, but this lane builds unsigned and its README says so. Update both together."
+            exit 1
+          fi
+          echo "OK: Payload/FerretScan.app at the archive root, no __MACOSX/, no provisioning profile ($(wc -l <<<"$ENTRIES" | tr -d ' ') entries)."
+
+          # Ship the install facts WITH the download: an unsigned IPA does nothing
+          # when tapped, and the reason is not obvious to a tester.
+          cat > dist/README-iOS.txt <<'TXT'
+          Ferret Scan for iOS — unsigned test build
+          =========================================
+
+          FerretScan.ipa is UNSIGNED: no certificate, no provisioning profile, no
+          team. An iPhone will not install it as it is. iOS runs only apps signed
+          with an Apple-issued certificate and a profile that names the device, and
+          there is no "open anyway" override like the one macOS has.
+
+          To run it on your own iPhone, sign it with your own Apple ID (a free
+          Personal Team is enough) and install it from a Mac. A sideloading app such
+          as AltStore does both and re-signs the app every week, because a free
+          profile expires after 7 days; Apple allows 3 such apps per device. Turn on
+          Developer Mode on the phone (Settings > Privacy & Security) first, or the
+          app will not launch.
+
+          Verify the download against checksums-ios.txt before installing it.
+
+          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
+          testing group. A build anyone can install needs the Apple Developer Program
+          (TestFlight or ad-hoc signing), which this pipeline deliberately does not
+          have.
+
+          Scanning happens entirely on the phone. Files never leave the device.
+          TXT
+          ls -lh dist
+          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### Download
+
+          Artifact **FerretScan-Release-unsigned** contains `FerretScan.ipa` (unsigned) and `README-iOS.txt`.
+
+          An iPhone refuses an unsigned IPA as it is: sign it with your own Apple ID and install it from a Mac (a sideloading app does both), with Developer Mode on. Details in `README-iOS.txt`.
+          MD
+
       # NOTE ON THE ARTIFACT: the built .app necessarily CONTAINS the App ID in its
       # Info.plist — that is what shipping telemetry means, and it is extractable
       # from any release IPA with `strings`. Anyone who can read this repo can
@@ -366,6 +448,97 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FerretScan-Release-unsigned
-          path: ios/DerivedData/Build/Products/Release-iphoneos/FerretScan.app
+          path: dist
           retention-days: 14
           if-no-files-found: error
+
+  # Attach the IPA to the DRAFT release on a tag.
+  #
+  # Separate job on purpose, as in release-macos.yml: it is the only thing that
+  # needs `contents: write`, so the build job keeps a read-only token.
+  #
+  # ONE release per tag, shared with the macOS lane. Both lanes run on the same
+  # tag push and either can reach the release step first, so each one creates the
+  # draft only if it is missing (tolerating a create that loses the race), then
+  # appends its own section to the notes only if that section is not there yet,
+  # then uploads its own assets. The asset and checksum names are per platform so
+  # `--clobber` never overwrites the other lane's files. The notes append is a
+  # read-modify-write; the two lanes finish an hour apart in practice, and the
+  # section check makes a rerun idempotent.
+  #
+  # DRAFT and PRERELEASE, for the same reason as the Mac build: unsigned, so only
+  # a named testing group should see it, and a human decides whether it goes out.
+  publish:
+    name: Draft release (tag only)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packaged app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FerretScan-Release-unsigned
+          path: dist
+
+      - name: Attach it to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Via env, never interpolated into the script: a tag name is
+          # attacker-controllable by anyone who can push a tag.
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -lh
+          # Per-platform checksum file: the macOS lane owns checksums.txt.
+          shasum -a 256 FerretScan.ipa > checksums-ios.txt
+          cat checksums-ios.txt
+
+          NOTES=$(cat <<'TXT'
+          ## iOS — unsigned IPA for sideloading
+
+          `FerretScan.ipa` is **unsigned** (no certificate, no provisioning profile), so
+          an iPhone refuses it as downloaded. To run it on your own device, sign it with
+          your own Apple ID and install it from a Mac; a sideloading app such as AltStore
+          does that and renews the free 7-day signature every week (Apple allows 3 such
+          apps per device). Developer Mode must be on. Verify the download against
+          `checksums-ios.txt` first.
+
+          **Not for distribution outside the testing group.** A build anyone can install
+          needs the Apple Developer Program (TestFlight or ad-hoc signing), which the
+          pipeline deliberately does not have.
+
+          Scanning happens entirely on the phone. Files never leave the device.
+          TXT
+          )
+          MARKER=$(head -n 1 <<<"$NOTES")
+
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" \
+              --draft --prerelease \
+              --title "$TAG" --notes "$NOTES" \
+              || echo "Create failed; checking whether the macOS lane created $TAG first."
+            gh release view "$TAG" --repo "$REPO" >/dev/null
+          fi
+          BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body)
+          if grep -qF -- "$MARKER" <<<"$BODY"; then
+            echo "Release notes already carry the iOS section."
+          else
+            printf '%s\n\n%s\n' "$BODY" "$NOTES" > "$RUNNER_TEMP/notes.md"
+            gh release edit "$TAG" --repo "$REPO" --notes-file "$RUNNER_TEMP/notes.md"
+            echo "Appended the iOS section to the release notes."
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber \
+            FerretScan.ipa checksums-ios.txt README-iOS.txt
+
+          {
+            echo "### Draft release"
+            echo
+            echo "Attached FerretScan.ipa (unsigned), checksums-ios.txt and README-iOS.txt to the"
+            echo "**draft** release \`$TAG\`."
+            echo "It is unpublished and marked prerelease — a human decides whether it ships."
+          } >> "$GITHUB_STEP_SUMMARY"

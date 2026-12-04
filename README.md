@@ -319,7 +319,10 @@ someone else hands you.
 Releases are `vX.Y.Z` tags; the version is `MARKETING_VERSION` in
 [`ios/project.yml`](ios/project.yml), shared by iOS and macOS, and the release
 workflows refuse a tag that disagrees with it. A tag produces a **draft, prerelease**
-GitHub release with the macOS zip and checksums, for a human to publish or not. See
+GitHub release with the macOS zip, the unsigned iOS IPA and their checksums, for a
+human to publish or not. The IPA installs on an iPhone only after you sign it with
+your own Apple ID (a free Personal Team and Developer Mode are enough; the signature
+lasts 7 days). See
 [`CONTRIBUTING.md`](CONTRIBUTING.md#cutting-a-release-ios-and-macos).
 
 ## Status

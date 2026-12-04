@@ -140,8 +140,10 @@ Nothing is signed with a certificate or notarized; every release build is untrus
    workflows: `release-macos.yml` builds, verifies the App Sandbox, and attaches
    `FerretScanMac.zip` plus checksums to a **draft, prerelease** GitHub release named
    after the tag, which a human then decides to publish or not; `release-ios.yml`
-   uploads the unsigned `.app` as a run artifact; `release-android.yml` also fires,
-   so tell the Android maintainer before the first tag of a cycle.
+   attaches the unsigned `FerretScan.ipa`, its checksum and `README-iOS.txt` to the
+   same draft (an iPhone installs it only after a tester signs it with their own
+   Apple ID, so it is for the testing group, not the public); `release-android.yml`
+   also fires, so tell the Android maintainer before the first tag of a cycle.
 4. The same tag runs `changelog-promote.yml`, which renders the `changelog.d/`
    fragments into `## [X.Y.Z] - YYYY-MM-DD` below `[Unreleased]` (this project drops
    the `v` in headings), updates the compare links, and deletes the fragments in one
