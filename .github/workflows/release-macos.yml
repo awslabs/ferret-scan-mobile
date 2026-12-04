@@ -546,12 +546,27 @@ jobs:
           fi
           NOTES="$NOTES"$'\n\n'"**App Sandbox:** enforced (verified in CI)."
 
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — updating its assets."
-          else
+          # ONE release per tag, shared with release-ios.yml, which runs on the same
+          # tag push and may get here first. Create the draft only if it is missing
+          # (tolerating a create that loses the race), then make sure the notes carry
+          # this lane's section, then upload this lane's assets. Names are per
+          # platform (checksums.txt / README.txt here, checksums-ios.txt /
+          # README-iOS.txt there), so --clobber never touches the other lane's files.
+          MARKER=$(head -n 1 <<<"$NOTES")
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$REPO" \
               --draft --prerelease \
-              --title "$TAG" --notes "$NOTES"
+              --title "$TAG" --notes "$NOTES" \
+              || echo "Create failed; checking whether the iOS lane created $TAG first."
+            gh release view "$TAG" --repo "$REPO" >/dev/null
+          fi
+          BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body)
+          if grep -qF -- "$MARKER" <<<"$BODY"; then
+            echo "Release notes already carry the macOS section."
+          else
+            printf '%s\n\n%s\n' "$BODY" "$NOTES" > "$RUNNER_TEMP/notes.md"
+            gh release edit "$TAG" --repo "$REPO" --notes-file "$RUNNER_TEMP/notes.md"
+            echo "Appended the macOS section to the release notes."
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber \
             FerretScanMac.zip checksums.txt README.txt
