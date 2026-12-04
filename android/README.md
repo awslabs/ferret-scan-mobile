@@ -52,9 +52,11 @@ the file. If you want true source deletion later, switch the folder picker to a
 writable `DocumentFile`-based delete against the SAF tree.
 
 No storage permissions are declared in the manifest — the app only ever reads
-what the user explicitly picks. By default it also holds **no standing access**
-across launches: a _persistable_ read grant is taken only when the user enables
-"Remember last folder" (Scan options, off by default).
+what the user explicitly picks (plus, opt-in, photos and All-files access for Deep
+scan). "Remember folders" (Settings, on by default) keeps a _persistable_ read grant
+for each picked folder so Scan My Device covers them all; each is listed in Settings
+with a remove control. Turning it off releases every grant, so the app then holds
+**no standing access** across launches.
 
 ## Prerequisites (one-time)
 

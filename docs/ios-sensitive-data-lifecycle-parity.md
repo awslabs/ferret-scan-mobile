@@ -58,8 +58,9 @@ session.
 - **At rest / capture:** scratch lives under `noBackupFilesDir` (excluded from backup);
   `FLAG_SECURE` is set app-wide (`MainActivity.onCreate`) so results and revealed
   values can't be screenshotted or captured in the app-switcher thumbnail.
-- **"Remember last folder"** is opt-in. **Android: default off. iOS: default ON since the
-  one-button device scan** — see the section below for why the platforms now differ.
+- **"Remember folders"** defaults **ON on both platforms** since the one-button device
+  scan (iOS first, Android since the remembered-folder list landed) — see the section
+  below for why. Turning it off still leaves no standing access on either platform.
 
 ### iOS
 
@@ -116,7 +117,7 @@ tightened, reusing the per-file `scanMaterialized()` free function
 | Purge stale copies on launch             | ✅ `onCreate`                                 | ✅ `FerretScanApp.init`                                                                                                                 |
 | Re-mask revealed values on leave         | ✅ `maskValues` (toggle-off + back/dispose)   | ✅ `maskValues` + `maskAllRevealed` (per-entry hide; `willResignActive` observer; `FileFindingsView` & `AllFindingsView` `onDisappear`) |
 | Settings persistence content-free        | ✅                                            | ✅                                                                                                                                      |
-| No folder auto-restore by default        | ✅ opt-in "Remember last folder", default off | ⚠️ opt-in Remember last folder, default **ON** — deliberate iOS divergence, see below                                                    |
+| No folder auto-restore by default        | ⚠️ "Remember folders", default **ON** — same reason as iOS, see below | ⚠️ Remember folders, default **ON** — see below                                                                                          |
 | Forget folder + drop access when opt-out | ✅ clears URI + releases grant                | ✅ `forgetBookmark()` on opt-out                                                                                                        |
 | Scratch copy excluded from backup        | ✅ `noBackupFilesDir`                         | ✅ `isExcludedFromBackup` + `FileProtectionType.complete` (`FileProtection.harden`)                                                     |
 | Screen-capture / recents protection      | ✅ `FLAG_SECURE`                              | ✅ app-switcher/scenePhase blur (`obscureContent` + `privacyObscure`)                                                                   |
@@ -127,19 +128,30 @@ A scan needs a folder the app can read. By default a **tool that surfaces the us
 sensitive files should hold no standing access** — so remembering the folder across
 launches is an explicit opt-in.
 
-**Android (done).** A "Remember last folder" toggle in Scan options, default **off**:
+**Android (done).** A "Remember folders" toggle in Settings, default **on** since the
+remembered-folder list (it was "Remember last folder", one folder, default off, before).
+The stored key is unchanged, so an install where the user turned it off stays off. On:
+each picked folder (from the launch pad, or Settings' "Add a folder") gets a persistable
+read grant and joins a list (`SettingsStore.rememberedTreeUris`, oldest first; the single
+legacy `last_tree_uri` is migrated once), each listed in Settings with a remove control
+that releases its grant. Scan My Device reads every remembered folder, with or without
+Deep scan — a folder already inside a Deep-scan root, or inside another remembered
+folder, is skipped rather than read twice. Each folder mirrors under its own scratch
+subdirectory during a device scan (so two folders' `report.pdf` cannot collide) and is
+recorded to Insights in the single-folder path layout, so a folder scanned alone and in
+a device scan diffs against the same history. Off behaves as before:
 
-- Default (off): the picker takes only the **transient** session grant — no
-  _persistable_ grant is taken and the folder URI is never persisted, so each launch
-  opens on the empty "choose a folder" screen with no standing access. On launch,
-  `reconcilePersistedGrants()` releases every persisted grant (reaping anything a prior
-  version or a crash left behind).
-- On (opt-in): a persistable read grant is taken (`takePersistableUriPermission`) and
-  the tree URI is persisted; on launch the folder is re-adopted and re-scanned.
-  `reconcilePersistedGrants()` keeps only the remembered folder's grant and releases
-  any other.
-- Switching folders releases the previous folder's standing grant; turning the toggle
-  **off** forgets the stored URI **and** releases the grant.
+- Off: the picker takes only the **transient** session grant — no _persistable_ grant
+  is taken and no folder URI is persisted, so each launch opens with no standing access.
+  On launch, `reconcilePersistedGrants()` releases every persisted grant (reaping
+  anything a prior version or a crash left behind). Switching folders releases the
+  previous folder's grant.
+- On (the default): a persistable read grant is taken per folder and the list is
+  persisted; on launch the most recent folder is re-adopted (metadata only, no content
+  scan). `reconcilePersistedGrants()` keeps exactly the remembered folders' grants and
+  releases any other (`RememberedTrees.grantsToRelease`).
+- Turning the toggle **off** forgets every folder **and** releases every grant. Dashboard
+  Reset clears the session only; the remembered list is managed in Settings.
 
 **iOS (done).** The same option lives in `ScanSettings` (now labelled "Remember
 folders"), but the default is **ON**, which is a deliberate divergence from Android.
@@ -154,7 +166,9 @@ Why: iOS gives an app no way to enumerate Downloads, iCloud Drive, or anything o
 own container — a user-granted folder is the ONLY route in. With no persisted grant, the
 one-button "Scan My Device" flow is impossible, because every scan would begin with a
 folder picker, which is the "figure out what to scan" burden that flow exists to remove.
-Android's SAF grant survives differently, so it does not face the same tradeoff.
+Android now makes the same call: without All-files access (which most users will not grant,
+and Google Play restricts), a picked folder is the only way into Downloads' subfolders and
+the rest of shared storage, so a device scan with no remembered folder reads photos only.
 
 What is preserved: the stored artifact is still a **bookmark** (a location reference, never
 file content), turning the toggle off still calls `forgetBookmark()` and releases the grant,

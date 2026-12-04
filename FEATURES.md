@@ -17,7 +17,7 @@
 | Include/exclude subfolders and hidden files                   |                                              |
 | Per-detector toggles (enable/disable validators)              |                                              |
 | All-detectors-disabled guard (refuses the scan)               | Empty list would else "run all"              |
-| Remember last folder (opt-in, default off)                    |                                              |
+| Remember folders (several; default on)                        | Scan My Device covers every remembered folder |
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
 
@@ -80,7 +80,7 @@
 | ---------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Recursive scan + subfolders/hidden toggles                       | ✅ Shipped (both platforms) | SPEC §2, `ScanSettings`                                                                                                                                                                                         |
 | Per-detector toggles                                             | ✅ Shipped (both platforms) | `ScanSettings`, `SettingsStore`                                                                                                                                                                                 |
-| Remember last folder                                             | ✅ Shipped (both platforms) | `ScanSettings`, `SettingsStore`                                                                                                                                                                                 |
+| Remember folders                                                 | ✅ Shipped (both platforms) | `ScanSettings`, `SettingsStore`                                                                                                                                                                                 |
 | Per-file findings + confidence chips                             | ✅ Shipped (both platforms) | `FindingViews`, `FileFindingsView`                                                                                                                                                                              |
 | Reveal raw values on demand                                      | ✅ Shipped (both platforms) | `ScanViewModel`                                                                                                                                                                                                 |
 | All Findings browser (group/sort/search)                         | ✅ Shipped (iOS)            | `AllFindingsView.swift`                                                                                                                                                                                         |
@@ -127,11 +127,11 @@ The engine ships multiple validators (SSN, credit card, email, secrets, etc.).
 Users can turn individual detectors on or off in Settings. Stored as an opt-out
 set so new validators added in engine updates are enabled by default.
 
-**Remember last folder**
-An opt-in setting (default off for privacy). When enabled, the app persists a
-bookmark/URI to the last scanned folder and re-opens it on next launch without
-requiring the user to re-pick. Turning it off deletes the bookmark and releases
-any standing access grant.
+**Remember folders**
+On by default on both platforms. Every folder the user picks is remembered (an iOS
+security-scoped bookmark, an Android persistable SAF grant), listed in Settings with
+a remove control, and covered by Scan My Device; the most recent one is re-opened on
+launch. Turning it off forgets every folder and releases every standing access grant.
 
 **Refresh file list with delta banner**
 Re-enumerate the current folder to pick up new, removed, or renamed files. A

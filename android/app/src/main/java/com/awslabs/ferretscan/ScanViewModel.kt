@@ -47,12 +47,14 @@ data class ScanSettings(
     // This DIVERGES from iOS, which defaults to highOnly — a deliberate product choice,
     // recorded in SPEC.md §2.8 so neither platform "corrects" it by accident.
     val sensitivity: FindingSensitivity = FindingSensitivity.BALANCED,
-    // Off by default (privacy-first): when false, the picked folder is never
-    // persisted and no *standing* (persistable) read grant is taken — only the
-    // transient session grant — so each launch starts at the "choose a folder"
-    // screen with no access carried over. When true, a persistable grant is taken
-    // and the last folder is remembered and re-scanned on launch for convenience.
-    val rememberLastFolder: Boolean = false,
+    // "Remember folders". On by default, as on iOS: every folder the user picks keeps a
+    // persistable read grant and joins the list Scan My Device covers, so the one-button scan
+    // needs no picker after the first time. Without All-files access a picked folder is the
+    // only way to Downloads' subfolders and the rest of shared storage, which is the same
+    // tradeoff that made iOS default this on. Off: only the transient session grant is
+    // taken, nothing is persisted, and each launch starts with no standing access. (The
+    // stored key keeps its old name, so a user who turned it off stays off.)
+    val rememberLastFolder: Boolean = true,
     // On by default: keep a masked, on-device Insights history (trends across scans).
     // User-controllable so a privacy-conscious user can decline persistence entirely
     // — never records file contents or raw values regardless (design guide §5).
@@ -388,6 +390,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * the UI observes; [recordCompletedScan] and [resetInsights] update it. Seeded
      * from disk so history survives process death.
      */
+    /**
+     * The remembered folders, oldest first, as the device scan and Settings see them. Mirrors
+     * [SettingsStore.rememberedTreeUris]; empty when remembering is off.
+     */
+    private val _rememberedFolders = MutableStateFlow<List<RememberedFolder>>(emptyList())
+    val rememberedFolders: StateFlow<List<RememberedFolder>> = _rememberedFolders.asStateFlow()
+
     private val _insightsRecords = MutableStateFlow(insights.records)
     val insightsRecords: StateFlow<List<ScanRecord>> = _insightsRecords.asStateFlow()
 
@@ -484,6 +493,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 refreshWidget()
             }
         }
+        viewModelScope.launch {
+            store.rememberedTreeUris.collect { uris ->
+                _rememberedFolders.value = uris.map {
+                    RememberedFolder(it, folderLabelFor(it), primaryPathOf(it))
+                }
+            }
+        }
         // Reschedule the scan reminder on launch (mirrors iOS scheduling on launch),
         // reading the PERSISTED settings + last-scan timestamp directly so we don't
         // schedule against the eager StateFlow's default seed before DataStore loads.
@@ -536,17 +552,18 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 if (next.rememberLastFolder) {
                     // Turned ON: take a standing read grant for the folder currently
                     // in use and remember it. The picker only takes a transient grant
-                    // in the default (off) mode, so we must persist one here — else a
-                    // stored URI would have no matching grant to restore on launch.
+                    // while this is off, so we must persist one here — else a stored
+                    // URI would have no matching grant to restore on launch.
                     sourceTreeUri?.let {
                         takePersistedGrant(it)
-                        store.setLastTreeUri(it.toString())
+                        rememberTree(it)
                     }
                 } else {
-                    // Turned OFF: forget the folder and drop the standing read grant
-                    // so nothing is remembered or accessible after this session.
-                    store.setLastTreeUri(null)
+                    // Turned OFF: forget EVERY folder and drop each standing read grant, so
+                    // nothing is remembered or accessible after this session.
+                    _rememberedFolders.value.forEach { releasePersistedGrant(Uri.parse(it.uri)) }
                     sourceTreeUri?.let { releasePersistedGrant(it) }
+                    store.setRememberedTreeUris(emptyList())
                 }
             }
             // (Re)schedule or cancel the scan reminder when either reminder setting
@@ -648,15 +665,17 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     /** A folder was picked (ACTION_OPEN_DOCUMENT_TREE). Import + scan it. */
     fun selectTree(treeUri: Uri, label: String) {
         deviceSession = false
-        // Switching folders: drop the previous folder's standing grant so it doesn't
-        // linger with access. No-op when the prior pick took only a transient grant
-        // (the default, off) or when re-picking the same folder.
-        sourceTreeUri?.takeIf { it != treeUri }?.let { releasePersistedGrant(it) }
+        // Switching folders with remembering OFF: drop the previous folder's standing grant
+        // so it doesn't linger with access (a no-op for a transient grant). With it on, the
+        // previous folder is one of the remembered ones and keeps its grant.
+        if (!settings.value.rememberLastFolder) {
+            sourceTreeUri?.takeIf { it != treeUri }?.let { releasePersistedGrant(it) }
+        }
         sourceTreeUri = treeUri
         folderLabel = label
         // Only remember the folder across launches when the user opted in.
         if (settings.value.rememberLastFolder) {
-            viewModelScope.launch { store.setLastTreeUri(treeUri.toString()) }
+            viewModelScope.launch { rememberTree(treeUri) }
         }
         reload(thenScanContents = false)
     }
@@ -739,7 +758,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // Read the persisted value (settings StateFlow may not be hydrated yet).
             if (!store.scanSettings.first().rememberLastFolder) return@launch
-            val uriStr = store.lastTreeUri.first() ?: return@launch
+            // The most recent folder is the one re-opened; the device scan covers all of them.
+            val uriStr = store.rememberedTreeUris.first().lastOrNull() ?: return@launch
             val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@launch
             sourceTreeUri = uri
             folderLabel = label(uri)
@@ -769,32 +789,61 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * Reconcile standing SAF grants with the user's opt-in on launch, so no read
      * access outlives a session it wasn't meant to. Called once at startup.
      *
-     * - When "remember last folder" is off, release *every* persisted grant — the
-     *   privacy-first default holds no standing access. This also reaps grants
-     *   orphaned by a folder switch or a process killed before cleanup.
-     * - When on, release every persisted grant *except* the remembered folder, so a
-     *   stale folder the user previously remembered can't linger with access.
+     * - When "Remember folders" is off, release *every* persisted grant, so the app holds
+     *   no standing access. This also reaps grants orphaned by a process killed before
+     *   cleanup.
+     * - When on, release every persisted grant *except* the remembered folders', so a folder
+     *   the user removed (or one a crash left behind) can't linger with access.
+     *
+     * The rule itself is [RememberedTrees.grantsToRelease], which is unit-tested.
      */
     fun reconcilePersistedGrants() {
         viewModelScope.launch {
             val remember = store.scanSettings.first().rememberLastFolder
-            val keep = if (remember) store.lastTreeUri.first() else null
+            val remembered = store.rememberedTreeUris.first()
             withContext(Dispatchers.IO) {
                 val resolver = getApplication<Application>().contentResolver
                 runCatching {
-                    resolver.persistedUriPermissions.forEach { perm ->
-                        if (perm.uri.toString() != keep) {
-                            runCatching {
-                                resolver.releasePersistableUriPermission(
-                                    perm.uri,
-                                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                                )
-                            }
+                    val persisted = resolver.persistedUriPermissions.map { it.uri.toString() }
+                    RememberedTrees.grantsToRelease(persisted, remembered, remember).forEach { uri ->
+                        runCatching {
+                            resolver.releasePersistableUriPermission(
+                                Uri.parse(uri),
+                                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+
+    /** Add [uri] to the remembered folders as the most recent one. */
+    private suspend fun rememberTree(uri: Uri) {
+        store.setRememberedTreeUris(
+            RememberedTrees.adding(store.rememberedTreeUris.first(), uri.toString()),
+        )
+    }
+
+    /** Settings' "Add a folder": take a standing grant and remember it, without opening it. */
+    fun addRememberedFolder(uri: Uri) {
+        if (!settings.value.rememberLastFolder) return
+        takePersistedGrant(uri)
+        viewModelScope.launch { rememberTree(uri) }
+    }
+
+    /**
+     * Stop remembering one folder: remove it from the list and release its standing grant, so
+     * the app can no longer read it after this session. Settings' per-folder remove control.
+     * A session already showing that folder keeps its results; a rescan of it needs a re-pick.
+     */
+    fun forgetFolder(uri: String) {
+        viewModelScope.launch {
+            store.setRememberedTreeUris(store.rememberedTreeUris.first().filterNot { it == uri })
+            // Not released while it is the folder on screen with remembering on: the session
+            // still reads it for Reveal, and the grant goes at the next launch's reconcile.
+            if (sourceTreeUri?.toString() != uri) releasePersistedGrant(Uri.parse(uri))
         }
     }
 
@@ -806,15 +855,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * [thenScanContents] is true, each document is also scanned in the same pass
      * (materialized once, classified, scanned, deleted).
      */
-    fun reload(
-        thenScanContents: Boolean = false,
-        computeDelta: Boolean = false,
-        // A device scan over a remembered SAF tree plus the photo library: the photo pass runs
-        // after the tree's files, inside this same job, so the session has one completion edge,
-        // one cancel and one Insights session.
-        withPhotos: Boolean = false,
-        sessionId: String? = null,
-    ) {
+    fun reload(thenScanContents: Boolean = false, computeDelta: Boolean = false) {
         val tree = sourceTreeUri ?: return
         sampleRoot = null
 
@@ -882,75 +923,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
                 for (entry in discovered) {
                     // Materialize one file, classify (and scan) it, then delete the copy.
-                    val perFile = withContext(Dispatchers.IO) {
-                        val path = importer.importOne(entry)
-                        // A file we can't read must never vanish silently — that would
-                        // let the app claim "no sensitive data found" about a file it
-                        // never saw. Surface it in the Skipped flow (grouped under
-                        // "Could not be read") AND in accessErrors for the summary
-                        // warning. Fail loudly (design guide §2).
-                            ?: return@withContext PerFile(
-                                error = "${entry.displayName}: could not read",
-                                skip = SkippedFile(
-                                    path = entry.cachePath,
-                                    name = entry.displayName,
-                                    ext = entry.displayName.substringAfterLast('.', ""),
-                                    size = 0,
-                                    sizeHuman = "—",
-                                    reason = "Could not be read",
-                                ),
-                            )
-                        try {
-                            val classified = DocumentFinder.classifyOne(path, entry.displayName)
-                            var doc = classified.documents.firstOrNull()
-                            var skip = classified.skippedFiles.firstOrNull()
-                            // The engine failing to classify is another silent-vanish
-                            // path (neither document nor skip): surface it too.
-                            if (doc == null && skip == null) {
-                                skip = SkippedFile(
-                                    path = entry.cachePath,
-                                    name = entry.displayName,
-                                    ext = entry.displayName.substringAfterLast('.', ""),
-                                    size = 0,
-                                    sizeHuman = "—",
-                                    reason = "Could not be read",
-                                )
-                            }
-                            var finding: FileFindings? = null
-                            var decodeError: String? = null
-                            if (scanNow && doc != null) {
-                                // scanOrNull, not scan: an undecodable engine response
-                                // (empty/garbage/panic) returns null here and MUST NOT
-                                // read as "clean" for a document we classified as
-                                // scannable. Surface it on the same fail-loud channel
-                                // as a read failure (accessError + a "Could not be read"
-                                // skip, and drop it from the found-documents list) rather
-                                // than dropping the failure silently (A-3).
-                                val results = Scanner.scanOrNull(listOf(path), checks)
-                                val r = results?.firstOrNull()
-                                if (r != null) {
-                                    // Keep ALL findings; hide-low is applied at display
-                                    // time (ScanUiState.visibleFindingsByPath), so the
-                                    // setting never forces a rescan.
-                                    finding = r.copy(path = entry.cachePath, name = entry.displayName)
-                                } else if (results == null) {
-                                    decodeError = "${entry.displayName}: could not scan"
-                                    doc = null
-                                    skip = SkippedFile(
-                                        path = entry.cachePath,
-                                        name = entry.displayName,
-                                        ext = entry.displayName.substringAfterLast('.', ""),
-                                        size = 0,
-                                        sizeHuman = "—",
-                                        reason = "Could not be read",
-                                    )
-                                }
-                            }
-                            PerFile(doc = doc, skip = skip, finding = finding, error = decodeError)
-                        } finally {
-                            importer.deleteMirror(path)   // no plaintext left behind
-                        }
-                    }
+                    val perFile = withContext(Dispatchers.IO) { materializeAndScan(entry, scanNow, checks) }
 
                     perFile.doc?.let { docs += it }
                     perFile.skip?.let { skipped += it }
@@ -987,10 +960,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 } else null
 
-                // Before the completion update below, so isDetecting stays true across the
-                // photo pass and nothing announces a finished scan halfway through it.
-                val photos = if (scanNow && withPhotos) runPhotoPass(checks) else null
-
                 _state.update {
                     it.copy(
                         isScanning = false, isDetecting = false, delta = delta,
@@ -1011,12 +980,91 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // history (dedup-aware) AND reset the reminder clock. A metadata-only
                 // find (scanNow=false) is not a scan event, so neither happens.
                 if (scanNow) {
-                    recordCompletedScan(sessionId)
-                    photos?.let { recordPhotoPass(it, sessionId ?: UUID.randomUUID().toString()) }
+                    recordCompletedScan()
                     markScanCompleted()
                     reportScanCompleted(startedAtMillis = scanStartMillis)
                 }
             }
+        }
+    }
+
+    /**
+     * Materialize one SAF [entry], classify it (and scan it when [scanNow]), then delete the
+     * copy, so a scan never holds more than one file's plaintext on disk. Blocking — call on
+     * the IO dispatcher. Shared by [reload] and the device scan's remembered-folder pass, so
+     * the two cannot drift on the fail-loud rules below.
+     */
+    private fun materializeAndScan(
+        entry: SafImporter.Entry,
+        scanNow: Boolean,
+        checks: List<String>,
+    ): PerFile {
+        val path = importer.importOne(entry)
+        // A file we can't read must never vanish silently — that would
+        // let the app claim "no sensitive data found" about a file it
+        // never saw. Surface it in the Skipped flow (grouped under
+        // "Could not be read") AND in accessErrors for the summary
+        // warning. Fail loudly (design guide §2).
+            ?: return PerFile(
+                error = "${entry.displayName}: could not read",
+                skip = SkippedFile(
+                    path = entry.cachePath,
+                    name = entry.displayName,
+                    ext = entry.displayName.substringAfterLast('.', ""),
+                    size = 0,
+                    sizeHuman = "—",
+                    reason = "Could not be read",
+                ),
+            )
+        try {
+            val classified = DocumentFinder.classifyOne(path, entry.displayName)
+            var doc = classified.documents.firstOrNull()
+            var skip = classified.skippedFiles.firstOrNull()
+            // The engine failing to classify is another silent-vanish
+            // path (neither document nor skip): surface it too.
+            if (doc == null && skip == null) {
+                skip = SkippedFile(
+                    path = entry.cachePath,
+                    name = entry.displayName,
+                    ext = entry.displayName.substringAfterLast('.', ""),
+                    size = 0,
+                    sizeHuman = "—",
+                    reason = "Could not be read",
+                )
+            }
+            var finding: FileFindings? = null
+            var decodeError: String? = null
+            if (scanNow && doc != null) {
+                // scanOrNull, not scan: an undecodable engine response
+                // (empty/garbage/panic) returns null here and MUST NOT
+                // read as "clean" for a document we classified as
+                // scannable. Surface it on the same fail-loud channel
+                // as a read failure (accessError + a "Could not be read"
+                // skip, and drop it from the found-documents list) rather
+                // than dropping the failure silently (A-3).
+                val results = Scanner.scanOrNull(listOf(path), checks)
+                val r = results?.firstOrNull()
+                if (r != null) {
+                    // Keep ALL findings; hide-low is applied at display
+                    // time (ScanUiState.visibleFindingsByPath), so the
+                    // setting never forces a rescan.
+                    finding = r.copy(path = entry.cachePath, name = entry.displayName)
+                } else if (results == null) {
+                    decodeError = "${entry.displayName}: could not scan"
+                    doc = null
+                    skip = SkippedFile(
+                        path = entry.cachePath,
+                        name = entry.displayName,
+                        ext = entry.displayName.substringAfterLast('.', ""),
+                        size = 0,
+                        sizeHuman = "—",
+                        reason = "Could not be read",
+                    )
+                }
+            }
+            return PerFile(doc = doc, skip = skip, finding = finding, error = decodeError)
+        } finally {
+            importer.deleteMirror(path)   // no plaintext left behind
         }
     }
 
@@ -1396,14 +1444,17 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanJob?.cancel()
         reloadJob?.cancel()
         photoResults.clear()
-        sourceTreeUri?.let { releasePersistedGrant(it) }
+        // Releases the session's folder only if it is not a remembered one. Reset clears the
+        // results on screen; the remembered folders are managed in Settings, and dropping
+        // them here would quietly empty the list Scan My Device covers.
+        val remembered = _rememberedFolders.value.map { it.uri }
+        sourceTreeUri?.takeIf { it.toString() !in remembered }?.let { releasePersistedGrant(it) }
         sourceTreeUri = null
         sampleRoot = null
         folderLabel = ""
         entries = emptyList()
         entryByCachePath = emptyMap()
         importer.clearMirror()
-        viewModelScope.launch { store.setLastTreeUri(null) }
         _state.value = ScanUiState()
     }
 
@@ -1634,15 +1685,20 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * write N Insights rows for a single user action. One begin, N sources, one completion.
      */
     /**
-     * The name of the SAF folder a device scan can re-read, or null when there is none.
+     * The SAF folders a device scan reads: every remembered folder, plus the session's own
+     * folder when it is not one of them (remembering off, or picked before it was turned on).
      *
-     * Read from the source itself, never from the session's display name: a device session
-     * labels itself "This device" or "Photos" without being a folder, and treating that label
-     * as a remembered tree made the card claim "Covers Photos and Photos" and sent the next
-     * scan down the tree path with no tree to read.
+     * Read from the sources themselves, never from the session's display name: a device
+     * session labels itself "This device" or "Photos" without being a folder, and treating that
+     * label as a folder made the card claim "Covers Photos and Photos".
      */
-    fun rememberedTreeName(): String? =
-        if (sourceTreeUri != null) folderLabel.ifBlank { null } else null
+    fun deviceTrees(): List<RememberedFolder> {
+        val remembered = _rememberedFolders.value
+        val current = sourceTreeUri?.toString()
+            ?.takeIf { uri -> remembered.none { it.uri == uri } }
+            ?.let { RememberedFolder(it, folderLabel.ifBlank { folderLabelFor(it) }, primaryPathOf(it)) }
+        return remembered + listOfNotNull(current)
+    }
 
     fun scanDevice() {
         // Re-planned HERE rather than taking the card's plan as an argument: All-files access and
@@ -1652,7 +1708,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val plan = DeviceScanPlanner.plan(
             deepScanGranted = DeepScanAccess.isGranted() && settings.value.deepScanEnabled,
             directPathFor = { it.directPath() },
-            rememberedTreeName = rememberedTreeName(),
+            rememberedTrees = deviceTrees(),
             photoAccess = PhotoLibraryAccess.current(getApplication()),
         )
         if (plan.sources.isEmpty()) return
@@ -1664,18 +1720,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         deviceSession = true
         val withPhotos = plan.sources.any { it.isPhotoLibrary }
         val roots = plan.sources.filter { it.directPath != null }
-        val hasTree = plan.sources.any { it.directPath == null && !it.isPhotoLibrary }
+        val trees = plan.sources.filter { it.treeUri != null }
         // ONE id across every location this session writes, so Home can show "your latest scan"
         // as the session rather than as whichever location happened to be recorded last.
         val session = UUID.randomUUID().toString()
-        if (roots.isEmpty() && hasTree) {
-            // A lone SAF tree is precisely what reload() already does; do not reimplement it.
-            // The photo pass rides in the same job, after the tree's files.
-            reload(thenScanContents = true, withPhotos = withPhotos, sessionId = session)
-            return
-        }
 
         val sessionLabel = plan.sources.singleOrNull()?.label ?: DEVICE_SCAN_LABEL
+        // The session is the device, not one folder: Refresh (which re-reads sourceTreeUri) is
+        // off, and Rescan re-runs this (see deviceSession).
         sourceTreeUri = null
         sampleRoot = null
         folderLabel = sessionLabel
@@ -1708,6 +1760,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             val docs = LinkedHashMap<String, FoundDocument>()
             val skipped = mutableListOf<SkippedFile>()
             val errors = mutableListOf<String>()
+            fun publish() = _state.update { st ->
+                st.copy(
+                    documents = docs.values.toList().sortedByNameInsensitive { it.name },
+                    skippedFiles = skipped.sortedByNameInsensitive { it.name },
+                    totalFiles = docs.size + skipped.size,
+                    skipped = skipped.size,
+                    accessErrors = errors.toList(),
+                )
+            }
             for (src in roots) {
                 // Per source, before its work: stopping must not pay for another whole folder
                 // walk. Cancelling here keeps every source already found.
@@ -1718,22 +1779,66 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 found.documents.forEach { docs[it.path] = it }
                 skipped += found.skippedFiles
                 errors += found.errors
-                _state.update { st ->
-                    st.copy(
-                        documents = docs.values.toList().sortedByNameInsensitive { it.name },
-                        skippedFiles = skipped.sortedByNameInsensitive { it.name },
-                        totalFiles = docs.size + skipped.size,
-                        skipped = skipped.size,
-                        accessErrors = errors.toList(),
-                    )
-                }
+                publish()
             }
 
             val paths = docs.keys.toList()
             _state.update { it.copy(isScanning = false, isDetecting = true, detectProgress = 0f) }
-            // An empty walk skips the content pass but not the photos: a phone whose folders
-            // hold nothing scannable can still have a screenshot of a password.
+            // An empty walk skips the content pass but not the folders or photos: a phone whose
+            // Deep-scan roots hold nothing scannable can still have a screenshot of a password.
             if (paths.isNotEmpty()) runContentScan(paths, checks)
+
+            // Remembered folders, after the direct roots: walked, materialized, scanned and
+            // deleted one file at a time, the same per-file step a single folder uses. Each
+            // file's findings are MERGED into what is already on screen and published as they
+            // land, so a cancel keeps everything found so far. Which folder each file came from
+            // is kept for its Insights record.
+            val treeOfPath = HashMap<String, DeviceScanSource>()
+            if (trees.isNotEmpty()) {
+                importLock.withLock {
+                    withContext(Dispatchers.IO) { importer.clearMirror() }
+                    val allEntries = mutableListOf<SafImporter.Entry>()
+                    for (tree in trees) {
+                        currentCoroutineContext().ensureActive()
+                        val uri = Uri.parse(tree.treeUri!!)
+                        val discovered = withContext(Dispatchers.IO) {
+                            runCatching {
+                                importer.enumerate(uri, recursive, includeHidden, treeSubdir(tree.treeUri))
+                            }
+                        }.getOrElse { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            // The grant is gone (revoked in system settings, or the folder was
+                            // removed). Said, not skipped: a silent gap would read as clean.
+                            errors += "${tree.label}: access was removed — pick the folder again"
+                            publish()
+                            emptyList()
+                        }
+                        discovered.forEach { treeOfPath[it.cachePath] = tree }
+                        allEntries += discovered
+                    }
+                    // Kept for Reveal, which re-materializes one file by its cache path.
+                    entries = allEntries
+                    entryByCachePath = allEntries.associateBy { it.cachePath }
+                    allEntries.forEachIndexed { i, entry ->
+                        val perFile = withContext(Dispatchers.IO) {
+                            materializeAndScan(entry, scanNow = true, checks)
+                        }
+                        perFile.doc?.let { docs[it.path] = it }
+                        perFile.skip?.let { skipped += it }
+                        perFile.error?.let { errors += it }
+                        publish()
+                        _state.update { st ->
+                            st.copy(
+                                findingsByPath = perFile.finding
+                                    ?.let { st.findingsByPath + (entry.cachePath to it) }
+                                    ?: st.findingsByPath,
+                                detectProgress = (i + 1f) / allEntries.size,
+                            )
+                        }
+                    }
+                }
+            }
+
             val photos = if (withPhotos) runPhotoPass(checks) else null
             _state.update {
                 it.copy(isDetecting = false, contentScanCompleted = true, wasCancelled = false)
@@ -1742,9 +1847,56 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             // fires and the user is not stranded. Each record path below carries its own
             // "contributed nothing" guard, so no location's history is overwritten with a zero.
             recordDeviceScan(roots, session)
+            recordTreeSlices(trees, treeOfPath, session)
             photos?.let { recordPhotoPass(it, session) }
             markScanCompleted()
-            if (paths.isNotEmpty()) reportScanCompleted(startedAtMillis = startedAt)
+            if (docs.isNotEmpty()) reportScanCompleted(startedAtMillis = startedAt)
+        }
+    }
+
+    /**
+     * Record each remembered folder a device scan read as its own Insights location, keyed by
+     * the folder's URI exactly as a scan of that folder alone records it, so either kind of
+     * scan supersedes the other and new/cleaned-up findings are diffed against the same
+     * history. File paths are recorded in the single-folder layout for the same reason.
+     *
+     * Same precondition as [recordDeviceScan]: a folder that contributed nothing is not
+     * recorded, so an unreadable folder cannot zero out its own exposure.
+     */
+    private fun recordTreeSlices(
+        trees: List<DeviceScanSource>,
+        treeOfPath: Map<String, DeviceScanSource>,
+        session: String,
+    ) {
+        if (!settings.value.saveScanHistory) return
+        if (insights.resetGeneration != scanStartResetGeneration) return
+        val s = _state.value
+        val coverage = coverageKeyForScan()
+        var json: String? = null
+        for (tree in trees) {
+            val subdir = treeSubdir(tree.treeUri!!)
+            val slice = s.findingsByPath.filterKeys { treeOfPath[it] == tree }
+                .entries.associate { (path, f) ->
+                    val single = importer.singleTreePath(path, subdir)
+                    single to f.copy(path = single)
+                }
+            if (slice.isEmpty()) continue
+            json = insights.recordScan(
+                id = UUID.randomUUID().toString(),
+                dateMillis = System.currentTimeMillis(),
+                folderPath = tree.treeUri,
+                folderName = tree.label,
+                totalFiles = s.documents.count { treeOfPath[it.path] == tree },
+                findingsByPath = slice,
+                coverageKey = coverage,
+                sessionId = session,
+            )
+        }
+        if (json == null) return
+        _insightsRecords.value = insights.records
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { insights.writeSnapshot(json) }
+            refreshWidget()
         }
     }
 
@@ -2123,3 +2275,23 @@ data class PhotoPassProgress(val done: Int, val total: Int) {
 
 /** A `photo:<hash>` row a device scan merged in, as opposed to a file. */
 internal fun isPhotoPath(path: String): Boolean = path.startsWith("photo:")
+
+/** The scratch-mirror subdirectory a remembered folder uses in a device scan. Stable per URI. */
+internal fun treeSubdir(treeUri: String): String = "tree-" + stableHash(treeUri)
+
+/** A remembered folder's display name, from its URI. */
+internal fun folderLabelFor(treeUri: String): String = folderLabel(Uri.parse(treeUri))
+
+/**
+ * Where a SAF tree sits on the primary shared volume ("primary:Download/Docs" →
+ * "/storage/emulated/0/Download/Docs"), or null for any other provider. Used only so the device
+ * scan does not read a remembered folder twice; null just means "assume it is separate".
+ */
+internal fun primaryPathOf(treeUri: String): String? = runCatching {
+    val id = android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(treeUri))
+    if (!id.startsWith("primary:")) return@runCatching null
+    val rel = id.removePrefix("primary:").trim('/')
+    @Suppress("DEPRECATION")
+    val root = android.os.Environment.getExternalStorageDirectory().absolutePath
+    if (rel.isEmpty()) root else "$root/$rel"
+}.getOrNull()
