@@ -16,6 +16,112 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- **Places on iOS: allow each common folder with one tap, keep the access, and be asked
+  again only when it is lost** (#78, part 2). The first launch asks "Where should Ferret
+  Scan look?" and lists Photos, Downloads, iCloud Drive and On My iPhone, each with a
+  status and one button: Allow opens the Files screen on that folder (iOS lets an app see
+  a folder only after you confirm it once), Allow again re-asks for a folder whose access
+  was revoked or that went missing, Open Settings fixes refused Photos, and Allow
+  everything walks through them in turn. Home shows a Places card ("Scanning N places")
+  with amber banners when a place needs attention, Settings gains "Places Ferret Scan can
+  scan", and "Remember folders" is now "Keep access between launches". A device scan skips
+  a place that needs attention and reads as partial, never as clean.
+- **The release page carries an iOS build.** A `vX.Y.Z` tag now attaches an unsigned
+  `FerretScan.ipa`, its checksum and `README-iOS.txt` to the same draft prerelease as
+  the Mac build, next to `FerretScanMac.zip`. The IPA is unsigned, so an iPhone installs
+  it only after a tester signs it with their own Apple ID (a free Personal Team, Developer
+  Mode on, 7-day signature; a sideloading app automates the weekly re-sign). It is for the
+  testing group, not the public; a build anyone can install needs the Apple Developer
+  Program, which the pipeline deliberately does not have.
+
+### Changed
+
+- **Android: "Remember folders" keeps every folder you pick, is on by default, and Scan My
+  Device covers them all** (#78, Android). It used to remember one folder and was off by
+  default, so a device scan without All-files access had nothing to read but photos.
+  Settings lists each remembered folder with a remove control that releases its grant, and
+  "Add a folder" adds one without leaving Settings. An install where the user turned the
+  setting off stays off, and the one folder an older version remembered is carried over.
+  Remembered folders are also scanned alongside Deep scan's Downloads, Camera and Pictures
+  instead of being dropped; one already inside those, or inside another remembered folder,
+  is not read twice. Two folders holding files of the same name no longer share a scratch
+  path, and a folder records the same Insights history whether it was scanned alone or as
+  part of a device scan. Dashboard Reset now clears the results without forgetting the
+  remembered folders.
+- **Places on the Mac** (#78, part 3). Settings gains a Places pane listing Downloads,
+  Desktop, Documents and iCloud Drive with a status and one button each. Downloads uses
+  the App Sandbox's Downloads entitlement (read-only), so Allow makes macOS ask its own
+  Files and Folders question once; turning it off in System Settings > Privacy & Security
+  > Files and Folders shows as "access lost" with a button to System Settings. Desktop,
+  Documents and iCloud Drive have no such entitlement and are allowed through the open
+  panel pre-opened on that folder with one Allow click; the grant is kept as before.
+  Every allowed place is restored at launch and covered by Scan My Mac (not only the most
+  recent folder), and the window shows a Places summary with an attention banner. The
+  release lane checks the entitlement and `NSDownloadsFolderUsageDescription` in the
+  built app. docs/macos-design.md and the threat model say that Downloads is standing
+  read-only access the user approved and can turn off.
+- **Remembered folders are now "places" with a status** (first part of #78). Each folder
+  grant is stored with the place it stands for (Downloads, iCloud Drive, On My iPhone,
+  Desktop, Documents, or another folder) and its name, and the app can tell, for each one,
+  whether it is allowed, never set up, has lost access (revoked in Settings) or is missing
+  (deleted, moved, iCloud signed out). A folder that stops working is no longer dropped
+  silently from Scan My Device: it is kept and named so the next release can show it and
+  offer to allow it again. Existing saved folders are migrated once; scans cover the same
+  folders as before.
+- **Android: "Scan My Device" includes your photos — one permission and there is
+  nothing else to set up.** The device scan now OCRs the newest photos (Settings →
+  Photos to scan, 200 by default) after any folders, the way the iOS device scan does,
+  and merges them into the same results: photo rows sit beside files, reveal from their
+  cached OCR text, and record into the same Insights session under the Photos location.
+  On a fresh install, the card's "Choose what to scan" asks for photo access first and
+  scans as soon as it is granted; declining falls through to the folder picker. A
+  "Select photos" grant is named as "Selected photos", unread photos go on the
+  partial-results warning, and the OCR text is dropped when the app is backgrounded.
+- **Android: Rescan on a device scan's results re-runs the device scan.** It used to do
+  nothing, because there was no single folder to re-read. The card also no longer
+  mistakes a device session's label for a remembered folder (which showed as
+  "Covers Photos and Photos").
+- **Ferret Scan engine v2.7.0.** The app and the pre-commit gate move from v2.6.2 to
+  v2.7.0, with both `EngineVersion.swift` files and `THIRD-PARTY` updated. The engine
+  adds 19 European `NATIONAL_ID` types (Spain DNI/NIE, Italy codice fiscale, Finland
+  HETU, Switzerland AHV, Poland PESEL, Germany Steuer-ID, France NIR, Sweden
+  personnummer, Netherlands BSN, Croatia OIB, Denmark CPR, UK NINO, Belgium NRN,
+  Norway fødselsnummer, Türkiye kimlik, Bulgaria EGN, Romania CNP and Estonia
+  isikukood), all with curated names in the app. Detection on the golden docx is
+  unchanged: 75 findings (63 HIGH / 3 MEDIUM / 9 LOW).
+
+### Fixed
+
+- **iOS: the places list offers only places this device has.** On a phone with no iCloud
+  account, Allow on Downloads opened the Files screen at the top of On My iPhone, and
+  tapping Open there left Downloads "Not set up" beside a new "File Provider Storage"
+  row. iCloud Drive is now offered only while an iCloud account is available, Downloads
+  points at On My iPhone > Downloads when it isn't, and the top of On My iPhone is
+  recorded as On My iPhone. The app's own folder (On My iPhone > Ferret Scan) needs no
+  permission: Settings lists it as always allowed and Scan My Device always covers it.
+  "Scanning N places" now heads the places list in Settings instead of a card on Home.
+- **Overlapping folders are scanned once.** Choosing the same folder twice, or a folder
+  and one of its own subfolders (On My iPhone and On My iPhone > Downloads), listed the
+  shared files twice and reported every finding in them twice. Each file is now listed
+  once and the counts match. The places list says when one place is already covered by
+  another ("Inside On My iPhone, which is already allowed. Its files are scanned once."),
+  and says it the moment the pick lands, with "Don't keep it" to take the pick back in
+  one tap (iOS completes the grant when you tap Open in its Files screen; an app cannot
+  decline it there, so right after is the earliest catch). Every allowed folder row now
+  shows a visible Remove button — removal existed only behind swipe or long-press, and
+  nothing on screen said so.
+- **Android: the Dashboard no longer crashes when File Health comes on screen.** The app
+  compiled against Compose 1.7.3 (BOM 2024.09.03) but ran on 1.9.0: TelemetryDeck's
+  kotlin-sdk 7.1.0 pulls lifecycle 2.10, which raises Compose on the runtime classpath
+  only, and 1.9 dropped the `FlowRow` overload the app was compiled to call
+  (`NoSuchMethodError`). The BOM is now 2025.08.00, the line the runtime already used, and
+  a new `verifyComposeAlignment` task (run before every build) fails the build if compile
+  and runtime Compose versions ever drift apart again.
+
 ## [0.2.0] - 2026-11-29
 
 The first tagged release. iOS and macOS share one version line (`MARKETING_VERSION`
@@ -986,5 +1092,6 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.2.0
