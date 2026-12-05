@@ -5,17 +5,26 @@
 # edit the same file and never conflict on CHANGELOG.md. This check requires the note,
 # validates every fragment's format, and refuses a direct edit of [Unreleased].
 #
-# The `edited`, `labeled` and `unlabeled` types are included because the requirement can
-# be lifted with the `no-changelog` label and re-applied when it is removed.
+# The `labeled` and `unlabeled` types are included because the requirement can be
+# lifted with the `no-changelog` label and re-applied when it is removed. `edited` is
+# deliberately absent: the check reads the pull request's author and labels, never
+# its title or body, so re-running it on every text edit only repeated the result.
 
 name: CHANGELOG
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
+
+# One live run per pull request. Opening a pull request with a label fires `opened`
+# and `labeled` back to back; the newer run replaces the older one instead of
+# leaving two results for one commit.
+concurrency:
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   changelog:

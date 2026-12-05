@@ -57,6 +57,17 @@ on:
 permissions:
   contents: read
 
+# Literal group name rather than ${{ github.workflow }}: this must never share a
+# concurrency group with codeql-android.yml, or the two workflows' runs would
+# cancel each other. Superseded PR runs are cancelled, as in the test workflows:
+# without this a second push to a pull request left the first run's Swift analysis
+# (about 15 minutes on a macOS runner) running to the end for a commit nobody would
+# merge. Runs on main (pushes and the weekly schedule) are never cancelled mid-run,
+# so main's analysis is never left missing.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Swift: the iOS app. Needs a manual build (see header). ─────────────────
   analyze-swift:
