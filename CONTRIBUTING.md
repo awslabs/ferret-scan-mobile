@@ -133,7 +133,9 @@ per release. Android keeps its own `versionName`/`versionCode` on purpose (SPEC 
 Nothing is signed with a certificate or notarized; every release build is untrusted.
 
 1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`.
-2. Open a PR with that change, get it reviewed and merged. Do **not** edit
+2. Open a PR with that change, label it `no-changelog` (the bump is not a release
+   note, and the changelog check otherwise asks for a fragment because
+   `ios/project.yml` changed), get it reviewed and merged. Do **not** edit
    `CHANGELOG.md`: the entries are already in `changelog.d/`, one file per pull
    request, and the tag promotes them.
 3. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs all three release

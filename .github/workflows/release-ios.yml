@@ -121,7 +121,7 @@ jobs:
           VERSION=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
           echo "tag=$TAG  MARKETING_VERSION=$VERSION"
           if [ "v$VERSION" != "$TAG" ]; then
-            echo "::error title=Tag/version mismatch::Tag $TAG but ios/project.yml says MARKETING_VERSION $VERSION. Bump project.yml (and the CHANGELOG heading) first, then tag v$VERSION."
+            echo "::error title=Tag/version mismatch::Tag $TAG but ios/project.yml says MARKETING_VERSION $VERSION. Bump project.yml in a pull request first, then tag v$VERSION (CONTRIBUTING.md, Cutting a release)."
             exit 1
           fi
 
