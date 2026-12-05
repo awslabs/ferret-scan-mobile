@@ -1,0 +1,1133 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Apple release build: the iPhone app and the Mac app, tested once, built side by
+# side, and published as ONE GitHub release.
+#
+#   tests ──┬── build-ios ────┬── assemble ── publish (tags only)
+#           └── build-macos ──┘
+#
+# WHAT A TAG DOES
+#
+# A `vX.Y.Z` tag runs the Apple suites once, builds both Release apps, and publishes
+# a release named after the tag. It holds FerretScanMac.zip, FerretScan.ipa, one
+# checksums.txt and the two READMEs, and its notes are the platform sections written
+# in the `assemble` job followed by GitHub's generated "What's Changed" list: the
+# shape the ferret-scan engine's releases have.
+#
+# This file replaces release-ios.yml and release-macos.yml. They were two workflows
+# on the same tag, so the Apple suites ran twice (about 18 macOS minutes each time)
+# and the two publish jobs had to take turns on one release.
+#
+# A MANUAL RUN IS A REHEARSAL
+#
+# Everything up to and including `assemble` runs, and nothing is published. A pull
+# request that edits this file gets the same rehearsal minus the `tests` job, whose
+# suites that pull request's own "Apple Unit Tests" run already covers. That is how
+# a change to this file is exercised before it is merged: a workflow can be started
+# by hand only once it exists on the default branch.
+#
+# PUBLISHED, NOT DRAFT (decided 2026-12-05)
+#
+# Up to 0.3.0 the release was left as a draft pre-release for a person to publish.
+# It is now published as a normal release, so the repository's Releases box shows it
+# the way the engine's does. Both builds are still unsigned test builds, and the
+# notes say so before anything else. That is acceptable while this repository is
+# PRIVATE: only people with access to it can see or download them.
+#
+#   BEFORE THIS REPOSITORY IS MADE PUBLIC, either sign and notarize the builds (a
+#   Developer ID certificate for the Mac, the Apple Developer Program for the
+#   iPhone) or publish them as pre-releases again (`--prerelease` in the publish
+#   step). A public "Latest" release of an unsigned Mac app teaches every
+#   downloader to clear the quarantine flag, which is the habit notarization exists
+#   to prevent.
+#
+# TELEMETRY: THE ONE PLACE THE APP IDS ARE INJECTED
+#
+# WHY THIS EXISTS
+#
+# ios/Config/Base.xcconfig commits TELEMETRY_DECK_APP_ID_IOS as EMPTY, so every clone,
+# fork and CI job builds with telemetry fully dormant (Telemetry.configure() returns
+# early on an empty ID — Utilities/Telemetry.swift:268). Its comment says "CI /
+# release builds inject the ID via xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>",
+# but until now nothing did — the mechanism was documented and never exercised.
+# This workflow is that injection point.
+#
+# THE APP ID IS NOT A SECRET, AND CANNOT BE
+#
+# It ships inside the binary; anyone can pull it out of an IPA with `strings`. It is
+# a write-only ingest identifier, as Local.xcconfig.example already states. Holding
+# it in an Actions secret is not confidentiality — it buys three specific things:
+#
+#   1. it stays out of git history, which on a public repo is permanent;
+#   2. gitleaks/semgrep do not trip over a committed UUID;
+#   3. secrets are NOT exposed to workflows triggered from forked PRs, so fork
+#      builds stay dormant automatically rather than reporting into our project.
+#
+# The realistic threat is someone spamming junk into the TelemetryDeck project,
+# which pollutes data. That is an annoyance, not a breach — so this deliberately
+# does not reach for heavier machinery (OIDC, a vault) that would imply otherwise.
+#
+# ABSENT SECRET IS NOT AN ERROR
+#
+# If TELEMETRY_DECK_APP_ID_IOS is unset the build still succeeds, dormant, and says so.
+# Failing would block release builds for anyone without dashboard access and would
+# punish exactly the fork case the design wants to keep quiet.
+#
+# The Mac differs only in this:
+#
+#   - macOS is a SEPARATE TelemetryDeck app from iOS (separate free-tier quota /
+#     dashboard), so it injects a DISTINCT secret, TELEMETRY_DECK_APP_ID_MACOS,
+#     into a DISTINCT build variable of the same name. The FerretScanMac target's
+#     Info.plist reads $(TELEMETRY_DECK_APP_ID_MACOS); Base.xcconfig defaults it
+#     EMPTY, so every clone/fork/CI job is telemetry-dormant unless this secret
+#     is set (Telemetry.configure() returns early on an empty ID).
+#   - the framework is bound with `./scripts/bind.sh macos` (a macos-arm64_x86_64
+#     xcframework), and the app builds with `-scheme FerretScanMac`.
+#   - the Release configuration selects FerretScanMac.Release.entitlements, which
+#     carries com.apple.security.network.client — the capability the telemetry
+#     egress needs (the Debug/default entitlements omit it, so a dev build cannot
+#     send). Telemetry still only sends when this secret is present.
+#
+# Telemetry belongs in the RELEASE build, not test runs: unit tests set
+# XCTestConfigurationFilePath, which Telemetry.configure() detects and no-ops, so
+# injecting an App ID into a test job would do nothing. This is that injection
+# point, and it VERIFIES the App ID actually reached the built app.
+#
+# THE iPHONE BUILD IS UNSIGNED
+#
+# NOT DONE HERE: code signing and upload to TestFlight. Those need a distribution
+# certificate and provisioning profile in secrets, which this repo does not have
+# yet. This builds Release UNSIGNED, which is enough to prove the injection works
+# and to catch Release-only compile breakage. Wire signing in when there is an
+# account to sign against.
+#
+# What ships is the unsigned app packaged as FerretScan.ipa (the .app under Payload/
+# in a zip, which is all an IPA is). An iPhone refuses an unsigned IPA as it is; a
+# tester signs it with their own Apple ID (a free Personal Team, 7-day profile) and
+# installs it from a Mac, which is what sideloading tools automate. The IPA is the
+# one layout those tools and Xcode accept. No signing identity is involved anywhere
+# here.
+#
+# THE MAC BUILD IS AD-HOC SIGNED
+#
+# NOT DONE HERE: Developer ID signing + notarization (needs a certificate in
+# secrets). This builds Release to prove injection and catch Release-only breakage.
+#
+# WHAT THAT MEANS FOR A TESTER. The build is AD-HOC signed (CODE_SIGN_IDENTITY
+# "-"): no certificate, no Developer ID, no team, no notarization. That signature
+# vouches for nobody, so the artifact is untrusted. It exists for one reason:
+# entitlements are only embedded when an app is signed, and without them the app
+# ran with NO App Sandbox (measured: linker-signed only, no entitlements). With it,
+# macOS enforces the sandbox and the file-access entitlements in
+# FerretScanMac.Release.entitlements. The "Verify signature and App Sandbox" step
+# fails the build if the sandbox entitlement is missing. It also fails if the
+# hardened runtime is off or get-task-allow is present: the two things
+# notarization refuses first (project.yml sets both for Release), verified on
+# every build so the future Developer ID lane inherits a shape that passes. The
+# smoke-test step then launches the Release app, because the test suites only
+# ever run the Debug one.
+#
+# A download carries com.apple.quarantine and Gatekeeper REJECTS it; it runs once
+# the quarantine flag is removed:
+#     xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+#     open /path/to/FerretScanMac.app
+# Do NOT hand this build to anyone outside the testing group: asking a user to
+# strip quarantine is exactly the habit notarization exists to prevent.
+
+name: Apple Release Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Why this manual run (recorded in the log)"
+        required: false
+        default: "manual verification"
+  # The rehearsal for a change to this file (see the header). Nothing else starts it.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-apple.yml
+
+# Least privilege: the workflow is read-only. Only the `publish` job below is
+# granted contents: write, and only to publish the release on a tag.
+permissions:
+  contents: read
+
+concurrency:
+  # A newer tag, manual run or push to the same pull request supersedes an
+  # in-flight run; these are expensive.
+  group: apple-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A tag must not be able to produce a downloadable build from untested code, so
+  # the release depends on the same suites a PR runs, ONCE for both apps. Calling
+  # the reusable lane keeps one definition of what "tested" means.
+  tests:
+    # Skipped on a pull-request rehearsal: that pull request's own "Apple Unit
+    # Tests" run already covers the suites.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/tests-apple.yml
+
+  build-ios:
+    name: Build iOS (Release, telemetry injected)
+    needs: tests
+    # `tests` is skipped on a pull-request rehearsal (see the header); in every other
+    # run it must have passed.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && github.event_name == 'pull_request')) }}
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      # The `reason` input above promised "(recorded in the log)" and nothing read
+      # it — a dispatch input that existed only as documentation. This records it,
+      # in the run summary as well as the log, so a manual release build carries
+      # its own justification. GitHub already records WHO dispatched a run; this is
+      # the WHY, which it does not.
+      #
+      # The value arrives through `env:` and is expanded quoted. It is NOT spliced
+      # into the script body as `${{ inputs.reason }}`, which would let the text be
+      # parsed as shell (CWE-94). Dispatching needs write access, so that is
+      # hygiene rather than a live hole today — but it is the form that stays
+      # correct if this workflow ever gains a trigger that untrusted input reaches,
+      # and there is no reason to write the fragile version.
+      - name: Record why this run happened
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          printf 'Manual run reason: %s\n' "$REASON"
+          printf 'Manual run reason: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
+
+      # A `vX.Y.Z` tag names the version in ios/project.yml. Refuse a tag that
+      # disagrees with it before spending an hour building, so a release can never
+      # carry a name its About screen contradicts. A dispatch has no tag: skipped.
+      - name: Check the tag matches MARKETING_VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          echo "tag=$TAG  MARKETING_VERSION=$VERSION"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error title=Tag/version mismatch::Tag $TAG but ios/project.yml says MARKETING_VERSION $VERSION. Bump project.yml in a pull request first, then tag v$VERSION (CONTRIBUTING.md, Cutting a release)."
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # No gomobile/gobind install: scripts/bind.sh runs `go tool gomobile` from the
+      # `tool` directive in go.mod and builds gobind from the same locked module, so
+      # `go mod verify` covers the code generator and nothing in $GOPATH/bin is used.
+
+      # Deterministic given go.sum + the facade, so it caches cleanly. This is the
+      # single most expensive step (gomobile bind compiles the engine for 2 arches).
+      - name: Cache Mobile.xcframework
+        id: cache-framework
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-ios
+          key: xcframework-${{ runner.os }}-${{ hashFiles('go.sum', 'mobile-shared/**/*.go') }}
+
+      - name: Build the gomobile framework
+        if: steps.cache-framework.outputs.cache-hit != 'true'
+        run: ./scripts/bind.sh ios
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      # A SHIPPED build must not publish its Documents container.
+      #
+      # UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace expose the app's
+      # Documents directory read/write via the Files app and host pairing. They are in
+      # project.yml for ONE reason — scripts/seed-sim-testdata.sh puts its fixture
+      # corpus there and the documented manual test path browses to it — and a release
+      # has no such need: the app reaches user files through the security-scoped
+      # document picker.
+      #
+      # Stripped HERE rather than made per-configuration in project.yml because it
+      # cannot be done there: the Info.plist is GENERATED from project.yml, so plist
+      # preprocessing is not available, and INFOPLIST_KEY_* settings are ignored while
+      # GENERATE_INFOPLIST_FILE is NO (measured — setting them Debug-only stripped the
+      # keys from the Debug build as well). Runs after xcodegen, before xcodebuild, so
+      # the keys are gone from the SOURCE plist and code signing sees a final file.
+      - name: Strip the file-sharing keys from the release Info.plist
+        run: |
+          set -euo pipefail
+          PLIST=ios/FerretScan/Info.plist
+          for KEY in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            if /usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Delete :$KEY" "$PLIST"
+              echo "removed $KEY"
+            else
+              echo "$KEY already absent"
+            fi
+          done
+
+      # THE INJECTION — via a gitignored xcconfig, NOT an xcodebuild command-line
+      # override, and this distinction is the whole point.
+      #
+      # xcodebuild ECHOES every setting it receives on the command line, under a
+      # "Build settings from command line:" header. So `xcodebuild ...
+      # TELEMETRY_DECK_APP_ID_IOS=<uuid>` puts the value straight into the build log.
+      # Actions would mask a registered secret to ***, but masking is a backstop:
+      # it only catches exact string matches, and anything that transforms the
+      # value (case, wrapping, partial echo) slips past it. Better not to emit it.
+      #
+      # xcodebuild does NOT echo xcconfig contents. Base.xcconfig already ends with
+      # `#include? "Local.xcconfig"` for exactly this purpose, and that path is
+      # gitignored (.gitignore:68), so the file cannot be committed even by an
+      # accidental `git add -A`. Writing the secret there keeps it out of the log
+      # entirely while using the repo's existing, documented mechanism.
+      - name: Configure telemetry
+        env:
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
+            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID_IOS is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
+            exit 0
+          fi
+          # printf, not echo, and quoted — no interpretation of the value.
+          printf 'TELEMETRY_DECK_APP_ID_IOS = %s\n' "$TELEMETRY_DECK_APP_ID_IOS" \
+            > ios/Config/Local.xcconfig
+          # Length only. Never the value.
+          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID_IOS} chars) — telemetry active in this build."
+
+      - name: Build (Release)
+        env:
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
+        run: |
+          set -euo pipefail
+          # No TELEMETRY_DECK_APP_ID_IOS on the command line on purpose: it arrives via
+          # Base.xcconfig's #include? of the Local.xcconfig written above, so it does
+          # NOT appear in "Build settings from command line:" (verified: 0 hits).
+          #
+          # ONE leak point remains and it is not avoidable from here: Xcode dumps the
+          # ENTIRE build environment as `export VAR=value` lines whenever it runs a
+          # shell script phase, and this project has one ("Inject Engine SHA", which
+          # writes EngineVersion.swift). That dump includes every build setting, so
+          # the ID lands in the raw xcodebuild output regardless of how it was
+          # supplied. Measured: exactly 1 occurrence, on the `export
+          # TELEMETRY_DECK_APP_ID_IOS=` line of that phase.
+          #
+          # Two independent controls cover it:
+          #   1. Actions masks a registered secret to *** anywhere in the log. This
+          #      is the primary control and is sufficient on its own.
+          #   2. The sed below redacts the value before it is ever written, so the
+          #      raw stream does not contain it even if masking were to miss (it
+          #      only matches exact strings). pipefail keeps xcodebuild's exit status.
+          if [ -n "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
+            REDACT="s|${TELEMETRY_DECK_APP_ID_IOS}|***REDACTED***|g"
+          else
+            REDACT="s|__no_secret_configured__|&|"   # no-op
+          fi
+          xcodebuild \
+            -project ios/FerretScan.xcodeproj \
+            -scheme FerretScan \
+            -sdk iphoneos \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | sed -E "$REDACT"
+
+      # Proves the value actually reached the built Info.plist rather than silently
+      # falling back to the empty default. Deliberately prints only whether it is
+      # set and how long it is — never the value, and never the placeholder check
+      # result in a form that reveals it.
+      - name: Verify the injection landed
+        env:
+          TELEMETRY_DECK_APP_ID_IOS: ${{ secrets.TELEMETRY_DECK_APP_ID_IOS }}
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+
+          # Documents-container exposure: the strip step above must have taken. A
+          # deleted step, a reordering, or a project.yml change that reintroduces the
+          # keys after it would otherwise ship a browsable container silently.
+          for KEY in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            if /usr/libexec/PlistBuddy -c "Print :$KEY" "$APP/Info.plist" >/dev/null 2>&1; then
+              echo "::error title=Documents container exposed::The built app carries $KEY. A release must not publish its Documents container to the Files app or host pairing."
+              exit 1
+            fi
+          done
+          echo "OK: the release app does not publish its Documents container."
+
+          # The engine is linked statically (project.yml, FerretScan dependencies:
+          # embed: false). Up to 0.2.0 the bundle also carried an embedded 33 KB stub
+          # of Mobile.framework with gomobile's placeholder Info.plist
+          # (CFBundleIdentifier "Mobile", MinimumOSVersion "100.0"), which App Store
+          # Connect validates and would refuse.
+          if [ -e "$APP/Frameworks/Mobile.framework" ]; then
+            echo "::error title=Stub framework embedded::Frameworks/Mobile.framework is in the bundle. The engine is linked statically; the xcframework dependency must stay embed: false."
+            exit 1
+          fi
+          echo "OK: no embedded Mobile.framework stub."
+          BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
+                    "$APP/Info.plist" 2>/dev/null || echo "")
+
+          if [ -z "${TELEMETRY_DECK_APP_ID_IOS:-}" ]; then
+            if [ -n "$BAKED" ]; then
+              echo "::error title=Unexpected ID::No secret was provided, but the built app carries a non-empty TelemetryDeckAppID. Something is injecting an ID outside this workflow."
+              exit 1
+            fi
+            echo "OK: no secret set, and the app is dormant (empty TelemetryDeckAppID)."
+            exit 0
+          fi
+
+          if [ -z "$BAKED" ]; then
+            echo "::error title=Injection failed::A secret was provided but the built app's TelemetryDeckAppID is empty — the xcodebuild override did not take."
+            exit 1
+          fi
+          if [ "$BAKED" = "00000000-0000-0000-0000-000000000000" ]; then
+            echo "::error title=Placeholder ID::The built app carries the all-zeros placeholder from Local.xcconfig.example, not a real App ID."
+            exit 1
+          fi
+          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID_IOS" ]; then
+            echo "::error title=Mismatch::The built app's TelemetryDeckAppID does not match the secret."
+            exit 1
+          fi
+          echo "OK: injection verified (${#BAKED} chars, matches the secret)."
+
+      # The version is injected the same way the App ID is (a $(VAR) in the
+      # generated Info.plist), and it had the same failure: xcodegen's literal
+      # defaults "1.0"/"1" shipped in every build before 0.2.0 while project.yml
+      # said 0.1.0. Read the built app, and its widget, so that cannot recur.
+      - name: Verify the version reached the app
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          WANT_V=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          WANT_B=$(awk -F'"' '/^[[:space:]]*CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)
+          for PLIST in "$APP/Info.plist" "$APP/PlugIns/FerretScanWidget.appex/Info.plist"; do
+            GOT_V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+            GOT_B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+            echo "$PLIST: $GOT_V ($GOT_B)"
+            if [ "$GOT_V" != "$WANT_V" ] || [ "$GOT_B" != "$WANT_B" ]; then
+              echo "::error title=Version not injected::$PLIST carries $GOT_V ($GOT_B) but ios/project.yml says $WANT_V ($WANT_B). The CFBundleShortVersionString/CFBundleVersion properties in project.yml must reference the build settings."
+              exit 1
+            fi
+          done
+          echo "OK: app and widget report $WANT_V ($WANT_B)."
+
+      # App Store Connect refuses an upload whose app or extension uses a required-
+      # reason API (UserDefaults, file timestamps, the monotonic clock) without a
+      # privacy manifest declaring why (ITMS-91053). The manifest is an ordinary
+      # bundle resource (ios/FerretScan/Shared/PrivacyInfo.xcprivacy, copied into
+      # the app and the widget by xcodegen), so the same silent-drop failure the
+      # version and App ID had applies: read the built bundles, not the project.
+      - name: Verify the privacy manifest shipped
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          for MANIFEST in "$APP/PrivacyInfo.xcprivacy" "$APP/PlugIns/FerretScanWidget.appex/PrivacyInfo.xcprivacy"; do
+            if [ ! -f "$MANIFEST" ]; then
+              echo "::error title=Privacy manifest missing::$MANIFEST is not in the built bundle. ios/FerretScan/Shared/PrivacyInfo.xcprivacy must be a bundle resource of the app and the widget."
+              exit 1
+            fi
+            for CATEGORY in UserDefaults FileTimestamp SystemBootTime; do
+              if ! /usr/libexec/PlistBuddy -c 'Print :NSPrivacyAccessedAPITypes' "$MANIFEST" | grep -q "NSPrivacyAccessedAPICategory$CATEGORY"; then
+                echo "::error title=Privacy manifest incomplete::$MANIFEST does not declare NSPrivacyAccessedAPICategory$CATEGORY, which this app uses."
+                exit 1
+              fi
+            done
+            echo "$MANIFEST: declares UserDefaults, FileTimestamp, SystemBootTime"
+          done
+          echo "OK: the app and the widget ship a privacy manifest."
+
+      # Runs even on failure, so a build that dies mid-way cannot leave the ID
+      # sitting on the runner for a later step (or a rerun) to pick up. The runner
+      # is ephemeral, so this is hygiene rather than a fix for a real exposure —
+      # but the file has no reason to outlive the compile.
+      - name: Remove the local telemetry config
+        if: always()
+        run: rm -f ios/Config/Local.xcconfig
+
+      # An IPA is a zip with the .app under a top-level Payload/ directory; nothing
+      # else is required, and nothing here signs it. `ditto -c -k --keepParent` is
+      # the macOS-native archiver the macOS lane already uses: it keeps the
+      # executable bits and, with --keepParent, makes Payload/ the archive root.
+      # No --sequesterRsrc: that adds a __MACOSX/ tree, which an IPA must not have.
+      #
+      # The layout is then CHECKED rather than assumed, because an IPA with the app
+      # at the wrong depth is refused by every installer with a message that does
+      # not say why. Two tripwires ride along: the archive must not carry a
+      # provisioning profile (the build is unsigned and the README says so; if a
+      # future change signs it, this step must change with it), and must not carry
+      # a __MACOSX/ tree.
+      - name: Package the app as an unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release-iphoneos \
+                  -maxdepth 1 -name 'FerretScan.app' | head -1)
+          if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+          STAGE=$(mktemp -d)
+          mkdir -p "$STAGE/Payload" dist
+          ditto "$APP" "$STAGE/Payload/FerretScan.app"
+          ditto -c -k --keepParent "$STAGE/Payload" dist/FerretScan.ipa
+
+          ENTRIES=$(unzip -Z1 dist/FerretScan.ipa)
+          if ! grep -qx 'Payload/FerretScan.app/Info.plist' <<<"$ENTRIES"; then
+            echo "::error title=Bad IPA layout::FerretScan.ipa does not have Payload/FerretScan.app/Info.plist at its root, so no installer will accept it."
+            exit 1
+          fi
+          if grep -q '^__MACOSX/' <<<"$ENTRIES"; then
+            echo "::error title=Bad IPA layout::FerretScan.ipa carries a __MACOSX/ tree."
+            exit 1
+          fi
+          if grep -q 'embedded\.mobileprovision$' <<<"$ENTRIES"; then
+            echo "::error title=Unexpected signing::FerretScan.ipa carries a provisioning profile, but this lane builds unsigned and its README says so. Update both together."
+            exit 1
+          fi
+          echo "OK: Payload/FerretScan.app at the archive root, no __MACOSX/, no provisioning profile ($(wc -l <<<"$ENTRIES" | tr -d ' ') entries)."
+
+          # Ship the install facts WITH the download: an unsigned IPA does nothing
+          # when tapped, and the reason is not obvious to a tester.
+          cat > dist/README-iOS.txt <<'TXT'
+          Ferret Scan for iOS — unsigned test build
+          =========================================
+
+          FerretScan.ipa is UNSIGNED: no certificate, no provisioning profile, no
+          team. An iPhone will not install it as it is. iOS runs only apps signed
+          with an Apple-issued certificate and a profile that names the device, and
+          there is no "open anyway" override like the one macOS has.
+
+          To run it on your own iPhone, sign it with your own Apple ID (a free
+          Personal Team is enough) and install it from a Mac. A sideloading app such
+          as AltStore does both and re-signs the app every week, because a free
+          profile expires after 7 days; Apple allows 3 such apps per device. Turn on
+          Developer Mode on the phone (Settings > Privacy & Security) first, or the
+          app will not launch.
+
+          Verify the download against checksums.txt before installing it.
+
+          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
+          testing group. A build anyone can install needs the Apple Developer Program
+          (TestFlight or ad-hoc signing), which this pipeline deliberately does not
+          have.
+
+          Scanning happens entirely on the phone. Files never leave the device.
+          TXT
+          ls -lh dist
+          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### Download
+
+          Artifact **FerretScan-Release-unsigned** contains `FerretScan.ipa` (unsigned) and `README-iOS.txt`.
+
+          An iPhone refuses an unsigned IPA as it is: sign it with your own Apple ID and install it from a Mac (a sideloading app does both), with Developer Mode on. Details in `README-iOS.txt`.
+          MD
+
+      # NOTE ON THE ARTIFACT: the built .app necessarily CONTAINS the App ID in its
+      # Info.plist — that is what shipping telemetry means, and it is extractable
+      # from any release IPA with `strings`. Anyone who can read this repo can
+      # download the artifact, so this is not a new exposure beyond the shipped
+      # app, but it is worth knowing before widening artifact access.
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FerretScan-Release-unsigned
+          path: dist
+          retention-days: 14
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (Release, telemetry injected)
+    needs: tests
+    # `tests` is skipped on a pull-request rehearsal (see the header); in every other
+    # run it must have passed.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && github.event_name == 'pull_request')) }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      # "yes" or "no": whether the built app carries the App Sandbox entitlement.
+      # Measured on the artifact by the "Report signature and App Sandbox state"
+      # step, so the release notes state what this build does, not what it should.
+      sandbox: ${{ steps.sandbox.outputs.sandbox }}
+
+    steps:
+      - name: Record why this run happened
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          printf 'Manual run reason: %s\n' "$REASON"
+          printf 'Manual run reason: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Apple toolchain (pinned Xcode + xcodegen)
+        uses: ./.github/actions/setup-apple-toolchain
+
+      # A `vX.Y.Z` tag names the version in ios/project.yml (shared with iOS).
+      # Refuse a tag that disagrees with it before building, so the release
+      # the publish job creates can never carry a name its About screen contradicts.
+      # A dispatch has no tag: skipped.
+      - name: Check the tag matches MARKETING_VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          echo "tag=$TAG  MARKETING_VERSION=$VERSION"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error title=Tag/version mismatch::Tag $TAG but ios/project.yml says MARKETING_VERSION $VERSION. Bump project.yml in a pull request first, then tag v$VERSION (CONTRIBUTING.md, Cutting a release)."
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # No gomobile/gobind install: scripts/bind.sh runs `go tool gomobile` from the
+      # `tool` directive in go.mod and builds gobind from the same locked module, so
+      # `go mod verify` covers the code generator and nothing in $GOPATH/bin is used.
+
+      - name: Cache Mobile.xcframework (macOS)
+        id: cache-framework
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-macos
+          key: xcframework-macos-${{ runner.os }}-${{ hashFiles('go.sum', 'mobile-shared/**/*.go') }}
+
+      - name: Build the gomobile framework (macOS)
+        if: steps.cache-framework.outputs.cache-hit != 'true'
+        run: ./scripts/bind.sh macos
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen generate
+
+      # THE INJECTION — via the gitignored Local.xcconfig (Base.xcconfig ends with
+      # `#include? "Local.xcconfig"`), NOT an xcodebuild command-line override, so
+      # the value never lands in "Build settings from command line:". See
+      # the iOS job above for the full reasoning; identical here, different variable.
+      - name: Configure telemetry
+        env:
+          TELEMETRY_DECK_APP_ID_MACOS: ${{ secrets.TELEMETRY_DECK_APP_ID_MACOS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEMETRY_DECK_APP_ID_MACOS:-}" ]; then
+            echo "::warning title=Telemetry dormant::TELEMETRY_DECK_APP_ID_MACOS is not set, so this build ships with telemetry disabled. Set the repository secret to enable it."
+            exit 0
+          fi
+          printf 'TELEMETRY_DECK_APP_ID_MACOS = %s\n' "$TELEMETRY_DECK_APP_ID_MACOS" \
+            > ios/Config/Local.xcconfig
+          echo "Wrote ios/Config/Local.xcconfig (${#TELEMETRY_DECK_APP_ID_MACOS} chars) — telemetry active in this build."
+
+      - name: Build (Release)
+        env:
+          TELEMETRY_DECK_APP_ID_MACOS: ${{ secrets.TELEMETRY_DECK_APP_ID_MACOS }}
+        run: |
+          set -euo pipefail
+          # The ID arrives via Base.xcconfig's #include? of the Local.xcconfig
+          # written above — not on the command line. The "Inject Engine SHA" script
+          # phase still dumps the build environment (one `export …=` line), so
+          # redact the value from the raw stream as defense-in-depth behind Actions'
+          # secret masking. pipefail preserves xcodebuild's exit status.
+          if [ -n "${TELEMETRY_DECK_APP_ID_MACOS:-}" ]; then
+            REDACT="s|${TELEMETRY_DECK_APP_ID_MACOS}|***REDACTED***|g"
+          else
+            REDACT="s|__no_secret_configured__|&|"   # no-op
+          fi
+          xcodebuild \
+            -project ios/FerretScan.xcodeproj \
+            -scheme FerretScanMac \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | sed -E "$REDACT"
+
+      # Proves the value actually reached the built Info.plist (macOS apps keep it
+      # under Contents/Info.plist) rather than falling back to the empty default.
+      - name: Verify the injection landed
+        env:
+          TELEMETRY_DECK_APP_ID_MACOS: ${{ secrets.TELEMETRY_DECK_APP_ID_MACOS }}
+        run: |
+          set -euo pipefail
+          APP=$(find ios/DerivedData/Build/Products/Release \
+                  -maxdepth 1 -name 'FerretScanMac.app' | head -1)
+          if [ -z "$APP" ]; then echo "::error::no built .app found"; exit 1; fi
+          BAKED=$(/usr/libexec/PlistBuddy -c 'Print :TelemetryDeckAppID' \
+                    "$APP/Contents/Info.plist" 2>/dev/null || echo "")
+
+          if [ -z "${TELEMETRY_DECK_APP_ID_MACOS:-}" ]; then
+            if [ -n "$BAKED" ]; then
+              echo "::error title=Unexpected ID::No secret was provided, but the built app carries a non-empty TelemetryDeckAppID. Something is injecting an ID outside this workflow."
+              exit 1
+            fi
+            echo "OK: no secret set, and the app is dormant (empty TelemetryDeckAppID)."
+            exit 0
+          fi
+
+          if [ -z "$BAKED" ]; then
+            echo "::error title=Injection failed::A secret was provided but the built app's TelemetryDeckAppID is empty — the injection did not take."
+            exit 1
+          fi
+          if [ "$BAKED" = "00000000-0000-0000-0000-000000000000" ]; then
+            echo "::error title=Placeholder ID::The built app carries the all-zeros placeholder from Local.xcconfig.example, not a real App ID."
+            exit 1
+          fi
+          if [ "$BAKED" != "$TELEMETRY_DECK_APP_ID_MACOS" ]; then
+            echo "::error title=Mismatch::The built app's TelemetryDeckAppID does not match the secret."
+            exit 1
+          fi
+          echo "OK: injection verified (${#BAKED} chars, matches the secret)."
+
+      # Same failure class as the App ID injection: xcodegen's literal defaults
+      # "1.0"/"1" shipped in every build before 0.2.0 while project.yml said 0.1.0.
+      # Read the built app so that cannot recur.
+      - name: Verify the version reached the app
+        run: |
+          set -euo pipefail
+          PLIST="ios/DerivedData/Build/Products/Release/FerretScanMac.app/Contents/Info.plist"
+          WANT_V=$(awk -F'"' '/^[[:space:]]*MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)
+          WANT_B=$(awk -F'"' '/^[[:space:]]*CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)
+          GOT_V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+          GOT_B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+          echo "$PLIST: $GOT_V ($GOT_B)"
+          if [ "$GOT_V" != "$WANT_V" ] || [ "$GOT_B" != "$WANT_B" ]; then
+            echo "::error title=Version not injected::The built app carries $GOT_V ($GOT_B) but ios/project.yml says $WANT_V ($WANT_B). The CFBundleShortVersionString/CFBundleVersion properties in project.yml must reference the build settings."
+            exit 1
+          fi
+          echo "OK: the app reports $WANT_V ($WANT_B)."
+
+      # Same manifest as iOS (ios/FerretScan/Shared/PrivacyInfo.xcprivacy, a bundle
+      # resource of every Apple target). macOS does not enforce the required-reason
+      # rules, but the file is the one statement of what the app collects, so a
+      # build that drops it is a build whose privacy report lies by omission.
+      - name: Verify the privacy manifest shipped
+        run: |
+          set -euo pipefail
+          MANIFEST="ios/DerivedData/Build/Products/Release/FerretScanMac.app/Contents/Resources/PrivacyInfo.xcprivacy"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error title=Privacy manifest missing::$MANIFEST is not in the built bundle. ios/FerretScan/Shared/PrivacyInfo.xcprivacy must be a bundle resource of the Mac app."
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :NSPrivacyTracking' "$MANIFEST" | grep -qx false
+          echo "OK: the app ships a privacy manifest (NSPrivacyTracking false)."
+
+      # Every build up to 0.2.0 shipped WITHOUT an icon: the asset catalog had only
+      # the iOS artwork, so actool produced no Assets.car for the Mac target and
+      # the Dock showed the generic blank app (measured on the release artifact).
+      # The mac idiom set now lives beside it (scripts/make-mac-icons.py). Read
+      # the built bundle, so a catalog edit that drops the Mac set fails here, and
+      # check the two Info.plist keys the Mac App Store refuses a submission
+      # without (LSApplicationCategoryType, ITMS-90242) or Finder displays.
+      - name: Verify the icon and bundle metadata reached the app
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          PLIST="$APP/Contents/Info.plist"
+          ICON=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$PLIST" 2>/dev/null || echo "")
+          if [ -z "$ICON" ]; then
+            echo "::error title=No app icon::The built app's Info.plist has no CFBundleIconFile, so actool compiled no Mac icon. ios/FerretScan/Assets.xcassets/AppIcon.appiconset must keep its mac idiom entries."
+            exit 1
+          fi
+          if [ ! -f "$APP/Contents/Resources/$ICON.icns" ] && [ ! -f "$APP/Contents/Resources/$ICON" ]; then
+            echo "::error title=No app icon::Info.plist names icon '$ICON' but Contents/Resources has no such file."
+            exit 1
+          fi
+          echo "icon: $ICON ($(ls "$APP/Contents/Resources" | grep -E '\.icns$' | tr '\n' ' '))"
+          for KEY in LSApplicationCategoryType NSHumanReadableCopyright; do
+            VALUE=$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST" 2>/dev/null || echo "")
+            if [ -z "$VALUE" ]; then
+              echo "::error title=Info.plist key missing::The built app has no $KEY. Set it under the FerretScanMac target's info.properties in ios/project.yml."
+              exit 1
+            fi
+            echo "$KEY = $VALUE"
+          done
+          echo "OK: the app has an icon, a category and a copyright line."
+
+      - name: Remove the local telemetry config
+        if: always()
+        run: rm -f ios/Config/Local.xcconfig
+
+      # The app is ad-hoc signed (above) so that its entitlements are embedded and
+      # macOS enforces the App Sandbox. Before this, the release ran with
+      # CODE_SIGNING_ALLOWED=NO, and the artifact carried no entitlements at all:
+      # it ran unsandboxed with the user's full file access. Verify on the ARTIFACT
+      # that the signature is valid and the sandbox and file-access entitlements
+      # are present, and fail the build if not, so that cannot come back silently.
+      - name: Verify signature and App Sandbox
+        id: sandbox
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          codesign -dv "$APP" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ENT="$RUNNER_TEMP/FerretScanMac.entitlements.plist"
+          codesign -d --entitlements - --xml "$APP" > "$ENT"
+          check() {
+            local got
+            got=$(/usr/libexec/PlistBuddy -c "Print :$1" "$ENT" 2>/dev/null || echo missing)
+            echo "$1 = $got"
+            if [ "$got" != "true" ]; then
+              echo "::error title=Entitlement missing::$1 is '$got' in the built FerretScanMac.app. The release must run sandboxed."
+              return 1
+            fi
+          }
+          check com.apple.security.app-sandbox
+          check com.apple.security.files.user-selected.read-write
+          # Places (issue #78): Downloads is the one folder the App Sandbox lets the app
+          # ask macOS for, read-only. Without this entitlement the Downloads row's Allow
+          # reads nothing and macOS never asks; without the usage description below,
+          # macOS's Files and Folders question would have no words of the app's own.
+          # Both are read from the BUILT app, like the other checks here.
+          check com.apple.security.files.downloads.read-only
+          DOWNLOADS_USAGE=$(/usr/libexec/PlistBuddy -c 'Print :NSDownloadsFolderUsageDescription' \
+                              "$APP/Contents/Info.plist" 2>/dev/null || echo "")
+          if [ -z "$DOWNLOADS_USAGE" ]; then
+            echo "::error title=Usage description missing::The built FerretScanMac.app has no NSDownloadsFolderUsageDescription, so macOS's Downloads question would carry no explanation. Set it under the FerretScanMac target's info.properties in ios/project.yml."
+            exit 1
+          fi
+          echo "NSDownloadsFolderUsageDescription = $DOWNLOADS_USAGE"
+          # The two things notarization will refuse, checked now while the signature
+          # is still ad-hoc so the Developer ID lane inherits a build that passes:
+          # the hardened runtime must be on (the "runtime" code-signing flag), and
+          # get-task-allow must be absent (project.yml sets ENABLE_HARDENED_RUNTIME
+          # and CODE_SIGN_INJECT_BASE_ENTITLEMENTS for Release).
+          # codesign prints the flags mid-line: "CodeDirectory v=... flags=0x10002(adhoc,runtime) ..."
+          if ! codesign -dv "$APP" 2>&1 | grep -E 'flags=0x[0-9a-f]+\([^)]*runtime[^)]*\)' >/dev/null; then
+            echo "::error title=Hardened runtime off::codesign reports no 'runtime' flag on the built FerretScanMac.app. Notarization requires it; ENABLE_HARDENED_RUNTIME must stay YES for Release."
+            exit 1
+          fi
+          if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$ENT" >/dev/null 2>&1; then
+            echo "::error title=get-task-allow present::The Release app carries com.apple.security.get-task-allow, which notarization refuses. CODE_SIGN_INJECT_BASE_ENTITLEMENTS must stay NO for Release."
+            exit 1
+          fi
+          echo "hardened runtime: on; get-task-allow: absent"
+          # The engine is statically linked (project.yml, FerretScanMac dependencies):
+          # nothing may be embedded, and an embedded gomobile stub would fail App
+          # Store validation on its placeholder Info.plist.
+          if [ -e "$APP/Contents/Frameworks/Mobile.framework" ]; then
+            echo "::error title=Stub framework embedded::Contents/Frameworks/Mobile.framework is in the bundle. The engine is linked statically; the xcframework dependency must stay embed: false."
+            exit 1
+          fi
+          if [ -d "$APP/Contents/Frameworks" ]; then
+            echo "embedded frameworks: $(ls "$APP/Contents/Frameworks" | tr '\n' ' ')"
+          else
+            echo "embedded frameworks: none"
+          fi
+          echo "sandbox=yes" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Signature and sandbox"
+            echo
+            echo "Signing: ad-hoc only (no certificate, no team, not notarized). Untrusted."
+            echo "App Sandbox entitlement in the built app: **yes** (verified)"
+            echo "Downloads entitlement (files.downloads.read-only): **yes** (verified)"
+            echo "NSDownloadsFolderUsageDescription in Info.plist: **present** (verified)"
+            echo "Hardened runtime: **on**; get-task-allow: **absent** (verified; what notarization will check)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The hardened runtime is enforced at launch (library validation, no unsigned
+      # executable memory, DYLD environment variables ignored), and the sandbox at
+      # the first file access. The test suites run the Debug configuration, so
+      # without this nothing in CI ever executes the Release app. Launch the binary,
+      # give it ten seconds, and fail if it did not stay up. -noTelemetry is the
+      # app's own switch (Telemetry.configure() returns early on it), so a run with
+      # the App ID injected sends nothing.
+      - name: Launch the Release app (hardened-runtime smoke test)
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          LOG="$RUNNER_TEMP/FerretScanMac-launch.log"
+          "$APP/Contents/MacOS/FerretScanMac" -noTelemetry > "$LOG" 2>&1 &
+          PID=$!
+          sleep 10
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "OK: the Release app is still running after 10 s (hardened runtime + sandbox); stopping it."
+            kill "$PID"
+            wait "$PID" 2>/dev/null || true
+            exit 0
+          fi
+          STATUS=0
+          wait "$PID" || STATUS=$?
+          echo "::error title=Release app died at launch::FerretScanMac exited with status $STATUS within 10 s. The hardened runtime or the sandbox refused something the Debug build gets away with; the launch log follows."
+          cat "$LOG"
+          exit 1
+
+      # Package the bundle OURSELVES with ditto, and upload the zip.
+      #
+      # Uploading the .app directory directly (what this did) produces a download
+      # that often will not launch: the artifact service re-zips the tree and does
+      # not preserve the executable bit or symlinks, so the unpacked bundle has a
+      # non-executable main binary and a mangled Frameworks layout. `ditto -c -k
+      # --keepParent` is the macOS-native archiver and keeps both, along with any
+      # linker signature on the binary. Verified end to end: ditto-zip -> unzip ->
+      # the binary is still -rwxr-xr-x and the app launches.
+      - name: Package the app for download
+        env:
+          SANDBOX: ${{ steps.sandbox.outputs.sandbox }}
+        run: |
+          set -euo pipefail
+          APP="ios/DerivedData/Build/Products/Release/FerretScanMac.app"
+          OUT="dist"
+          mkdir -p "$OUT"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/FerretScanMac.zip"
+          # Ship the Gatekeeper step WITH the download — this build is only ad-hoc
+          # signed and not notarized, so a downloaded copy is quarantined and Gatekeeper
+          # refuses it until the flag is cleared.
+          cat > "$OUT/README.txt" <<'TXT'
+          Ferret Scan for macOS — ad-hoc signed, untrusted test build
+          ===========================================================
+
+          This build is only AD-HOC signed (no certificate, no Developer ID, no
+          team) and NOT notarized. Nothing vouches for who built it. macOS quarantines it after
+          download and refuses to open it ("cannot be opened because the developer
+          cannot be verified", or it may appear damaged). Only run a build whose
+          source and pipeline you trust; verify it against checksums.txt.
+
+          To run it:
+
+            1. Unzip FerretScanMac.zip
+            2. Clear the quarantine flag:
+                 xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+            3. Open it:
+                 open /path/to/FerretScanMac.app
+
+          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
+          testing group: telling people to strip quarantine is the habit that
+          notarization exists to prevent. A notarized build needs a Developer ID
+          certificate, which this pipeline deliberately does not have.
+
+          Scanning happens entirely on your Mac. Files never leave the device.
+          TXT
+          # Verified on this artifact by the previous step.
+          printf '\nApp Sandbox: enforced. This build carries the App Sandbox entitlement\n(verified in CI), so it can only read folders you pick, and your Downloads\nfolder once you allow it when macOS asks.\n' >> "$OUT/README.txt"
+          ls -lh "$OUT"
+          # Heredoc, not printf: the summary is markdown containing backticks, and a
+          # quoted heredoc passes them through verbatim with no shell quoting games.
+          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### Download
+
+          Artifact **FerretScanMac-Release-unsigned** contains `FerretScanMac.zip` and `README.txt`.
+
+          This build is only ad-hoc signed (untrusted) and not notarized, so after unzipping run:
+
+          ```
+          xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
+          ```
+          MD
+
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FerretScanMac-Release-unsigned
+          path: dist
+          retention-days: 14
+          if-no-files-found: error
+
+  # Put the release together: both downloads, one checksum file, the notes.
+  #
+  # Runs on every kind of run, so a manual run or a pull-request rehearsal proves
+  # the hand-off from the build jobs to the release (artifact names, paths, the
+  # sandbox output) without publishing anything. Its token is read-only; only
+  # `publish` below can write.
+  assemble:
+    name: Assemble the release
+    needs: [build-ios, build-macos]
+    # Explicit, because a job with a skipped ancestor (`tests`, on a pull-request
+    # rehearsal) is itself skipped by default.
+    if: ${{ !cancelled() && needs.build-ios.result == 'success' && needs.build-macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the Mac build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FerretScanMac-Release-unsigned
+          path: dist
+
+      - name: Download the iPhone build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FerretScan-Release-unsigned
+          path: dist
+
+      - name: Write the checksums and the notes
+        env:
+          SANDBOX: ${{ needs.build-macos.outputs.sandbox }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          for FILE in FerretScanMac.zip README.txt FerretScan.ipa README-iOS.txt; do
+            if [ ! -s "$FILE" ]; then
+              echo "::error title=Release file missing::$FILE did not arrive from the build jobs."
+              exit 1
+            fi
+          done
+          # One checksum file for both downloads, like ferret-scan ships, so a tester
+          # can verify what they fetched. Read back straight away, so a file that
+          # changed between the two commands cannot ship with a stale sum.
+          shasum -a 256 FerretScanMac.zip FerretScan.ipa > checksums.txt
+          cat checksums.txt
+          shasum -a 256 -c checksums.txt
+
+          # Verified on the artifact by the Mac build job (it fails without it).
+          if [ "$SANDBOX" != "yes" ]; then
+            echo "::error::the Mac build job did not verify the App Sandbox"; exit 1
+          fi
+
+          # The top of the release notes; the publish step appends GitHub's generated
+          # "What's Changed" list. Only the repository name is expanded.
+          {
+            printf 'Ferret Scan for the Mac and the iPhone. Both are unsigned test builds, so read the section for your platform before installing. What changed is written up in the [changelog](https://github.com/%s/blob/main/CHANGELOG.md).\n\n' "$REPO"
+            cat <<'TXT'
+          ## macOS — ad-hoc signed, untrusted test build
+
+          `FerretScanMac.zip` is an **ad-hoc signed, un-notarized** build for
+          internal testing: no certificate, no Developer ID, nothing that vouches
+          for who built it. macOS quarantines a downloaded copy and refuses to open it until
+          the flag is cleared:
+
+          ```
+          unzip FerretScanMac.zip
+          xattr -dr com.apple.quarantine FerretScanMac.app
+          open FerretScanMac.app
+          ```
+
+          Verify the download against `checksums.txt` before running it.
+
+          **Not for distribution outside the testing group.** A build anyone can
+          open without this step needs a Developer ID certificate and notarization,
+          which the pipeline deliberately does not have.
+
+          Scanning happens entirely on the user's Mac. Files never leave the device.
+
+          **App Sandbox:** enforced (verified in CI).
+
+          ## iOS — unsigned IPA for sideloading
+
+          `FerretScan.ipa` is **unsigned** (no certificate, no provisioning profile), so
+          an iPhone refuses it as downloaded. To run it on your own device, sign it with
+          your own Apple ID and install it from a Mac; a sideloading app such as AltStore
+          does that and renews the free 7-day signature every week (Apple allows 3 such
+          apps per device). Developer Mode must be on. Verify the download against
+          `checksums.txt` first.
+
+          **Not for distribution outside the testing group.** A build anyone can install
+          needs the Apple Developer Program (TestFlight or ad-hoc signing), which the
+          pipeline deliberately does not have.
+
+          Scanning happens entirely on the phone. Files never leave the device.
+          TXT
+          } > ../notes.md
+          echo "--- notes.md"
+          cat ../notes.md
+
+      - name: Show what the release would hold
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          {
+            echo "### Release contents"
+            echo
+            echo '```'
+            (cd dist && ls -1)
+            echo '```'
+            echo
+            echo "A release is published only for a tag. This run is for \`${GITHUB_REF}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the assembled release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: |
+            dist
+            notes.md
+          retention-days: 14
+          if-no-files-found: error
+
+  # Publish the release on a tag.
+  #
+  # Separate job on purpose: it is the only one with `contents: write`, so the jobs
+  # that run third-party toolchains and compile the engine keep a read-only token.
+  #
+  # PUBLISHED and "Latest", like the engine's releases; the header says why, and
+  # what has to change before this repository goes public.
+  publish:
+    name: Publish the release (tags only)
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the assembled release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: bundle
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Via env, never interpolated into the script: a tag name is
+          # attacker-controllable by anyone who can push a tag.
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd bundle
+          ls -lh dist
+          FILES=(dist/FerretScanMac.zip dist/FerretScan.ipa dist/checksums.txt dist/README.txt dist/README-iOS.txt)
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # A re-run, or a release someone already made for this tag: refresh its
+            # files and make sure it is published. Its notes are left alone, so text a
+            # person edited on the release page is not overwritten.
+            echo "Release $TAG already exists: refreshing its files."
+            gh release upload "$TAG" --repo "$REPO" --clobber "${FILES[@]}"
+            gh release edit "$TAG" --repo "$REPO" --draft=false
+          else
+            # --verify-tag: the release must never create a tag by itself.
+            # --generate-notes: GitHub appends its "What's Changed" list to notes.md.
+            # gh uploads the files to a draft and publishes it only once they are all
+            # there, so a half-filled release is never visible.
+            gh release create "$TAG" --repo "$REPO" --verify-tag \
+              --title "$TAG" --notes-file notes.md --generate-notes \
+              "${FILES[@]}"
+          fi
+          URL=$(gh release view "$TAG" --repo "$REPO" --json url -q .url)
+          {
+            echo "### Published"
+            echo
+            echo "Release \`$TAG\`: $URL"
+          } >> "$GITHUB_STEP_SUMMARY"

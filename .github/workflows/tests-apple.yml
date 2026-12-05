@@ -274,7 +274,7 @@ jobs:
       # The AI second opinion imports FoundationModels and guards on macOS/iOS 26,
       # so the 26 SDK is required to COMPILE (the tests then skip at runtime when
       # Apple Intelligence is unavailable). No lane pins Xcode — they take the
-      # runner default, and release-ios.yml on main already builds this same code,
+      # runner default, and release-apple.yml on main already builds this same code,
       # so the image has it today. State the requirement anyway: a runner-image
       # rollback would otherwise surface as an unreadable wall of Swift errors
       # instead of one line naming the cause.

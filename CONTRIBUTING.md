@@ -138,23 +138,35 @@ Nothing is signed with a certificate or notarized; every release build is untrus
    `ios/project.yml` changed), get it reviewed and merged. Do **not** edit
    `CHANGELOG.md`: the entries are already in `changelog.d/`, one file per pull
    request, and the tag promotes them.
-3. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs all three release
-   workflows: `release-macos.yml` builds, verifies the App Sandbox, and attaches
-   `FerretScanMac.zip` plus checksums to a **draft, prerelease** GitHub release named
-   after the tag, which a human then decides to publish or not; `release-ios.yml`
-   attaches the unsigned `FerretScan.ipa`, its checksum and `README-iOS.txt` to the
-   same draft (an iPhone installs it only after a tester signs it with their own
-   Apple ID, so it is for the testing group, not the public); `release-android.yml`
-   also fires, so tell the Android maintainer before the first tag of a cycle.
+3. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs
+   `release-apple.yml`: the Apple suites once, then both Release builds side by
+   side (the Mac one verifies the App Sandbox, the iPhone one packages the unsigned
+   `FerretScan.ipa`), then one job that **publishes** a GitHub release named after
+   the tag with `FerretScanMac.zip`, `FerretScan.ipa`, one `checksums.txt` and the
+   two READMEs. Its notes are the platform sections (what "unsigned" means, how to
+   install) followed by GitHub's generated "What's Changed" list, the shape the
+   engine's releases have. `release-android.yml` also fires, so tell the Android
+   maintainer before the first tag of a cycle.
 4. The same tag runs `changelog-promote.yml`, which renders the `changelog.d/`
    fragments into `## [X.Y.Z] - YYYY-MM-DD` below `[Unreleased]` (this project drops
    the `v` in headings), updates the compare links, and deletes the fragments in one
    commit on `main`. Check that commit before announcing the release; if it is
    missing, run the workflow by hand with the tag.
 
-Both Apple release workflows refuse a tag that does not equal `vMARKETING_VERSION`,
-and after building they read the version back out of the app (and the widget) and
-fail if it is not the one in `project.yml`. They also fail if the built bundles lost
+The release is published, not left as a draft, so it shows on the repository's
+front page the way the engine's does. That is acceptable while this repository is
+private, because only people with access to it can download the unsigned builds.
+**Before the repository is made public**, either sign and notarize the builds or go
+back to pre-releases (`--prerelease` in the publish step of `release-apple.yml`,
+whose header has the reasoning).
+
+To rehearse a release without publishing anything, start `release-apple.yml` by hand
+from the Actions tab: it runs everything up to the assembled release and stops. A
+pull request that edits that file gets the same rehearsal automatically.
+
+The release workflow refuses a tag that does not equal `vMARKETING_VERSION`,
+and after building it reads the version back out of each app (and the widget) and
+fails if it is not the one in `project.yml`. It also fails if the built bundles lost
 the privacy manifest, `ios/FerretScan/Shared/PrivacyInfo.xcprivacy`: App Store
 Connect rejects an iOS upload that uses UserDefaults, file timestamps or the
 monotonic clock without one. The file's header comment maps every declared reason

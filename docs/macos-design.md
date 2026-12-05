@@ -660,11 +660,11 @@ FEATURES.md gains a macOS column. The parity ledger needs an explicit owner
 >    signing-team decision), and
 > 2. the **notarization pipeline** (Developer ID certificate in secrets; the
 >    macOS release lane builds Release and verifies App-ID injection but
->    deliberately stops short of signing — see release-macos.yml's header).
+>    deliberately stops short of signing — see release-apple.yml's header).
 >
 > **DONE since this was written:** the **telemetry-enabled release lane**
 > (`network.client` in a Release-only entitlements file + App-ID injection +
-> `.github/workflows/release-macos.yml`, with separate iOS/macOS App IDs), and the
+> `.github/workflows/release-apple.yml`, with separate iOS/macOS App IDs), and the
 > **macOS XCUITest** suite (`macos/FerretScanMacUITests` plus
 > `ios/FerretScanUITestsShared`, a parity suite compiled into BOTH UI-test targets
 > so a cross-platform rule is asserted against both apps from one definition).

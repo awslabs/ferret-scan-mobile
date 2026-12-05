@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Android release build — the one place TELEMETRY_DECK_APP_ID_ANDROID is injected.
-# The counterpart of release-ios.yml, and the reason
+# The counterpart of release-apple.yml, and the reason
 # .github/actions/setup-android-build was factored out of the CodeQL workflow.
 #
 # WHY THIS EXISTS
@@ -43,7 +43,7 @@
 #   -P on the command line   the value lands in the process argv, readable by
 #                            anything else on the runner and echoed by any tooling
 #                            that logs its own invocation. This is the shape
-#                            release-ios.yml deliberately moved AWAY from (40557f5).
+#                            release-apple.yml deliberately moved AWAY from (40557f5).
 #   android/telemetry.properties
 #                            works, and is the documented local mechanism, but writes
 #                            the ID to disk and then needs an always()-guarded cleanup
@@ -70,7 +70,7 @@
 # in when there is a Play account to sign against.
 #
 # ONE OBSERVATION ON THE TRIGGER: a `v*` tag builds BOTH platforms, since
-# release-ios.yml watches the same pattern — but the two apps version independently
+# release-apple.yml watches the same pattern — but the two apps version independently
 # (build.gradle.kts says so explicitly). That is harmless, and arguably useful as
 # release-breakage cover. If the cadences ever need to diverge, platform-prefixed tags
 # would be the change, and that is a repo-wide convention decision rather than an
