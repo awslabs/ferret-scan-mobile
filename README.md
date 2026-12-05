@@ -152,7 +152,7 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 | `macos/` | native macOS SwiftUI app (`FerretScanMac/`, plus unit and UI tests); its Xcode project is generated from `ios/project.yml` |
 | `android/` | Jetpack Compose app |
 | `Makefile.ios`, `Makefile.macos`, `Makefile.android` | build pipelines |
-| `.github/` | CI: `tests-apple.yml` (unit + UI suites for iOS and macOS), `release-ios.yml` / `release-macos.yml` (tag-triggered release builds that verify the built apps), CodeQL, the Android equivalents, and the pinned-toolchain actions |
+| `.github/` | CI: `tests-apple.yml` (unit + UI suites for iOS and macOS), `release-apple.yml` (the tag-triggered release: the suites once, both apps built and verified, the release published), CodeQL, the Android equivalents, and the pinned-toolchain actions |
 | `go.mod` / `go.sum` | the pinned engine version every build resolves to (`go mod verify` checks it) |
 | `THIRD-PARTY` | attribution + license texts for the Go modules linked into the binding |
 
@@ -312,17 +312,21 @@ app's entitlements and enforces the App Sandbox; CI fails a release build that
 lacks them. Under the sandbox the Mac app reads only the folders you allow in the
 open panel, plus your Downloads folder once you say yes to macOS's question (turn
 that off in System Settings > Privacy & Security > Files and Folders). macOS
-Gatekeeper will still block the app on first launch. Run only
-builds you made yourself from source you have read, and do not run a build
-someone else hands you.
+Gatekeeper will still block the app on first launch. Run only a
+build you made yourself from source you have read, or one you downloaded from this
+repository's [Releases](https://github.com/awslabs/ferret-scan-mobile/releases) page
+and checked against its `checksums.txt`. Do not run a build that reaches you any
+other way.
 
 Releases are `vX.Y.Z` tags; the version is `MARKETING_VERSION` in
 [`ios/project.yml`](ios/project.yml), shared by iOS and macOS, and the release
-workflows refuse a tag that disagrees with it. A tag produces a **draft, prerelease**
-GitHub release with the macOS zip, the unsigned iOS IPA and their checksums, for a
-human to publish or not. The IPA installs on an iPhone only after you sign it with
-your own Apple ID (a free Personal Team and Developer Mode are enough; the signature
-lasts 7 days). See
+workflow refuses a tag that disagrees with it. A tag publishes a GitHub release with
+the macOS zip, the unsigned iOS IPA and their checksums, and its notes open with what
+"unsigned" means on each platform. The IPA installs on an iPhone only after you sign
+it with your own Apple ID (a free Personal Team and Developer Mode are enough; the
+signature lasts 7 days). These are test builds for people with access to this
+repository: before it is made public, the builds have to be signed and notarized or
+the releases published as pre-releases again. See
 [`CONTRIBUTING.md`](CONTRIBUTING.md#cutting-a-release-ios-and-macos).
 
 ## Status
@@ -396,7 +400,7 @@ lasts 7 days). See
 - **Release lane checks the built app**, not the project: version, privacy manifest,
   icon and category, the sandbox and Downloads entitlements, hardened runtime without
   `get-task-allow`, and a ten-second launch of the Release binary
-  ([`release-macos.yml`](.github/workflows/release-macos.yml)). Signing and
+  ([`release-apple.yml`](.github/workflows/release-apple.yml)). Signing and
   notarization are the open items; see [Unsigned, untrusted builds](#unsigned-untrusted-builds).
 
 ## Contributing

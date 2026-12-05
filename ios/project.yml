@@ -32,7 +32,7 @@ settings:
   base:
     # The Apple version line. iOS and macOS share it (one project, one About row
     # each reading the same value), and a `vX.Y.Z` tag names exactly this value:
-    # release-ios.yml and release-macos.yml refuse a tag that disagrees with it.
+    # release-apple.yml refuses a tag that disagrees with it.
     # Bump both for every tagged release, before tagging (CONTRIBUTING.md,
     # "Cutting a release"); the tag itself writes the CHANGELOG heading from
     # changelog.d/. Pre-1.0 SemVer: features bump the middle number, fixes the
@@ -107,7 +107,7 @@ targets:
         # from these properties by xcodegen, so plist preprocessing (#ifdef) is not
         # expressible, and INFOPLIST_KEY_* build settings are ignored because
         # GENERATE_INFOPLIST_FILE is NO — measured, not assumed: setting them
-        # Debug-only removed the keys from the Debug build too. So release-ios.yml
+        # Debug-only removed the keys from the Debug build too. So release-apple.yml
         # strips them after xcodegen and FAILS if the built app still has them,
         # mirroring how that lane already enforces the TelemetryDeckAppID property.
         # Residual: a local `xcodebuild -configuration Release` keeps them. That is
@@ -299,7 +299,7 @@ targets:
         # app reads ~/Downloads under com.apple.security.files.downloads.read-only
         # (Places, issue #78; see FerretScanMac.entitlements). Keep it identical in the
         # committed macos/FerretScanMac/Info.plist, which xcodegen regenerates from
-        # these properties; release-macos.yml fails a build that lacks it.
+        # these properties; release-apple.yml fails a build that lacks it.
         NSDownloadsFolderUsageDescription: "Ferret Scan reads the files in your Downloads folder, on this Mac only, to look for sensitive data such as account numbers and IDs. Nothing is uploaded."
         # macOS is its OWN TelemetryDeck app (separate App ID from iOS), so it
         # reads a DISTINCT build var. Dormant-by-default (empty unless injected).
@@ -328,7 +328,7 @@ targets:
           # it signs). The 0.2.0 release artifact had get-task-allow and no
           # runtime flag, so a Developer ID lane would have failed at its first
           # submission. Release gets the shipping shape now, while the signature is
-          # still ad-hoc, so release-macos.yml can verify both on every build.
+          # still ad-hoc, so release-apple.yml can verify both on every build.
           # Debug keeps the defaults: the test bundles are injected into the Debug
           # app, and that is where a debugger must still attach.
           ENABLE_HARDENED_RUNTIME: "YES"

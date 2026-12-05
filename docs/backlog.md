@@ -110,7 +110,7 @@ Each of these was reproduced with a test, not inferred. Ordered by user impact.
   residual from #27. `UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace` live in
   `ios/project.yml` because `scripts/seed-sim-testdata.sh` seeds its corpus into
   `Documents/FerretTestFiles` and the documented manual test path browses to it. They are
-  stripped and then VERIFIED absent by `release-ios.yml`, so nothing distributed carries
+  stripped and then VERIFIED absent by `release-apple.yml`, so nothing distributed carries
   them — but a developer running `xcodebuild -configuration Release` locally gets a build
   that does.
   Not fixable in `project.yml`, measured rather than assumed: the Info.plist is GENERATED

@@ -4,7 +4,7 @@
 # A `v*` tag promotes the changelog.d/ fragments into a dated section of
 # CHANGELOG.md, below [Unreleased], updates the compare links, and deletes the
 # fragments in one commit on main. The tagged commit itself is not changed; the
-# release builds (release-ios.yml, release-macos.yml, release-android.yml) run on
+# release builds (release-apple.yml, release-android.yml) run on
 # the tag exactly as before, and the release notes on GitHub come from the tag.
 #
 # Runs on main rather than the tag because the promotion is a new commit. The

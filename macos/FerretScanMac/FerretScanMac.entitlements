@@ -29,7 +29,7 @@
 	     Downloads as access lost instead of scanning around it. Desktop and
 	     Documents have no such entitlement under the sandbox and stay
 	     panel-granted. Same line in FerretScanMac.Release.entitlements;
-	     release-macos.yml fails a build without it. -->
+	     release-apple.yml fails a build without it. -->
 	<key>com.apple.security.files.downloads.read-only</key>
 	<true/>
 	<!-- This is the DEBUG/default set: com.apple.security.network.client is
