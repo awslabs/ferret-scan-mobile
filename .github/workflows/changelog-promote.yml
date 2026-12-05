@@ -32,12 +32,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      # This checkout KEEPS the token on purpose, where the Apple lanes and the
+      # changelog check set persist-credentials: false. The last step pushes the
+      # promotion commit to main with a plain `git push`. Without the credential
+      # that checkout leaves in the git config, that push has nothing to
+      # authenticate with, so all five attempts would fail and the promotion would
+      # never land. (Found by reading, before the first tag ran this job.)
+      #
+      # The exposure is this job alone: it holds the only `contents: write` grant
+      # in this workflow, runs this repo's own tool (standard library only) after
+      # the pinned setup-go, and uploads no artifact. The engine's promote
+      # workflow is arranged the same way.
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
