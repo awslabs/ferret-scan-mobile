@@ -19,6 +19,9 @@ struct ContentView: View {
     @State private var showingDashboard = false
     @State private var showingPhotoScan = false
     @State private var showingSettings = false
+    /// The scan settings as they were when Settings opened, so closing it can tell a
+    /// change from a look (SettingsRefresh).
+    @State private var optionsWhenSettingsOpened: ScanOptions?
     /// The places screen, opened from the Places card's Manage places in the launcher.
     @State private var deltaBanner: String?
     @State private var exportItems: [Any]?
@@ -111,18 +114,25 @@ struct ContentView: View {
             .sheet(isPresented: $showingPhotoScan) {
                 PhotoScanView(settings: settings, insightsStore: insightsStore, resultsVM: vm)
             }
+            .onChange(of: showingSettings) { showing in
+                if showing { optionsWhenSettingsOpened = settings.scanOptions }
+            }
             .sheet(isPresented: $showingSettings, onDismiss: {
                 // A detector/scan-option change should refresh the current scan so
                 // results reflect the new settings — a SILENT refresh (no dashboard
-                // pop), matching Home's Settings sheet.
-                if vm.hasScanned {
-                    vm.applySettings(recursive: settings.recursive,
-                                     includeHidden: settings.includeHidden,
-                                     checks: settings.enabledChecks,
-                                     sensitivity: settings.sensitivity,
-                                     allDetectorsDisabled: settings.allDetectorsDisabled)
-                    vm.scanContents()
-                }
+                // pop), matching Home's Settings sheet. Only a CHANGE: this used to
+                // scan every file again each time Settings closed, even after a look
+                // that changed nothing (SettingsRefresh).
+                let before = optionsWhenSettingsOpened
+                optionsWhenSettingsOpened = nil
+                guard SettingsRefresh.shouldRescan(hasResults: vm.hasScanned, before: before,
+                                                   after: settings.scanOptions) else { return }
+                vm.applySettings(recursive: settings.recursive,
+                                 includeHidden: settings.includeHidden,
+                                 checks: settings.enabledChecks,
+                                 sensitivity: settings.sensitivity,
+                                 allDetectorsDisabled: settings.allDetectorsDisabled)
+                vm.scanContents()
             }) {
                 SettingsView(settings: settings, currentFolders: vm.folders)
             }

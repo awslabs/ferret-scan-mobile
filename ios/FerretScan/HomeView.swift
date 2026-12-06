@@ -13,6 +13,9 @@ struct HomeView: View {
     @Binding var scanIntent: ScanIntent?
 
     @State private var showingSettings = false
+    /// The scan settings as they were when Settings opened, so closing it can tell a
+    /// change from a look (SettingsRefresh).
+    @State private var optionsWhenSettingsOpened: ScanOptions?
     #if os(iOS)
     /// The one-button device scan. iOS only: it depends on whole-library photo access
     /// and on persisted folder grants, neither of which is how the Mac shell works
@@ -104,18 +107,10 @@ struct HomeView: View {
                         .accessibilityLabel("Settings")
                 }
             }
-            .sheet(isPresented: $showingSettings, onDismiss: {
-                // A detector/scan-option change should refresh the current scan so
-                // results reflect the new settings (mirrors the Scan tab behavior).
-                if vm.hasScanned {
-                    vm.applySettings(recursive: settings.recursive,
-                                     includeHidden: settings.includeHidden,
-                                     checks: settings.enabledChecks,
-                                     sensitivity: settings.sensitivity,
-                                     allDetectorsDisabled: settings.allDetectorsDisabled)
-                    vm.scan(thenScanContents: true)
-                }
-            }) {
+            .onChange(of: showingSettings) { showing in
+                if showing { optionsWhenSettingsOpened = settings.scanOptions }
+            }
+            .sheet(isPresented: $showingSettings, onDismiss: { settingsClosed() }) {
                 SettingsView(settings: settings, currentFolders: vm.folders)
             }
             // NOTE: Home no longer presents a photo scan. Its only trigger was the launch
@@ -123,6 +118,34 @@ struct HomeView: View {
             // iOS Home — so the state, the sheet and the PhotoScanView it built were all
             // dead. The Scan tab owns "Scan Photos"; on macOS it is a sidebar section.
         }
+    }
+
+    /// What closing Settings does to the results on screen.
+    ///
+    /// It used to list and scan every folder again each time, changed or not, with no
+    /// progress row: the "N clean" count under Review climbed by itself (found on a real
+    /// iPhone). Now a look changes nothing, and only a changed scan setting refreshes a
+    /// folder scan's results (the Scan tab does the same).
+    ///
+    /// The device scan is left alone, running or finished. This refresh reads the
+    /// folders and not the photos, so it would leave one result at two report levels,
+    /// and it replaces the listing the photo rows were merged into. A device scan's
+    /// results are replaced only by a device scan: the card says the settings changed
+    /// and Scan again is one tap below (`settingsChangedLine`).
+    private func settingsClosed() {
+        let before = optionsWhenSettingsOpened
+        optionsWhenSettingsOpened = nil
+        #if os(iOS)
+        guard deviceScan.phase == .idle else { return }
+        #endif
+        guard SettingsRefresh.shouldRescan(hasResults: vm.hasScanned, before: before,
+                                           after: settings.scanOptions) else { return }
+        vm.applySettings(recursive: settings.recursive,
+                         includeHidden: settings.includeHidden,
+                         checks: settings.enabledChecks,
+                         sensitivity: settings.sensitivity,
+                         allDetectorsDisabled: settings.allDetectorsDisabled)
+        vm.scan(thenScanContents: true)
     }
 
     /// Empty-state prompt. Points at the primary action on each platform, and says
@@ -357,6 +380,7 @@ struct HomeView: View {
                 .accessibilityIdentifier("PhotoScanCaveat")
             }
             photoLocationLine
+            settingsChangedLine
 
             HStack(spacing: 18) {
                 Button("Scan again") { startDeviceScan() }
@@ -423,6 +447,26 @@ struct HomeView: View {
             .sheet(isPresented: $showingPhotoLocations) {
                 PhotoLocationsSheet(labels: outcome.locationLabels)
             }
+        }
+    }
+
+    /// Says the results are older than the settings, right above Scan again.
+    ///
+    /// Shown while the settings differ from the ones this scan ran with: a detector
+    /// switched, the report level, hidden files, subfolders, or how many photos. The
+    /// results stay as they are until the user scans again (`settingsClosed`). Changing
+    /// the setting back removes the line.
+    ///
+    /// Amber, like the other lines about what these results cannot vouch for.
+    @ViewBuilder
+    private var settingsChangedLine: some View {
+        if SettingsRefresh.changedSinceScan(scannedWith: deviceScan.scannedWith,
+                                            now: settings.deviceScanOptions) {
+            Text(SettingsChangeText.homeLine)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("SettingsChangedSinceScan")
         }
     }
 

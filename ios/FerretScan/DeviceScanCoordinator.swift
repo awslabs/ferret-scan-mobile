@@ -161,6 +161,14 @@ final class DeviceScanCoordinator: ObservableObject {
         }
     }
 
+    /// The settings the scan on screen ran with, or nil before the first one finished.
+    ///
+    /// Home compares them with the settings as they are now. When they differ, the
+    /// results are not what a scan would report today, and Home says so and leaves the
+    /// tap to the user (SettingsRefresh). Read when the scan starts, so a setting changed
+    /// while it runs counts as changed afterwards.
+    @Published private(set) var scannedWith: DeviceScanOptions?
+
     /// Set when a scan could not run, in the user's terms. Never a raw engine string.
     @Published var blockedMessage: String?
 
@@ -252,6 +260,9 @@ final class DeviceScanCoordinator: ObservableObject {
             blockedMessage = "All detectors are disabled. Enable at least one in Settings to scan."
             return
         }
+
+        // What this scan runs with, kept for Home once it has finished (`scannedWith`).
+        let options = settings.deviceScanOptions
 
         // Captured BEFORE any scanning, because that is the only window the guard can
         // protect: ScanCompletion refuses to record when the generation moved, i.e. when the
@@ -432,6 +443,7 @@ final class DeviceScanCoordinator: ObservableObject {
                     ? "Nothing to scan yet. Add a folder or allow Photos access."
                     : "Nothing was scanned. Allow your places again to include them."
             }
+            scannedWith = options
             phase = .finished
             return
         }
@@ -453,6 +465,7 @@ final class DeviceScanCoordinator: ObservableObject {
             // conclude is that the device came back clean.
             blockedMessage = "Scan stopped. Showing what was found before you stopped it."
         }
+        scannedWith = options
         phase = .finished
     }
 }
