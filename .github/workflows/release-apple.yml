@@ -27,23 +27,28 @@
 # a change to this file is exercised before it is merged: a workflow can be started
 # by hand only once it exists on the default branch.
 #
-# PUBLISHED AS A PRE-RELEASE
+# PUBLISHED AS A NORMAL RELEASE (maintainers' decision, 2026-12-06)
 #
-# The release is published, not left as a draft, and it is marked as a pre-release.
-# This repository is PUBLIC, so anyone can download what is published here, and both
-# builds are unsigned test builds (the notes say so before anything else). A public
-# "Latest" release of an unsigned Mac app teaches every downloader to clear the
-# quarantine flag, which is the habit notarization exists to prevent.
+# The release is published, not left as a draft, and it is a normal release: the
+# repository's Releases box shows it as the latest, the way the ferret-scan engine's
+# releases are shown. This repository is PUBLIC, so anyone can download it, and both
+# builds are unsigned. The notes say so before anything else, and say how to install
+# each one.
 #
-#   To publish normal releases, sign and notarize the builds first (a Developer ID
-#   certificate for the Mac, the Apple Developer Program for the iPhone), then drop
-#   `--prerelease` from the publish step.
+#   What "unsigned" costs the person installing: macOS blocks the Mac app until they
+#   allow it, and the IPA installs only after they sign it with their own Apple ID.
+#   Signing and notarizing the builds (a Developer ID certificate for the Mac, the
+#   Apple Developer Program for the iPhone) removes both steps. The publish step
+#   does not change when that happens.
 #
-# History, because this file once said otherwise: up to 0.3.0 the release was a
+# History, because this section has said three things: up to 0.3.0 the release was a
 # draft pre-release for a person to publish. On 2026-12-05 it became a normal
 # published release, on the stated ground that the repository was private. It was
-# not: it has been public since it was created on 2026-08-08, so v0.3.0 went out as
-# a public "Latest" release. From 0.4.0 on a tag publishes a pre-release.
+# not (it has been public since it was created on 2026-08-08), so v0.3.0 went out as
+# a public "Latest" release. The publish step then used `--prerelease` for one tag:
+# v0.4.0 was created as a pre-release and changed to a normal release by hand the
+# same day, when the maintainers decided, with the repository public and the builds
+# unsigned, that releases are normal releases.
 #
 # TELEMETRY: THE ONE PLACE THE APP IDS ARE INJECTED
 #
@@ -135,8 +140,11 @@
 # the quarantine flag is removed:
 #     xattr -dr com.apple.quarantine /path/to/FerretScanMac.app
 #     open /path/to/FerretScanMac.app
-# Do NOT hand this build to anyone outside the testing group: asking a user to
-# strip quarantine is exactly the habit notarization exists to prevent.
+# Asking a user to strip quarantine is exactly the habit notarization exists to
+# prevent, so the README shipped with the build says to do it only for a copy they
+# have checked against checksums.txt, and that a notarized build is what this needs.
+# (Until releases became normal public releases, that README said the build was for
+# internal testing only and must not be passed on. A public release cannot say that.)
 
 name: Apple Release Build
 
@@ -529,10 +537,9 @@ jobs:
 
           Verify the download against checksums.txt before installing it.
 
-          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
-          testing group. A build anyone can install needs the Apple Developer Program
-          (TestFlight or ad-hoc signing), which this pipeline deliberately does not
-          have.
+          THIS IS A TEST BUILD. It runs only on a phone you sign it for yourself. A
+          build anyone can install needs the Apple Developer Program (TestFlight or
+          ad-hoc signing), which this pipeline does not have yet.
 
           Scanning happens entirely on the phone. Files never leave the device.
           TXT
@@ -923,10 +930,10 @@ jobs:
             3. Open it:
                  open /path/to/FerretScanMac.app
 
-          FOR INTERNAL TESTING ONLY. Do not pass this build to anyone outside the
-          testing group: telling people to strip quarantine is the habit that
-          notarization exists to prevent. A notarized build needs a Developer ID
-          certificate, which this pipeline deliberately does not have.
+          THIS IS A TEST BUILD. Clear the quarantine flag only for a copy you have
+          checked against checksums.txt, and do not make a habit of it: that flag is
+          what notarization exists to make unnecessary. A notarized build needs a
+          Developer ID certificate, which this pipeline does not have yet.
 
           Scanning happens entirely on your Mac. Files never leave the device.
           TXT
@@ -1014,10 +1021,10 @@ jobs:
             cat <<'TXT'
           ## macOS — ad-hoc signed, untrusted test build
 
-          `FerretScanMac.zip` is an **ad-hoc signed, un-notarized** build for
-          internal testing: no certificate, no Developer ID, nothing that vouches
-          for who built it. macOS quarantines a downloaded copy and refuses to open it until
-          the flag is cleared:
+          `FerretScanMac.zip` is an **ad-hoc signed, un-notarized** test build: no
+          certificate, no Developer ID, nothing that vouches for who built it. macOS
+          quarantines a downloaded copy and refuses to open it until the flag is
+          cleared:
 
           ```
           unzip FerretScanMac.zip
@@ -1025,11 +1032,11 @@ jobs:
           open FerretScanMac.app
           ```
 
-          Verify the download against `checksums.txt` before running it.
+          Verify the download against `checksums.txt` before running it, and clear
+          the flag only for a copy you have verified.
 
-          **Not for distribution outside the testing group.** A build anyone can
-          open without this step needs a Developer ID certificate and notarization,
-          which the pipeline deliberately does not have.
+          A build anyone can open without this step needs a Developer ID certificate
+          and notarization, which the pipeline does not have yet.
 
           Scanning happens entirely on the user's Mac. Files never leave the device.
 
@@ -1044,9 +1051,8 @@ jobs:
           apps per device). Developer Mode must be on. Verify the download against
           `checksums.txt` first.
 
-          **Not for distribution outside the testing group.** A build anyone can install
-          needs the Apple Developer Program (TestFlight or ad-hoc signing), which the
-          pipeline deliberately does not have.
+          A build anyone can install needs the Apple Developer Program (TestFlight or
+          ad-hoc signing), which the pipeline does not have yet.
 
           Scanning happens entirely on the phone. Files never leave the device.
           TXT
@@ -1083,8 +1089,8 @@ jobs:
   # Separate job on purpose: it is the only one with `contents: write`, so the jobs
   # that run third-party toolchains and compile the engine keep a read-only token.
   #
-  # PUBLISHED as a PRE-RELEASE: the repository is public and the builds are unsigned.
-  # The header says why, and what has to happen before `--prerelease` is dropped.
+  # PUBLISHED as a normal release, shown as the latest; the header has the decision
+  # and its history.
   publish:
     name: Publish the release (tags only)
     needs: assemble
@@ -1123,12 +1129,11 @@ jobs:
           else
             # --verify-tag: the release must never create a tag by itself.
             # --generate-notes: GitHub appends its "What's Changed" list to notes.md.
-            # --prerelease: unsigned builds on a public repository are not offered as
-            # the latest release (see the header). GitHub never marks a pre-release
-            # "Latest".
+            # No --prerelease: a normal release, which GitHub shows as the latest
+            # (see the header).
             # gh uploads the files to a draft and publishes it only once they are all
             # there, so a half-filled release is never visible.
-            gh release create "$TAG" --repo "$REPO" --verify-tag --prerelease \
+            gh release create "$TAG" --repo "$REPO" --verify-tag \
               --title "$TAG" --notes-file notes.md --generate-notes \
               "${FILES[@]}"
           fi
