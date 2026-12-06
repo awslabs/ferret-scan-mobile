@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/awslabs/ferret-scan/v2/pkg/scan"
 )
@@ -99,16 +100,58 @@ var (
 	maxFindErrors       = 1000
 )
 
+// FindProgressListener receives running counts while FindDocumentsWithProgress walks.
+//
+// The walk returns nothing until it has seen every file, and on a large folder that
+// is a long silence: a full iCloud Drive is thousands of files, and deciding whether
+// one is scannable can make the provider download it first. The app implements this
+// to show a count that moves, so a slow walk does not look like a hung one.
+//
+// gomobile binds an interface whose methods take only bindable types; the app passes
+// its own object and Go calls it. It is the one export here that is not string in,
+// string out, because a count that has to arrive DURING the call cannot ride in the
+// call's return value.
+type FindProgressListener interface {
+	// OnFindProgress reports how many regular files the walk has looked at so far and
+	// how many of those are scannable. The total is not known until the walk ends, so
+	// these are counts, never a fraction.
+	//
+	// Called on the walking goroutine, never concurrently, at most about ten times a
+	// second, and once more when the walk ends with the final counts (the response's
+	// totalFiles, and totalFiles minus skipped). The app must return quickly: the walk
+	// waits for it.
+	OnFindProgress(filesSeen int, documents int)
+}
+
+// findProgressInterval is the least time between two OnFindProgress calls, so a walk
+// over tens of thousands of files crosses the bind boundary a few times a second
+// instead of once per file. A variable so tests can report every file.
+var findProgressInterval = 100 * time.Millisecond
+
 // FindDocuments walks the directory in the request and returns, as a JSON
 // string, every file ferret-scan is able to scan. It never panics across the
 // bind boundary: any unexpected failure is captured and returned in the
 // response's "error" field.
 //
-// gomobile-exported: string in, string out. `out` is a named return so the
+// gomobile-exported: string in, string out.
+func FindDocuments(reqJSON string) string {
+	return findDocuments(reqJSON, nil)
+}
+
+// FindDocumentsWithProgress is FindDocuments that also reports running counts to
+// listener while it walks; see FindProgressListener. The response is the same one
+// FindDocuments returns for the same request, and a nil listener is allowed.
+//
+// gomobile-exported.
+func FindDocumentsWithProgress(reqJSON string, listener FindProgressListener) string {
+	return findDocuments(reqJSON, listener)
+}
+
+// findDocuments is the walk behind both exports. `out` is a named return so the
 // deferred recover can replace it — mutating the local resp alone would not
 // affect an unnamed return that was never assigned, so a recovered panic would
-// otherwise cross the boundary as "".
-func FindDocuments(reqJSON string) (out string) {
+// otherwise cross the boundary as "". A panic in the listener is recovered here too.
+func findDocuments(reqJSON string, listener FindProgressListener) (out string) {
 	resp := findResponse{Documents: []document{}, SkippedFiles: []skippedFile{}, Errors: []string{}}
 
 	defer func() {
@@ -148,7 +191,25 @@ func FindDocuments(reqJSON string) (out string) {
 	// actually process. It wraps the same router call with preprocessors enabled,
 	// so binary docs (PDF/DOCX/XLSX/images...) count.
 	var omittedDocs, omittedSkipped, omittedErrors int
+
+	// Running counts for the listener. Both come from the exact counters, not from the
+	// lists, so they keep counting past a list cap and end on the response's own totals.
+	var lastReport time.Time
+	reportProgress := func(final bool) {
+		if listener == nil {
+			return
+		}
+		now := time.Now()
+		if !final && now.Sub(lastReport) < findProgressInterval {
+			return
+		}
+		lastReport = now
+		listener.OnFindProgress(resp.TotalFiles, resp.TotalFiles-resp.Skipped)
+	}
+
 	consider := func(path string, fi os.FileInfo) {
+		// After the file is counted, on every way out of this function.
+		defer reportProgress(false)
 		resp.TotalFiles++
 		if ok, reason := scan.CanProcessFile(path); ok {
 			if len(resp.Documents) >= maxFindDocuments {
@@ -194,6 +255,7 @@ func FindDocuments(reqJSON string) (out string) {
 	// Single-file root: report just that file.
 	if !info.IsDir() {
 		consider(root, info)
+		reportProgress(true)
 		return marshal(resp)
 	}
 
@@ -235,6 +297,7 @@ func FindDocuments(reqJSON string) (out string) {
 		resp.Error = fmt.Sprintf("walk failed: %v", walkErr)
 	}
 
+	reportProgress(true)
 	markTruncated()
 	return marshal(resp)
 }

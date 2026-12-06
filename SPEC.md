@@ -44,7 +44,7 @@ The detection logic is **never reimplemented per platform.** Each app only:
 
 | Path | What | Notes |
 |---|---|---|
-| `mobile-shared/` | gomobile facade: `finder.go`, `scan.go` (+ tests) | Exports `FindDocuments`, `ScanDocuments`, `CheckNames`. String-JSON in/out. Byte-identical consumption on both apps. The **only** Go committed here. |
+| `mobile-shared/` | gomobile facade: `finder.go`, `scan.go` (+ tests) | Exports `FindDocuments`, `FindDocumentsWithProgress`, `ScanDocuments`, `CheckNames`. String-JSON in/out (plus one progress listener, §1). Byte-identical consumption on both apps. The **only** Go committed here. |
 | `scripts/bind.sh` | Pins the x/mobile bind package, then runs `gomobile bind` on this module's `./mobile-shared` (`ios`, `android` or `macos`) | The engine is an ordinary versioned dependency in `go.mod`/`go.sum`; nothing from upstream is committed or copied. See §8. |
 | `scripts/check-third-party.sh` | Fails when `THIRD-PARTY` disagrees with the Go modules `./mobile-shared` links (missing, extra, or a different version than `go.mod` resolves) | Run by the Go job in `tests-apple.yml`. The engine pin itself is checked by `go mod verify` (the Makefiles' `verify` target). See §8. |
 | `ios/` | SwiftUI app | `FerretScan/*.swift`, `project.yml` (xcodegen), tests. |
@@ -76,14 +76,30 @@ the same locked module, so `go mod verify` covers the code generator.
 
 ## 1. The Go facade (`mobile-shared/`) — the contract both apps depend on
 
-All three functions take a JSON string and return a JSON string. This is the
+The functions take a JSON string and return a JSON string. This is the
 only shape gomobile reliably exports (no structs/`context.Context` in signatures).
+The one exception is the progress listener below: a count that has to arrive
+while a call is still running cannot ride in that call's return value.
 
 ### `FindDocuments(reqJSON) -> respJSON`
 Walk a directory; return the files ferret-scan can scan, plus the ones it skips.
 - **req**: `{ "root": "<abs path>", "recursive": bool, "includeHidden": bool }`
 - **resp**: `{ "root", "documents": [{path,name,ext,size,sizeHuman}], "skippedFiles": [{path,name,ext,size,sizeHuman,reason}], "totalFiles": int, "skipped": int, "errors": [str], "error": str }`
 - "Scannable" is decided by the engine's own `router.CanProcessFile` gate — never a hardcoded extension list.
+
+### `FindDocumentsWithProgress(reqJSON, listener) -> respJSON`
+`FindDocuments` that also reports running counts while it walks, so the app can show a
+number that moves during a long listing (a large iCloud Drive, a slow provider). Same
+request, same response; a nil `listener` is allowed.
+- **listener**: the app's object implementing `FindProgressListener`, one method:
+  `OnFindProgress(filesSeen int, documents int)`. `filesSeen` is every regular file
+  looked at so far and `documents` how many of those are scannable. The total is not
+  known until the walk ends, so these are counts, never a fraction.
+- Called on the walking goroutine, never concurrently, at most about ten times a
+  second, and once more when the walk ends with the final counts (`totalFiles`, and
+  `totalFiles - skipped`). The walk waits for the app to return.
+- iOS and macOS use it (`DocumentFinder.find(onProgress:)`); Android can adopt it or
+  keep calling `FindDocuments`, which is unchanged.
 
 ### `ScanDocuments(reqJSON) -> respJSON`
 Detect sensitive data in each path.
@@ -132,10 +148,11 @@ these at parity.
 - List every scannable file in the chosen folder (name, type icon, size).
 - Show **"N files seen · M skipped"**; the skipped count opens the Skipped view.
 - Options (from Settings): **include subfolders**, **include hidden files**.
+- **While the listing runs, show a count that moves** (iOS, macOS): under "Finding documents in <place>…", **"N files seen so far"**, plus **"· M to scan"** when fewer can be scanned. The total is not known until the walk ends, so this step has no bar and no percentage. A large iCloud Drive is listed for minutes (a file not on the device can be downloaded to decide whether it is scannable), and a bare spinner read as a hung app on a real device. The counts are the engine's own (`FindDocumentsWithProgress`, §1); wording in `ScanProgress.swift`. Android still shows the spinner alone.
 
 ### 2.3 Scan for sensitive data
 - A prominent **"Scan N files for sensitive data"** action runs `ScanDocuments`.
-- Per-file progress while scanning.
+- Per-file progress while scanning: a bar with **"N of M files · P%"** (iOS, macOS; the percentage is rounded down, so 100% means finished). Home's **Scan My Device** shows the same two steps for its folder places ("Finding documents in iCloud Drive…", then "Scanning iCloud Drive" with the bar), before the photo step's "Scanning photos — N of M". Android shows the percentage alone.
 - Each file row then shows: **Clean** (green) or confidence chips (**N High / N Medium / N Low**) + a count badge.
 - Bottom summary bar: **"N findings in M files"**, with **"K high-risk — review now"** in red.
 
@@ -191,6 +208,8 @@ these at parity.
   - **Findings by Type** with proportional bars.
   - **File Health** proportional bar: clean / with findings / skipped.
   - Every element **deep-links** to the results browser with a filter pre-applied (a type row → that type; High Risk → HIGH findings; Clean Files / a health segment → the matching Files-view filter). Zero-count drill-downs show an empty state, not a blank list.
+  - **Not fully examined is a list, with reasons** (iOS, macOS). The yellow File Health tier and its legend open the files that were opened but not checked completely, each row saying why in the words the file's own screen uses (`FileFindings.coverageGapReason`, `CoverageGaps.swift`). Any drill-down row for such a file carries the same line and is never labelled Clean. On iOS, Home's line under Review ("2 files not fully examined. Tap to see which, and why.") opens the same list.
+- **Home's line under Review counts every photo** (iOS): "200 photos checked · 12 had text · 188 had no text". A photo with no text in it was looked at and is not a gap; only a photo that could not be opened is, and the amber caveat names those (`DeviceScanCoordinator.PhotoOutcome`).
 - iOS: `DashboardView.swift` (sheet; has its own opaque privacy cover); drill-downs are bespoke sorted/filtered lists. It **auto-opens only after a user-initiated Scan-tab content scan** (gated by an `autoShowDashboardOnScan` flag) — never unexpectedly from a background rescan (e.g. a Settings change on Home). Its **Done** returns to the results list, which keeps a risk banner for re-entry. There is no per-scan "Reset" on iOS anymore (the dashboard is a read-only per-scan view; history is cleared from Insights).
 - **Android (deviates from iOS — intentional):** `DashboardScreen.kt` (full page from the drawer). It **auto-opens after every content scan** (dismissible — Back returns to the document list; a rescan re-opens it), has a prominent **"All Results"** button, and its clickable elements deep-link into the enriched **All Results** screen (§2.5) rather than bespoke lists — so filtering is unified across the Dashboard and All Results.
 

@@ -143,7 +143,7 @@ dependency (`go.mod`), and `mobile-shared/` imports its public `pkg/scan`
 
 | Path | What |
 |---|---|
-| `mobile-shared/` | gomobile facade: `FindDocuments`, `ScanDocuments`, `CheckNames`, `SetScratchDir` (JSON in/out). The only Go here. |
+| `mobile-shared/` | gomobile facade: `FindDocuments`, `FindDocumentsWithProgress`, `ScanDocuments`, `CheckNames`, `SetScratchDir` (JSON in/out, plus a progress listener). The only Go here. |
 | `scripts/bind.sh` | Runs `gomobile bind ./mobile-shared` for iOS, macOS and Android |
 | `scripts/check-third-party.sh` | CI check that `THIRD-PARTY` matches the Go modules `go.mod` links |
 | `scripts/seed-sim-testdata.sh` | Writes a synthetic test corpus (fake PII only) into the iOS Simulator for manual testing |

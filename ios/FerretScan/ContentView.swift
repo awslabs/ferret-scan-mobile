@@ -384,7 +384,7 @@ struct ContentView: View {
 
             if vm.isScanning {
                 Spacer()
-                ProgressView("Finding documents in \(vm.folderName)…")
+                ListingProgressView(folderName: vm.folderName, progress: vm.listingProgress)
                 Spacer()
             } else if vm.documents.isEmpty {
                 NoDocumentsView(folderName: vm.folderName,
@@ -597,10 +597,8 @@ struct ContentView: View {
             VStack(spacing: 8) {
                 if vm.isDetecting {
                     HStack {
-                        ProgressView(value: vm.detectProgress) {
-                            Text("Scanning for sensitive data… \(Int(vm.detectProgress * 100))%")
-                                .font(.caption)
-                        }
+                        ContentScanProgressView(fraction: vm.detectProgress,
+                                                done: vm.detectDone, total: vm.detectTotal)
                         Button {
                             vm.cancelScan()
                         } label: {
@@ -1053,10 +1051,9 @@ private struct NotYetScannedView: View {
     var body: some View {
         VStack(spacing: 16) {
             if vm.isDetecting {
-                ProgressView(value: vm.detectProgress) {
-                    Text("Scanning for sensitive data… \(Int(vm.detectProgress * 100))%")
-                        .font(.subheadline)
-                }
+                ContentScanProgressView(fraction: vm.detectProgress,
+                                        done: vm.detectDone, total: vm.detectTotal,
+                                        titleFont: .subheadline)
                 .padding(.horizontal, 40)
                 Text("This file’s results will appear as soon as the scan reaches it.")
                     .font(.caption)

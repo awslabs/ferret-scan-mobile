@@ -111,7 +111,15 @@ enum DocumentFinder {
     ///
     /// `folder` is expected to be a security-scoped URL obtained from the folder
     /// picker; the caller is responsible for start/stopAccessingSecurityScopedResource.
-    static func find(in folder: URL, recursive: Bool, includeHidden: Bool = false) -> FindResult {
+    ///
+    /// `onProgress`, when given, hears the walk's running counts (every regular file
+    /// looked at so far, and how many of those are scannable) while this call is still
+    /// running, and the final counts once before it returns. It is called on the
+    /// engine's thread, not the caller's (hence `@Sendable`), one call at a time, and
+    /// the walk waits for it: do no more than store the numbers. The result is the
+    /// same with or without it.
+    static func find(in folder: URL, recursive: Bool, includeHidden: Bool = false,
+                     onProgress: (@Sendable (_ filesSeen: Int, _ documents: Int) -> Void)? = nil) -> FindResult {
         let req: [String: Any] = [
             "root": folder.path,
             "recursive": recursive,
@@ -122,11 +130,33 @@ enum DocumentFinder {
             return FindResult(fatalError: "Could not encode request.")
         }
 
-        // Cross the language boundary. MobileFindDocuments never throws; errors
+        // Cross the language boundary. The engine call never throws; errors
         // come back inside the JSON response. Routed through the stdout guard
         // like every engine call (threat-model I-9 — real on desktop).
-        let respJSON = EngineStdoutGuard.run { MobileFindDocuments(reqJSON) }
+        let respJSON: String
+        if let onProgress {
+            let listener = FindProgressRelay(onProgress)
+            respJSON = EngineStdoutGuard.run { MobileFindDocumentsWithProgress(reqJSON, listener) }
+        } else {
+            respJSON = EngineStdoutGuard.run { MobileFindDocuments(reqJSON) }
+        }
         return decode(respJSON)
+    }
+
+    /// Hands the engine's running counts to a Swift closure. gomobile binds the Go
+    /// interface `FindProgressListener` as an Objective-C protocol, which Swift names
+    /// with a `Protocol` suffix because the framework also has a class of that name.
+    private final class FindProgressRelay: NSObject, MobileFindProgressListenerProtocol {
+        private let report: @Sendable (Int, Int) -> Void
+
+        init(_ report: @escaping @Sendable (Int, Int) -> Void) {
+            self.report = report
+            super.init()
+        }
+
+        func onFindProgress(_ filesSeen: Int, documents: Int) {
+            report(filesSeen, documents)
+        }
     }
 
     /// Internal rather than private only so DocumentFinderTests can feed it a

@@ -34,6 +34,16 @@ final class ScanViewModel: ObservableObject {
     @Published var findingsByPath: [String: FileFindings] = [:]
     @Published var isDetecting: Bool = false
     @Published var detectProgress: Double = 0        // 0…1 across the batch
+    /// The same progress as counts, for "37 of 1240 files": files scanned so far and
+    /// files to scan in the content scan in flight (`isDetecting`). Afterwards they
+    /// hold the last scan's counts, and zero after a cancel.
+    @Published private(set) var detectDone: Int = 0
+    @Published private(set) var detectTotal: Int = 0
+    /// The running counts of the folder listing in flight (`isScanning`): files looked
+    /// at so far and how many of them can be scanned. The total is not known until the
+    /// listing ends, so this is a count that goes up, not a fraction. After the listing
+    /// it holds that listing's totals.
+    @Published private(set) var listingProgress = ListingProgress()
     /// Files that could not be read/scanned this pass (materialize or decode
     /// failure). Non-zero ⇒ the scan results are PARTIAL — surfaced so a scan
     /// failure is never silently counted as a clean file. Reset each content scan.
@@ -437,6 +447,8 @@ final class ScanViewModel: ObservableObject {
         scanTask = nil
         isDetecting = false
         detectProgress = 0
+        detectDone = 0
+        detectTotal = 0
         Telemetry.send(.scanCancelled)
     }
 
@@ -520,8 +532,13 @@ final class ScanViewModel: ObservableObject {
     ///   the user chose goes unlisted because a larger folder could not be read in full.
     /// - Every listed file is keyed by its canonical path, and a file already listed is
     ///   dropped with its count, so the totals stay exact for whatever got past the first.
+    ///
+    /// `progress`, when given, is kept current with the running counts across all the
+    /// roots while the walk runs: the roots already merged plus the one being walked.
+    /// The result does not depend on it.
     nonisolated static func findDocuments(in roots: [URL], recursive: Bool,
-                                          includeHidden: Bool) async -> FindResult {
+                                          includeHidden: Bool,
+                                          progress: ListingProgressBox? = nil) async -> FindResult {
         var merged = FindResult()
         var unreadableRoots = 0
         var cleanlyWalked: [String] = []
@@ -534,8 +551,21 @@ final class ScanViewModel: ObservableObject {
             }) {
                 continue
             }
+            // This root's running counts sit on top of the roots merged so far.
+            let mergedFiles = merged.totalFiles
+            let mergedDocuments = merged.totalFiles - merged.skipped
+            let report: (@Sendable (Int, Int) -> Void)?
+            if let progress {
+                report = { filesSeen, documents in
+                    progress.set(ListingProgress(filesSeen: mergedFiles + filesSeen,
+                                                 documents: mergedDocuments + documents))
+                }
+            } else {
+                report = nil
+            }
             let result = await Task.detached {
-                DocumentFinder.find(in: root, recursive: recursive, includeHidden: includeHidden)
+                DocumentFinder.find(in: root, recursive: recursive, includeHidden: includeHidden,
+                                    onProgress: report)
             }.value
             var repeatedDocuments = 0
             for doc in result.documents {
@@ -614,6 +644,20 @@ final class ScanViewModel: ObservableObject {
         return true
     }
 
+    /// How often the listing's running counts are published, in nanoseconds: often
+    /// enough to look live, seldom enough that a screen observing this object redraws
+    /// a few times a second rather than once per file.
+    static let listingProgressInterval: UInt64 = 100_000_000
+
+    /// Publish a reading of the listing in flight. Only ever upward: with overlapping
+    /// folders a file listed twice is taken back out when its folder ends, and a count
+    /// that steps down mid-walk reads as files going missing. The listing's own totals
+    /// replace the running counts when it ends.
+    private func noteListingProgress(_ reading: ListingProgress) {
+        guard isScanning, reading.filesSeen > listingProgress.filesSeen else { return }
+        listingProgress = reading
+    }
+
     /// Re-run the finder over the current folder. When `thenScanContents` is
     /// true, a content scan is started once the find completes (used after a
     /// settings change so the whole pipeline reflects the new options).
@@ -630,6 +674,7 @@ final class ScanViewModel: ObservableObject {
         guard !isScanning else { return }
         isScanning = true
         errorMessage = nil
+        listingProgress = ListingProgress()
 
         let previousPaths = Set(documents.map(\.path))
         let recursive = self.recursive
@@ -644,9 +689,27 @@ final class ScanViewModel: ObservableObject {
                 }
             }
 
-            let result = await Self.findDocuments(in: roots, recursive: recursive,
-                                                  includeHidden: includeHidden)
+            // The walk returns nothing until it has seen every file. Publish its
+            // running counts meanwhile, so a long walk shows a number that moves.
+            let running = ListingProgressBox()
+            let ticker = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: ScanViewModel.listingProgressInterval)
+                    // Checked again after the sleep, with no suspension before the
+                    // write: once the walk has ended, a late tick writes nothing.
+                    guard !Task.isCancelled else { return }
+                    self.noteListingProgress(running.get())
+                }
+            }
 
+            let result = await Self.findDocuments(in: roots, recursive: recursive,
+                                                  includeHidden: includeHidden,
+                                                  progress: running)
+            ticker.cancel()
+
+            // The listing's own totals, which the running counts were heading for.
+            self.listingProgress = ListingProgress(filesSeen: result.totalFiles,
+                                                   documents: result.totalFiles - result.skipped)
             self.documents = result.documents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             self.skippedFiles = result.skippedFiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             self.totalFiles = result.totalFiles
@@ -711,6 +774,8 @@ final class ScanViewModel: ObservableObject {
         let scratchRoot = self.scratchRoot
         let policy = self.policy
         let total = paths.count
+        detectDone = 0
+        detectTotal = total
         let scanStart = Date()
         let docExts = documents.map(\.ext)   // for coarse file-type presence telemetry
         let roots = folders
@@ -756,6 +821,7 @@ final class ScanViewModel: ObservableObject {
                         ext: ext, size: 0, sizeHuman: "", reason: "Could not be read"))
                 }
                 done += 1
+                self.detectDone = done
                 self.detectProgress = total > 0 ? Double(done) / Double(total) : 1
                 self.findingsByPath = collected
             }
