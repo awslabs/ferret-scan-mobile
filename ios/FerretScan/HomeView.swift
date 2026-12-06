@@ -248,8 +248,15 @@ struct HomeView: View {
     private var deviceScanCard: some View {
         VStack(spacing: 12) {
             switch deviceScan.phase {
-            case .scanningFolder(let name):
-                progressRow(text: "Scanning \(name)…")
+            case .findingFiles(let name, let progress):
+                // No bar: nobody knows the total until the listing ends. The counts
+                // going up are what says the scan is alive.
+                progressRow(text: ScanProgressText.findingTitle(name: name),
+                            detail: ScanProgressText.findingDetail(progress))
+            case .scanningFolder(let name, let done, let total):
+                progressRow(text: ScanProgressText.scanningTitle(name: name),
+                            detail: ScanProgressText.scanningDetail(done: done, total: total),
+                            fraction: ScanProgressText.fraction(done: done, total: total))
             case .scanningPhotos(let done, let total):
                 progressRow(text: "Scanning photos — \(done) of \(total)",
                             fraction: total > 0 ? Double(done) / Double(total) : nil)
@@ -306,12 +313,6 @@ struct HomeView: View {
                                               insightsStore: insightsStore) }
     }
 
-    /// Progress plus a way out. A determinate bar when the total is known (photos),
-    /// a spinner when it is not (the folder walk reports no total).
-    ///
-    /// The Stop button is not optional polish: a photo pass over 200 images runs long
-    /// enough that a progress bar with no exit is what makes someone force-quit the app.
-    /// Partial findings are kept — see DeviceScanCoordinator.cancel.
     /// The way OUT of a finished scan.
     ///
     /// This was the gap: the coordinator scanned and recorded, and Home then showed a
@@ -416,7 +417,19 @@ struct HomeView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func progressRow(text: String, fraction: Double? = nil) -> some View {
+    /// Progress plus a way out. A determinate bar when the total is known (scanning the
+    /// files found, and photos), a spinner when it is not (listing the folders: nobody
+    /// knows how many files there are until the walk ends).
+    ///
+    /// `detail` is the line of counts under the text ("37 of 1240 files · 2%", or
+    /// "1240 files found so far" while listing): the number that moves is what says
+    /// the scan has not stopped.
+    ///
+    /// The Stop button is not optional polish: a photo pass over 200 images runs long
+    /// enough that a progress bar with no exit is what makes someone force-quit the app.
+    /// Partial findings are kept — see DeviceScanCoordinator.cancel.
+    private func progressRow(text: String, detail: String? = nil,
+                             fraction: Double? = nil) -> some View {
         VStack(spacing: 10) {
             if let fraction {
                 ProgressView(value: fraction) { Text(text).font(.subheadline) }
@@ -425,6 +438,13 @@ struct HomeView: View {
                     ProgressView()
                     Text(text).font(.subheadline)
                 }
+            }
+            if let detail {
+                // Monospaced digits, so the line does not shift as the numbers change.
+                Text(detail)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("DeviceScanProgressDetail")
             }
             Button(role: .cancel) {
                 deviceScan.cancel(vm: vm, photos: photoScanner)
