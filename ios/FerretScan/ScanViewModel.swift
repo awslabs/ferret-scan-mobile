@@ -981,7 +981,10 @@ final class ScanViewModel: ObservableObject {
         defer { isVerifyingAI = false; aiProgress = (0, 0) }
 
         let total = inputs.count
-        let verdicts = await verifier.verify(inputs, force: force, onProgress: { done in
+        // Weak in BOTH closures. With only the inner one weak, this outer closure still
+        // captured `self` strongly, so the verifier held the view model for as long as
+        // it held the callback and the inner `weak` protected nothing.
+        let verdicts = await verifier.verify(inputs, force: force, onProgress: { [weak self] done in
             // Streamed off the verifier's task group — hop to the main actor to
             // update the published progress the banner reads. Clamp to the total.
             Task { @MainActor [weak self] in self?.aiProgress = (min(done, total), total) }

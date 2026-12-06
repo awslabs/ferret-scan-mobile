@@ -283,7 +283,6 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let policy = self.policy
         let total = items.count
         let scanStart = Date()
 
@@ -552,7 +551,6 @@ final class PhotoOCRScanner: ObservableObject {
         aiUnchecked = []
 
         let checks = self.checks
-        let policy = self.policy
         let total = urls.count
         let scanStart = Date()
 
@@ -863,7 +861,9 @@ final class PhotoOCRScanner: ObservableObject {
         // session-only). A live verdict means the user tapped "Re-check" — force
         // bypasses the cache so the model genuinely re-runs (and refreshes it).
         let total = inputs.count
-        let verdicts = await verifier.verify(inputs, force: force, onProgress: { done in
+        // Weak in BOTH closures, as in ScanViewModel.verifyWithAI: with only the inner
+        // one weak, this outer closure still captured `self` strongly.
+        let verdicts = await verifier.verify(inputs, force: force, onProgress: { [weak self] done in
             // Streamed off the verifier's task group — hop to the main actor to
             // update the published progress the banner reads. Clamp to the total.
             Task { @MainActor [weak self] in self?.aiProgress = (min(done, total), total) }
