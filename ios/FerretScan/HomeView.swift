@@ -201,13 +201,9 @@ struct HomeView: View {
             Text(threat.label)
                 .font(.subheadline.bold())
                 .foregroundStyle(threat.color)
-            // Compact H/M/L chips (letter + number, color-coded — so meaning
-            // doesn't rely on color alone).
-            HStack(spacing: 8) {
-                countChip("H", high, .red)
-                countChip("M", medium, .orange)
-                countChip("L", low, Color.ferretGray)
-            }
+            // H/M/L counts (letter + number, color-coded — so meaning doesn't rely on
+            // color alone), in whichever layout fits the card: see RiskCounts.
+            RiskCounts(high: high, medium: medium, low: low)
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -229,15 +225,6 @@ struct HomeView: View {
         .accessibilityLabel("\(title): \(threat.label). \(high) high, \(medium) medium, \(low) low.")
         .accessibilityHint(a11yHint)
         .accessibilityAddTraits(.isButton)
-    }
-
-    private func countChip(_ letter: String, _ count: Int, _ color: Color) -> some View {
-        HStack(spacing: 3) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text("\(letter) \(count)")
-                .font(.caption.bold().monospacedDigit())
-                .foregroundStyle(.primary)
-        }
     }
 
 #if os(iOS)
@@ -689,11 +676,94 @@ private struct RiskDonut: View {
                 Image(systemName: threat.icon)
                     .font(.system(size: 20))
                     .foregroundStyle(threat.color)
+                // One line that shrinks before it reaches the ring: a six-digit total
+                // is wider than the hole in the donut.
                 Text("\(total)")
                     .font(.title3.bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                 Text(total == 1 ? "finding" : "findings")
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
+            }
+            // Keeps the text inside the ring, whose stroke is 10 points wide.
+            .padding(.horizontal, 14)
+        }
+    }
+}
+
+/// The high / medium / low counts under a risk donut, in the first layout that fits.
+///
+/// The cards sit two to a row on a phone, about 150 points of room each, and the counts
+/// were one row of "● H 12" chips. Three four-digit counts are wider than that, and
+/// SwiftUI made them fit by breaking each chip at its space: the letter on one line and
+/// the number under it, the dot floating between (seen on a real iPhone with 2,923
+/// findings). On a narrow phone three three-digit counts were already enough.
+///
+/// `ViewThatFits` takes the first of these whose natural width fits the card, so a
+/// count is never broken across lines and is abbreviated only as the last resort:
+/// 1. one row, as before, for counts that fit;
+/// 2. three columns, the letter over the full count, for counts in the thousands;
+/// 3. the same columns with the count shortened ("123K") for anything wider.
+private struct RiskCounts: View {
+    let high: Int
+    let medium: Int
+    let low: Int
+
+    private struct Band: Identifiable {
+        let letter: String
+        let count: Int
+        let color: Color
+        var id: String { letter }
+    }
+
+    private var bands: [Band] {
+        [Band(letter: "H", count: high, color: .red),
+         Band(letter: "M", count: medium, color: .orange),
+         Band(letter: "L", count: low, color: Color.ferretGray)]
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row
+            columns(compact: false)
+            columns(compact: true)
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            ForEach(bands) { band in
+                HStack(spacing: 3) {
+                    Circle().fill(band.color).frame(width: 7, height: 7)
+                    Text(verbatim: "\(band.letter) \(RiskCountText.exact(band.count))")
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private func columns(compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(bands) { band in
+                VStack(spacing: 1) {
+                    HStack(spacing: 3) {
+                        Circle().fill(band.color).frame(width: 7, height: 7)
+                        Text(verbatim: band.letter)
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(verbatim: compact ? RiskCountText.compact(band.count)
+                                           : RiskCountText.exact(band.count))
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        // Only the last layout may shrink: it is what is shown when
+                        // nothing fits, and a smaller number beats a cut-off one.
+                        .minimumScaleFactor(compact ? 0.7 : 1)
+                }
             }
         }
     }
