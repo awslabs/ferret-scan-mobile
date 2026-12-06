@@ -106,20 +106,48 @@ final class PhotoScanUITests: XCTestCase {
         // so this budget includes report generation on the runner, not just a transition.
         let appeared = shareSheetSignal.waitForExistence(timeout: 60) || closeButton.waitForExistence(timeout: 5)
         XCTAssertTrue(appeared, "share sheet did not present after choosing a format")
-        if closeButton.exists { closeButton.tap() }
-        else if shareSheetSignal.exists {
-            // Swipe the SHARE SHEET, not the app's centre. At the medium detent it leaves
-            // the Photo Scan sheet uncovered above it, so `app.swipeDown()` (which starts
-            // mid-screen) could drag closed the very sheet this test asserts survives —
-            // a false report of exactly the regression it guards.
-            shareSheetSignal.swipeDown()
-        }
-        XCTAssertTrue(shareSheetSignal.waitForNonExistence(timeout: 10), "share sheet did not close")
+        XCTAssertTrue(closeShareSheet(shareSheetSignal, closeButton: closeButton),
+                      "share sheet did not close")
 
         // The Photo Scan sheet must still be alive after the share sheet closes —
         // the crux of the fix (a nested `.sheet` here would have collapsed it).
         XCTAssertTrue(app.navigationBars["Scan Photos"].waitForExistence(timeout: 5),
                       "sharing tore down the Photo Scan sheet (nested-presentation regression)")
+    }
+
+    /// Closes the system share sheet. False when it is still up afterwards.
+    ///
+    /// The sheet EXISTS before it can be closed. Its content is drawn by a separate
+    /// system process, and until that process answers, `ActivityListView` is an empty
+    /// panel with nothing inside it. The first share sheet on a fresh simulator also
+    /// looks up the share extensions, so on a slow runner the wait is long. Measured from
+    /// the screen recording of CI run 47599526135: the panel stayed empty for about 10
+    /// seconds, this test swiped it 5 seconds in, the swipe did nothing, the real sheet
+    /// arrived 4 seconds later and stayed, and the test reported "share sheet did not close".
+    ///
+    /// So wait for the sheet's own cells (its share and action buttons), which arrive
+    /// only with the real content, and close it after that. The wait is best effort, not
+    /// an assertion: the cells are system UI this app does not own, and what this test
+    /// asserts is that the Photo Scan sheet survives.
+    ///
+    /// More than one try, because the sheet changes height when its content arrives and
+    /// a swipe is aimed at the frame the sheet had a moment earlier.
+    private func closeShareSheet(_ sheet: XCUIElement, closeButton: XCUIElement) -> Bool {
+        if sheet.exists, !sheet.cells.firstMatch.waitForExistence(timeout: 60) {
+            print("### share sheet: no content after 60s, trying to close it anyway")
+        }
+        for _ in 0..<3 {
+            if closeButton.exists { closeButton.tap() }
+            else if sheet.exists {
+                // Swipe the SHARE SHEET, not the app's centre. At the medium detent it leaves
+                // the Photo Scan sheet uncovered above it, so `app.swipeDown()` (which starts
+                // mid-screen) could drag closed the very sheet this test asserts survives —
+                // a false report of exactly the regression it guards.
+                sheet.swipeDown()
+            }
+            if sheet.waitForNonExistence(timeout: 10) { return true }
+        }
+        return false
     }
 
     /// Reset Scan from the overflow menu clears results back to the empty state,
