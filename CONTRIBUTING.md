@@ -141,9 +141,9 @@ Nothing is signed with a certificate or notarized; every release build is untrus
 3. Tag the merge commit `vX.Y.Z` and push the tag. A `v*` tag runs
    `release-apple.yml`: the Apple suites once, then both Release builds side by
    side (the Mac one verifies the App Sandbox, the iPhone one packages the unsigned
-   `FerretScan.ipa`), then one job that **publishes** a GitHub release named after
-   the tag with `FerretScanMac.zip`, `FerretScan.ipa`, one `checksums.txt` and the
-   two READMEs. Its notes are the platform sections (what "unsigned" means, how to
+   `FerretScan.ipa`), then one job that **publishes** a GitHub pre-release named
+   after the tag with `FerretScanMac.zip`, `FerretScan.ipa`, one `checksums.txt` and
+   the two READMEs. Its notes are the platform sections (what "unsigned" means, how to
    install) followed by GitHub's generated "What's Changed" list, the shape the
    engine's releases have. `release-android.yml` also fires, so tell the Android
    maintainer before the first tag of a cycle.
@@ -153,12 +153,13 @@ Nothing is signed with a certificate or notarized; every release build is untrus
    commit on `main`. Check that commit before announcing the release; if it is
    missing, run the workflow by hand with the tag.
 
-The release is published, not left as a draft, so it shows on the repository's
-front page the way the engine's does. That is acceptable while this repository is
-private, because only people with access to it can download the unsigned builds.
-**Before the repository is made public**, either sign and notarize the builds or go
-back to pre-releases (`--prerelease` in the publish step of `release-apple.yml`,
-whose header has the reasoning).
+The release is published, not left as a draft, and it is marked as a
+**pre-release**. This repository is public, so anyone can download what is published
+here, and the builds are unsigned: offering them as the "Latest" release would teach
+people to clear the quarantine flag on an unsigned Mac app. To publish normal
+releases, sign and notarize the builds first, then drop `--prerelease` from the
+publish step of `release-apple.yml` (its header has the reasoning). v0.3.0 is the one
+release that went out as "Latest" before this was corrected.
 
 To rehearse a release without publishing anything, start `release-apple.yml` by hand
 from the Actions tab: it runs everything up to the assembled release and stops. A
