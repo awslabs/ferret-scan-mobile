@@ -445,7 +445,7 @@ struct HomeView: View {
             .accessibilityIdentifier("PhotoLocations")
             // On its own button, like the list above: each sheet hangs off its own view.
             .sheet(isPresented: $showingPhotoLocations) {
-                PhotoLocationsSheet(labels: outcome.locationLabels)
+                PhotoLocationsSheet(photos: outcome.locatedPhotos)
             }
         }
     }

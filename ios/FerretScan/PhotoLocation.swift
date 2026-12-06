@@ -72,6 +72,40 @@ enum PhotoLocation {
     static func isChecked(by checks: [String]) -> Bool {
         checks.isEmpty || checks.contains(check)
     }
+
+    /// Whether the list may draw `photo`'s picture now.
+    ///
+    /// A photo that also has findings is a picture of the sensitive text, so it follows
+    /// the rule of every other photo screen: hidden until the user asks to see it.
+    /// `revealed` holds the ones they asked for, by `LocatedPhoto.id`.
+    static func showsPicture(of photo: LocatedPhoto, revealed: Set<String>) -> Bool {
+        !photo.hasFindings || revealed.contains(photo.id)
+    }
+}
+
+/// One library photo that stores where it was taken: what the list needs to show it.
+///
+/// A photo in the library has no name. The list used to show the label the results give
+/// it ("Photo 9 · 5 Dec 2026 at 14:03"), and the number in it is only the photo's place
+/// in the scan, so it matched nothing the user could look up (found on a real iPhone:
+/// "photo 9 does not mean anything unless I can see the actual picture"). The picture
+/// is what identifies a photo, so this carries the way to ask the library for it.
+///
+/// A reference, not a copy: the picture stays in the photo library and is asked for
+/// when the list draws it. No coordinate is among the fields.
+struct LocatedPhoto: Identifiable, Equatable, Sendable {
+    /// `PHAsset.localIdentifier`: how the list asks the photo library for the picture.
+    let assetIdentifier: String
+    /// The label the results use for this photo, so a photo with findings can be
+    /// matched to its row there.
+    let label: String
+    /// When it was taken, for the date under its picture. nil when the library has none.
+    let taken: Date?
+    /// It also has findings, so its picture stays hidden until the user asks to see it
+    /// (`PhotoLocation.showsPicture`).
+    let hasFindings: Bool
+
+    var id: String { assetIdentifier }
 }
 
 /// The words for it, in one place so Home's line and the list it opens agree, and so
@@ -103,6 +137,64 @@ enum PhotoLocationText {
         + "and anyone you send the original to can read it. To send one without it, tap "
         + "Options on the share screen in Photos and turn off Location. Ferret Scan does not "
         + "keep the coordinates, and these photos are not counted as findings."
+
+    // MARK: The pictures
+
+    /// Under a picture in the list: the day the photo was taken, which is how the
+    /// Photos app orders them too.
+    static func day(_ taken: Date?,
+                    formatter: DateFormatter = PhotoLocationText.dayFormatter) -> String {
+        taken.map { formatter.string(from: $0) } ?? noDate
+    }
+
+    /// The title over one photo opened from the list: day and time, the same words the
+    /// photo's label in the results ends with.
+    static func dayAndTime(_ taken: Date?,
+                           formatter: DateFormatter = PhotoLocationText.dayAndTimeFormatter) -> String {
+        taken.map { formatter.string(from: $0) } ?? noDate
+    }
+
+    static let noDate = "No date"
+
+    /// What VoiceOver says for a picture in the list. A hidden one says why.
+    static func cellLabel(for photo: LocatedPhoto, showsPicture: Bool,
+                          formatter: DateFormatter = PhotoLocationText.dayFormatter) -> String {
+        let name = photo.taken == nil ? "Photo with no date"
+                                      : "Photo taken \(day(photo.taken, formatter: formatter))"
+        return showsPicture ? name : "\(name), hidden because it has findings"
+    }
+
+    /// In place of a photo that also has findings, until the user asks to see it.
+    static let hiddenTitle = "Photo hidden"
+    static let hiddenReason = "This photo also has findings, so it shows the sensitive text "
+        + "itself. Tap Show Photo to see it."
+    static let showButton = "Show Photo"
+    static let hideButton = "Hide Photo"
+
+    /// Under a shown photo that has findings: the name its row has in the results.
+    static func resultsNote(for photo: LocatedPhoto) -> String {
+        "In the results this photo is \u{201C}\(photo.label)\u{201D}."
+    }
+
+    /// When the library no longer hands the picture over: deleted since the scan, or
+    /// access to it was taken away.
+    static let unavailable = "This photo is no longer available in your library."
+
+    /// The day alone, in the user's own format.
+    static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    /// Day and time, as the scan writes them into a photo's label.
+    static let dayAndTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
 }
 
 // MARK: - Reading the photo, asking the engine

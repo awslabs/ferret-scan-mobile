@@ -47,6 +47,120 @@ final class PhotoLocationTests: XCTestCase {
         XCTAssertNil(PhotoLocationText.homeLine(withLocation: 0, checked: 0))
     }
 
+    // MARK: - The pictures in the list
+
+    // Found on the same iPhone: the list named its photos "Photo 9 · date", and a
+    // library photo has no name, so the row said nothing about which photo it was. The
+    // list now shows the pictures. These pin what it shows and when it does not.
+
+    /// 5 December 2026, 14:03:11 UTC.
+    private let taken = Date(timeIntervalSince1970: 1_796_479_391)
+
+    /// One format everywhere, so the suite gives the same answer on any machine. The
+    /// app itself uses the user's own.
+    private func formatter(time: Bool) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = time ? "d MMM yyyy 'at' HH:mm" : "d MMM yyyy"
+        return formatter
+    }
+
+    private func located(_ id: String = "library-id-1", taken: Date? = nil,
+                         hasFindings: Bool = false) -> LocatedPhoto {
+        LocatedPhoto(assetIdentifier: id, label: "Photo 9 · 5 Dec 2026 at 14:03",
+                     taken: taken, hasFindings: hasFindings)
+    }
+
+    /// The list finds a photo's picture by the library's identifier, and tells two
+    /// photos apart by it: labels can repeat, identifiers do not.
+    func testAPhotoInTheListIsKnownByItsLibraryIdentifier() {
+        let first = located("library-id-1")
+        let second = located("library-id-2")
+        XCTAssertEqual(first.id, "library-id-1")
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(first.label, second.label, "precondition: the two share a label")
+    }
+
+    /// An ordinary photo is shown as it is. One that also has findings is a picture of
+    /// the sensitive text, so it stays hidden until the user asks, like every other
+    /// photo screen. Asking for one photo shows that photo only.
+    func testAPhotoWithFindingsStaysHiddenUntilAskedFor() {
+        let ordinary = located("ordinary")
+        let withFindings = located("with-findings", hasFindings: true)
+        let other = located("other-with-findings", hasFindings: true)
+
+        XCTAssertTrue(PhotoLocation.showsPicture(of: ordinary, revealed: []))
+        XCTAssertFalse(PhotoLocation.showsPicture(of: withFindings, revealed: []),
+                       "a photo with findings was shown without being asked for")
+
+        let asked: Set<String> = [withFindings.id]
+        XCTAssertTrue(PhotoLocation.showsPicture(of: withFindings, revealed: asked))
+        XCTAssertFalse(PhotoLocation.showsPicture(of: other, revealed: asked),
+                       "asking for one photo showed another")
+    }
+
+    /// Leaving the foreground or closing the list empties what was asked for, and then
+    /// every photo with findings is hidden again.
+    func testForgettingWhatWasAskedForHidesThemAgain() {
+        let withFindings = located("with-findings", hasFindings: true)
+        var revealed: Set<String> = [withFindings.id]
+        XCTAssertTrue(PhotoLocation.showsPicture(of: withFindings, revealed: revealed))
+
+        revealed = []
+
+        XCTAssertFalse(PhotoLocation.showsPicture(of: withFindings, revealed: revealed))
+    }
+
+    /// Under a picture: the day. Over one opened photo: day and time, the words its
+    /// label in the results ends with.
+    func testAPictureIsCaptionedWithWhenItWasTaken() {
+        XCTAssertEqual(PhotoLocationText.day(taken, formatter: formatter(time: false)),
+                       "5 Dec 2026")
+        XCTAssertEqual(PhotoLocationText.dayAndTime(taken, formatter: formatter(time: true)),
+                       "5 Dec 2026 at 14:03")
+    }
+
+    /// The library does not have a date for every photo.
+    func testAPhotoWithNoDateSaysSo() {
+        XCTAssertEqual(PhotoLocationText.day(nil), "No date")
+        XCTAssertEqual(PhotoLocationText.dayAndTime(nil), "No date")
+    }
+
+    /// The default formatters give a date in the user's own format, never nothing.
+    func testTheUsersOwnDateFormatIsUsedByDefault() {
+        XCTAssertFalse(PhotoLocationText.day(taken).isEmpty)
+        XCTAssertNotEqual(PhotoLocationText.day(taken), PhotoLocationText.noDate)
+        XCTAssertNotEqual(PhotoLocationText.dayAndTime(taken), PhotoLocationText.day(taken),
+                          "the title over an opened photo adds the time")
+    }
+
+    /// What VoiceOver reads for a picture: when it was taken, and for a hidden one, why.
+    func testVoiceOverSaysWhenAPhotoWasTakenAndWhyItIsHidden() {
+        let day = formatter(time: false)
+        XCTAssertEqual(PhotoLocationText.cellLabel(for: located(taken: taken), showsPicture: true,
+                                                   formatter: day),
+                       "Photo taken 5 Dec 2026")
+        XCTAssertEqual(PhotoLocationText.cellLabel(for: located(taken: taken, hasFindings: true),
+                                                   showsPicture: false, formatter: day),
+                       "Photo taken 5 Dec 2026, hidden because it has findings")
+        XCTAssertEqual(PhotoLocationText.cellLabel(for: located(), showsPicture: true, formatter: day),
+                       "Photo with no date")
+    }
+
+    /// A shown photo with findings names its row in the results, the one place the
+    /// label is still useful: it is how to find the findings.
+    func testAShownPhotoWithFindingsNamesItsRowInTheResults() {
+        XCTAssertEqual(PhotoLocationText.resultsNote(for: located(hasFindings: true)),
+                       "In the results this photo is \u{201C}Photo 9 · 5 Dec 2026 at 14:03\u{201D}.")
+    }
+
+    /// The hidden placeholder names the button under it.
+    func testTheHiddenPlaceholderNamesItsButton() {
+        XCTAssertTrue(PhotoLocationText.hiddenReason.contains(PhotoLocationText.showButton),
+                      "the reason tells the user to tap a button that has another name")
+    }
+
     // MARK: - A position
 
     /// An image file stores a size and a letter for the hemisphere; the letter decides

@@ -247,16 +247,18 @@ final class PhotoOCRScanner: ObservableObject {
     /// absorb.
     @Published var unreadableCount = 0
 
-    /// Labels of the library photos that store where they were taken, in scan order.
+    /// The library photos that store where they were taken, in scan order.
     ///
     /// Set by the device scan's library pass only (`scan(assets:)`), for every photo it
     /// could open, with text or without. What counts is the engine's decision
-    /// (PhotoLocation). Labels and nothing else: no coordinate is kept.
+    /// (PhotoLocation). Each entry is a reference to the photo in the library, so the
+    /// list can show its picture, and nothing more: no copy of the picture and no
+    /// coordinate is kept (LocatedPhoto).
     ///
     /// The picker and the Mac's file route leave it empty. The system picker can leave a
     /// photo's location out before handing the photo over, so a count there could say
     /// "none" about photos that have one.
-    @Published var locationLabels: [String] = []
+    @Published var locatedPhotos: [LocatedPhoto] = []
 
     /// OCR + scan the picked photos. Each photo's text goes to its own scratch
     /// file so findings stay attributable to the photo they came from.
@@ -274,7 +276,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         cleanLabels = []
-        locationLabels = []
+        locatedPhotos = []
         // New scan → drop all prior reveal/AI state (new photos get fresh UUIDs, so
         // old verdicts/reveals would otherwise linger as dead entries).
         revealedByPhoto = [:]
@@ -383,7 +385,7 @@ final class PhotoOCRScanner: ObservableObject {
         noTextCount = 0
         unreadableCount = 0
         cleanLabels = []
-        locationLabels = []
+        locatedPhotos = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -407,7 +409,7 @@ final class PhotoOCRScanner: ObservableObject {
             var scanned = 0
             var unreadable = 0
             var clean: [String] = []
-            var located: [String] = []
+            var located: [LocatedPhoto] = []
 
             for (idx, asset) in assets.enumerated() {
                 if Task.isCancelled { break }
@@ -442,24 +444,26 @@ final class PhotoOCRScanner: ObservableObject {
                 // `noText` below. The place Photos has for the asset is read first
                 // because it costs nothing; a photo with none still has its own file's
                 // GPS tags read. The engine decides what counts (PhotoLocation).
+                var storesLocation = false
                 if checksLocation {
                     let inPhotos = asset.location.flatMap {
                         PhotoLocation.Position(latitude: $0.coordinate.latitude,
                                                longitude: $0.coordinate.longitude)
                     }
-                    let reported = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    storesLocation = await Task.detached(priority: .userInitiated) { () -> Bool in
                         guard let position = inPhotos ?? PhotoLocation.position(in: data) else {
                             return false
                         }
                         return PhotoLocation.isReported(position, checks: checks, policy: policy)
                     }.value
-                    if reported { located.append(label) }
                 }
 
+                var hasFindings = false
                 if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
                                                   checks: checks, sensitivity: sensitivity) {
                     scanned += 1
                     if result.findings.findingCount > 0 {
+                        hasFindings = true
                         collected.append(PhotoResult(label: label, image: image,
                                                      findings: result.findings, ocrText: result.text,
                                                      assetIdentifier: asset.localIdentifier))
@@ -469,6 +473,14 @@ final class PhotoOCRScanner: ObservableObject {
                 } else {
                     noText += 1
                 }
+                // Recorded after the text pass, because the list has to know whether the
+                // photo also has findings: such a photo shows the sensitive text, so its
+                // picture stays hidden there until the user asks (LocatedPhoto).
+                if storesLocation {
+                    located.append(LocatedPhoto(assetIdentifier: asset.localIdentifier,
+                                                label: label, taken: asset.creationDate,
+                                                hasFindings: hasFindings))
+                }
                 self.progress = Double(idx + 1) / Double(total)
             }
 
@@ -477,7 +489,7 @@ final class PhotoOCRScanner: ObservableObject {
             self.noTextCount = noText
             self.unreadableCount = unreadable
             self.cleanLabels = clean
-            self.locationLabels = located
+            self.locatedPhotos = located
             self.isScanning = false
 
             let high = collected.reduce(0) { $0 + $1.findings.high }
@@ -545,7 +557,7 @@ final class PhotoOCRScanner: ObservableObject {
         noTextCount = 0
         unreadableCount = 0
         cleanLabels = []
-        locationLabels = []
+        locatedPhotos = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -736,7 +748,7 @@ final class PhotoOCRScanner: ObservableObject {
         results = []
         scannedCount = 0
         noTextCount = 0
-        locationLabels = []
+        locatedPhotos = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]

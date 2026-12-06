@@ -20,7 +20,7 @@
 | Remember folders (several; default on)                        | Scan My Device covers every remembered folder |
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
-| Photo locations (which photos store where they were taken)    | Device scan; a count and a list (iOS)        |
+| Photo locations (which photos store where they were taken)    | Device scan; a count and the pictures (iOS)  |
 
 ### Results & Insights
 
@@ -91,7 +91,7 @@
 | Grouped Scan History (flat / week / month)                       | ✅ Shipped (both platforms) | `InsightsView.swift`; `InsightsScreen.kt`/`InsightsMath`                                                                                                                                                        |
 | Home shell + persistent Home landing                             | ✅ Shipped (both platforms) | `RootTabView.swift`/`HomeView.swift`; `HomeLandingScreen.kt`/`MainActivity.kt` (Android keeps the drawer — SPEC §2.0 — with a real Home landing as the start destination: risk cards, launch pad, recent scans) |
 | Photo / OCR scan (Vision, on-device)                             | ✅ Shipped (both platforms) | `PhotoOCRScanner.swift`, `PhotoScanView`; `PhotoScanner.kt`/`PhotoScanCache.kt`/`PhotoScanScreen.kt` (ML Kit bundled, network perms stripped, AI overlay deferred to #15)                                        |
-| Photo locations (Home's line and list)                           | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome` (the engine's `METADATA` check decides; no finding, no coordinate kept)                                                 |
+| Photo locations (Home's line and pictures)                       | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome`, `PhotoLibraryAccess.thumbnail` (the engine's `METADATA` check decides; no finding, no coordinate and no copy of a photo kept) |
 | On-device AI second opinion (Foundation Models)                  | ✅ Shipped (both platforms) | `FindingVerifier.swift`; `AIVerifier.kt`/`OnDeviceVerifier.kt` (ML Kit GenAI Prompt → Gemini Nano via AICore; capability-gated, raise-only pure transform, no INTERNET perm)                                     |
 | Appearance System/Light/Dark (window-level)                      | ✅ Shipped (iOS)            | `FerretScanApp.swift` (WindowStyleApplier)                                                                                                                                                                      |
 | Refresh file list with delta banner                              | ✅ Shipped (both platforms) | `ScanViewModel`/`ContentView`; `ScanViewModel.kt`/`MainActivity.kt`                                                                                                                                             |
@@ -159,8 +159,13 @@ opinion overlay is deferred to backlog #15 (the folder scan shipped without it t
 
 **Photo locations** — shipped iOS
 A device scan also says how many of the photos it checked store where they were
-taken ("143 of 200 photos store where they were taken") and Home lists them. Every
-photo the scan could open is asked, with text or without, HEIC included. The app
+taken ("143 of 200 photos store where they were taken") and Home shows them as a
+grid of pictures, each with the day it was taken; tapping one opens the photo. A
+library photo has no name, so the picture is what says which photo it is. The app
+keeps no copy: the list asks the photo library for each picture as it comes on
+screen. A photo that also has findings stays hidden there until the user asks to see
+it, as on the other photo screens. Every photo the scan could open is asked, with
+text or without, HEIC included. The app
 reads the photo's position (the place Photos has for it, else the GPS tags in its
 file) and hands it to the engine as a one-pixel JPEG carrying nothing else, in a
 protected scratch file deleted right after; the engine's `METADATA` check decides

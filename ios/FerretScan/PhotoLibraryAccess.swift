@@ -129,5 +129,66 @@ enum PhotoLibraryAccess {
             }
         }
     }
+
+    // MARK: - Pictures for a list
+
+    /// A small square picture of a library photo, for a grid. `side` is in pixels.
+    ///
+    /// The app keeps no copy of a photo: a list that shows one asks the library for it
+    /// by the identifier the scan recorded (`PHAsset.localIdentifier`), each time it
+    /// draws it. nil when the library no longer hands it over: the photo was deleted
+    /// since the scan, access was taken away, or its picture is not on this device.
+    static func thumbnail(forAssetWithIdentifier identifier: String, side: CGFloat) async -> UIImage? {
+        await picture(forAssetWithIdentifier: identifier,
+                      targetSize: CGSize(width: side, height: side), contentMode: .aspectFill)
+    }
+
+    /// The photo itself, no larger than `maxSide` pixels on its longer side, for
+    /// looking at one photo. nil in the same cases as `thumbnail`.
+    static func picture(forAssetWithIdentifier identifier: String, maxSide: CGFloat) async -> UIImage? {
+        await picture(forAssetWithIdentifier: identifier,
+                      targetSize: CGSize(width: maxSide, height: maxSide), contentMode: .aspectFit)
+    }
+
+    /// `isNetworkAccessAllowed = false` for the reason `imageData` gives: nothing is
+    /// downloaded. A photo in a list was read from this device during the scan, so its
+    /// picture is normally here; if it has since been moved to iCloud only, the answer
+    /// is nil and the list says the photo is not available.
+    ///
+    /// `.highQualityFormat` asks for one answer. The default mode can call back twice
+    /// (a rough picture, then the real one), and a continuation may be resumed once
+    /// only, so the answer is also passed through `ResumeOnce`.
+    private static func picture(forAssetWithIdentifier identifier: String, targetSize: CGSize,
+                                contentMode: PHImageContentMode) async -> UIImage? {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil)
+            .firstObject else { return nil }
+        return await withCheckedContinuation { continuation in
+            let options = PHImageRequestOptions()
+            options.isSynchronous = false
+            options.isNetworkAccessAllowed = false
+            options.deliveryMode = .highQualityFormat
+            options.resizeMode = .fast
+            let once = ResumeOnce()
+            PHImageManager.default().requestImage(for: asset, targetSize: targetSize,
+                                                  contentMode: contentMode,
+                                                  options: options) { image, _ in
+                if once.claim() { continuation.resume(returning: image) }
+            }
+        }
+    }
+
+    /// Lets one caller through, for a callback that could arrive more than once.
+    private final class ResumeOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var claimed = false
+
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if claimed { return false }
+            claimed = true
+            return true
+        }
+    }
 }
 #endif

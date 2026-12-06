@@ -18,8 +18,14 @@ final class AfterScanDetailsTests: XCTestCase {
 
     private func photos(_ requested: Int, withText: Int, noText: Int, unreadable: Int = 0,
                         withLocation: [String] = [], attempted: Bool = true) -> Outcome {
-        Outcome(requested: requested, withText: withText, noText: noText, unreadable: unreadable,
-                withFindings: 0, locationLabels: withLocation, attempted: attempted)
+        // One entry per label; the identifier stands in for the library's own.
+        let located = withLocation.enumerated().map { index, label in
+            LocatedPhoto(assetIdentifier: "asset-\(index)", label: label, taken: nil,
+                         hasFindings: false)
+        }
+        return Outcome(requested: requested, withText: withText, noText: noText,
+                       unreadable: unreadable, withFindings: 0, locatedPhotos: located,
+                       attempted: attempted)
     }
 
     // MARK: - Photos
@@ -103,7 +109,8 @@ final class AfterScanDetailsTests: XCTestCase {
         XCTAssertEqual(outcome.locationLine,
                        "143 of 200 photos store where they were taken. Tap to see which.")
         XCTAssertEqual(outcome.withLocation, 143)
-        XCTAssertEqual(outcome.locationLabels, labels, "the list and the count are one value")
+        XCTAssertEqual(outcome.locatedPhotos.map(\.label), labels,
+                       "the list and the count are one value")
         XCTAssertNil(outcome.caveat, "a photo that stores a location was read; it is not a gap")
     }
 

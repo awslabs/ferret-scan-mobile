@@ -84,15 +84,16 @@ final class DeviceScanCoordinator: ObservableObject {
         /// which is not downloaded on purpose). These are the gap.
         let unreadable: Int
         let withFindings: Int
-        /// The photos that store where they were taken, by the label the results use
-        /// for them, in the order they were checked. Any photo that was opened can be
-        /// one, with text or without.
+        /// The photos that store where they were taken, in the order they were checked.
+        /// Any photo that was opened can be one, with text or without.
         ///
-        /// The labels and not a count, so the list Home opens holds exactly the photos
-        /// its line counts. They are not findings, and no coordinate is among them: the
+        /// The photos and not a count, so the list Home opens holds exactly the photos
+        /// its line counts, and can show each one's picture: a library photo has no
+        /// name, and its label in the results ("Photo 9") says nothing about which
+        /// photo it is. They are not findings, and no coordinate is among them: the
         /// engine is asked whether each photo's position is a location, and only its
-        /// answer is kept (PhotoLocation).
-        let locationLabels: [String]
+        /// answer is kept (PhotoLocation, LocatedPhoto).
+        let locatedPhotos: [LocatedPhoto]
 
         /// Whether the photo library was even looked at. Distinguishes "not asked" from
         /// "asked and found nothing", which read identically before.
@@ -102,7 +103,7 @@ final class DeviceScanCoordinator: ObservableObject {
         var checked: Int { withText + noText }
 
         /// How many of them store where they were taken.
-        var withLocation: Int { locationLabels.count }
+        var withLocation: Int { locatedPhotos.count }
 
         /// Home's line about those photos; nil when there are none.
         var locationLine: String? {
@@ -357,7 +358,7 @@ final class DeviceScanCoordinator: ObservableObject {
             // photo library previously produced no photo rows and no explanation, which
             // reads as "your photos are clean" — the false-clean claim again.
             photoOutcome = PhotoOutcome(requested: 0, withText: 0, noText: 0, unreadable: 0,
-                                        withFindings: 0, locationLabels: [], attempted: false)
+                                        withFindings: 0, locatedPhotos: [], attempted: false)
         }
         if PhotoLibraryAccess.current.canScan && !cancelled {
             // Same configure() every other photo entry point calls — without it the
@@ -368,7 +369,7 @@ final class DeviceScanCoordinator: ObservableObject {
                              allDetectorsDisabled: settings.allDetectorsDisabled)
             let assets = PhotoLibraryAccess.recentImages(limit: settings.photoScanLimit)
             photoOutcome = PhotoOutcome(requested: assets.count, withText: 0, noText: 0,
-                                        unreadable: 0, withFindings: 0, locationLabels: [],
+                                        unreadable: 0, withFindings: 0, locatedPhotos: [],
                                         attempted: true)
             if !assets.isEmpty {
                 phase = .scanningPhotos(done: 0, total: assets.count)
@@ -426,7 +427,7 @@ final class DeviceScanCoordinator: ObservableObject {
                                             noText: photos.noTextCount,
                                             unreadable: photos.unreadableCount,
                                             withFindings: photos.results.count,
-                                            locationLabels: photos.locationLabels,
+                                            locatedPhotos: photos.locatedPhotos,
                                             attempted: true)
                 scannedAnything = true
             }
