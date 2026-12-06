@@ -16,6 +16,52 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.4.0] - 2026-12-06
+
+### Added
+
+- **See which files were not fully examined, and why** (iOS, macOS). Home said "2 files not
+  fully examined" and the dashboard drew a yellow File Health tier, and neither could be
+  opened. Home's line is now a button that lists those files, each with its reason ("This
+  file is larger than the scan limit, so it was not opened."), in the words the file's own
+  screen uses. On the dashboard the yellow tier and its legend open the same kind of list. A
+  file that was not fully examined also says why in every drill-down list and is never
+  labelled Clean there (All Scanned Files used to say Clean for any file with no findings).
+- **A folder scan shows how far along it is** (iOS, macOS). Scan My Device over a large
+  iCloud Drive showed "Scanning iCloud Drive…" beside a spinner for the whole scan, and on
+  a real iPhone it looked as if the scan had stopped: a file that is not on the device is
+  downloaded before it is read, so the scan can run for minutes. It now shows both steps.
+  While the folders are listed: "Finding documents in iCloud Drive…" with a count that goes
+  up ("1240 files seen so far · 1180 to scan"); the total is not known until the listing
+  ends, so this step has no percentage. While the files are scanned: a bar with
+  "37 of 1180 files · 3%", rounded down so 100% means finished. The Scan tab and the Mac
+  show the same counts in their listing spinner and scan bar. The counts are the engine's
+  own: the Go facade gains `FindDocumentsWithProgress`, which reports running counts
+  through a listener. `FindDocuments` is unchanged, so Android behaves as before until it
+  adopts the new call.
+
+### Changed
+
+- **Releases are published, with one workflow behind them.** A `vX.Y.Z` tag now
+  publishes its GitHub release instead of leaving a draft. It is published as a
+  pre-release: this repository is public and both builds are unsigned test builds, so
+  they are not offered as the latest release until they are signed and notarized. The
+  notes open with what "unsigned" means on the Mac and on the iPhone, then list the
+  merged pull requests. The release holds `FerretScanMac.zip`, `FerretScan.ipa`, one
+  `checksums.txt` covering both, and the two READMEs. Behind this, the two Apple
+  release workflows became one (`release-apple.yml`), which runs the test suites once
+  per tag where they ran twice.
+
+### Fixed
+
+- **Home counts every photo a device scan looked at** (iOS). The line under Review read
+  "12 of 200 photos read", which counted only the photos that held text, so a library of 12
+  screenshots and 188 ordinary pictures looked as if 188 photos could not be read. It now
+  reads "200 photos checked · 12 had text · 188 had no text". A library with no text in it at
+  all was also told "None of your 200 photos could be read. Photos stored only in iCloud are
+  not downloaded", about photos that had been read; that caveat now appears only for photos
+  that could not be opened, and a scan stopped part-way is no longer blamed on iCloud.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
@@ -1092,6 +1138,7 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.2.0
