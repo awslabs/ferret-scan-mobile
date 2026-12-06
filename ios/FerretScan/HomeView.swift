@@ -29,6 +29,9 @@ struct HomeView: View {
         case beforeScan, manage
         var id: String { rawValue }
     }
+    /// The list of files the last scan could not check completely, with each one's
+    /// reason; opened from the line under Review.
+    @State private var showingCoverageGaps = false
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
@@ -340,7 +343,9 @@ struct HomeView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("DeviceScanSummary")
             }
+            notFullyExaminedLine
             // Photos the scan could not read. Amber, not grey: this is the difference
             // between "your photos are clean" and "we never saw your photos", and only
             // one of those is reassuring.
@@ -376,6 +381,33 @@ struct HomeView: View {
         }
     }
 
+    /// Files the scan opened but could not check completely, as a line that leads
+    /// somewhere: tapping it lists the files, each with its reason.
+    ///
+    /// It was a phrase in the grey summary ("2 files not fully examined") and nothing
+    /// more, so the user was told there was a gap and given no way to see which files or
+    /// why. Amber and a button, like the photo caveat under it, because it is the same
+    /// kind of fact: something the scan could not vouch for.
+    @ViewBuilder
+    private var notFullyExaminedLine: some View {
+        if vm.filesNotFullyExamined > 0 {
+            Button {
+                showingCoverageGaps = true
+            } label: {
+                Text(CoverageGapText.homeLine(count: vm.filesNotFullyExamined))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityIdentifier("NotFullyExamined")
+            // On the button rather than beside the places sheet on the card, so the two
+            // sheets hang off different views.
+            .sheet(isPresented: $showingCoverageGaps) {
+                CoverageGapsSheet(vm: vm)
+            }
+        }
+    }
+
     /// The button says what it DOES: open the results, all of them.
     ///
     /// It used to read "Review 5 high-risk files" while opening the unfiltered dashboard
@@ -394,13 +426,15 @@ struct HomeView: View {
     /// The urgency signal, stated as fact rather than as a destination.
     private var reviewSummary: String? {
         var parts: [String] = []
-        if let o = deviceScan.photoOutcome, o.attempted, o.requested > 0 {
-            parts.append("\(o.read) of \(o.requested) photos read")
-        }
+        // Every photo accounted for: how many were looked at, and how many of those
+        // held text. "12 of 200 photos read" counted only the ones with text, which read
+        // as 188 photos the app could not read (PhotoOutcome.summary).
+        if let outcome = deviceScan.photoOutcome { parts += outcome.summary }
         if vm.filesWithHigh > 0 { parts.append("\(pluralized(vm.filesWithHigh, "high-risk file"))") }
-        if vm.filesNotFullyExamined > 0 {
-            parts.append("\(pluralized(vm.filesNotFullyExamined, "file")) not fully examined")
-        }
+        // Files that were not fully examined are no longer a phrase in this line: a
+        // count with no way to see which files, or why, was a dead end. They have their
+        // own line below, which opens the list (`notFullyExaminedLine`).
+
         // Places this scan left out (access lost, folder missing), by name: the banner
         // below has the fix. They also set `listingTruncated`, so the generic "cut short"
         // line is said only when a real listing cap is what cut it.
@@ -422,7 +456,7 @@ struct HomeView: View {
     /// knows how many files there are until the walk ends).
     ///
     /// `detail` is the line of counts under the text ("37 of 1240 files · 2%", or
-    /// "1240 files found so far" while listing): the number that moves is what says
+    /// "1240 files seen so far" while listing): the number that moves is what says
     /// the scan has not stopped.
     ///
     /// The Stop button is not optional polish: a photo pass over 200 images runs long

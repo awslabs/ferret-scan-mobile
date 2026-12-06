@@ -66,17 +66,37 @@ final class DeviceScanCoordinator: ObservableObject {
     /// before: both showed no findings and no explanation.
     @Published private(set) var photoOutcome: PhotoOutcome?
 
-    struct PhotoOutcome {
+    struct PhotoOutcome: Equatable {
+        /// The photos the scan set out to look at (the most recent ones, up to the limit).
         let requested: Int
-        let read: Int
+        /// Photos that held text, which was read and scanned.
+        let withText: Int
+        /// Photos that were opened and held no text at all. They WERE looked at; there
+        /// was simply nothing in them to scan. Not a gap.
+        ///
+        /// This count used to be left out, and Home said "12 of 200 photos read" for a
+        /// library of 12 screenshots and 188 ordinary pictures: it read as 188 photos the
+        /// app could not read. Worse, a library with no text in it at all was told "None
+        /// of your 200 photos could be read", an iCloud explanation for photos that had
+        /// been read perfectly well.
+        let noText: Int
+        /// Photos whose image could not be loaded at all (mostly: stored only in iCloud,
+        /// which is not downloaded on purpose). These are the gap.
         let unreadable: Int
         let withFindings: Int
 
-        /// nil when nothing needs saying. Non-nil is a caveat the user must see.
         /// Whether the photo library was even looked at. Distinguishes "not asked" from
         /// "asked and found nothing", which read identically before.
         let attempted: Bool
 
+        /// Photos the scan actually looked at, with text or without.
+        var checked: Int { withText + noText }
+
+        /// nil when nothing needs saying. Non-nil is a caveat the user must see.
+        ///
+        /// Only a photo that could not be OPENED is a gap. A photo with no text in it was
+        /// looked at, and a scan stopped part-way has its own message; neither is "could
+        /// not be read".
         var caveat: String? {
             if !attempted {
                 // "Tap to set it up", not "Tap Scan My Device": this caveat is itself the
@@ -88,7 +108,7 @@ final class DeviceScanCoordinator: ObservableObject {
             if requested == 0 {
                 return "No photos were found in your library, so none were scanned."
             }
-            if read == 0 {
+            if unreadable >= requested {
                 return "None of your \(requested) photos could be read. Photos stored only in "
                      + "iCloud are not downloaded, so they can't be scanned."
             }
@@ -97,6 +117,30 @@ final class DeviceScanCoordinator: ObservableObject {
                      + "iCloud), so they weren't scanned."
             }
             return nil
+        }
+
+        /// What the scan did with the photos, as short phrases for the line under Review:
+        /// how many were looked at, then how many of those held text. Empty when the
+        /// library was not looked at or held no photos (the caveat covers those).
+        ///
+        /// "200 photos checked · 12 had text · 188 had no text" answers the two questions
+        /// "12 of 200 photos read" left open: were they all looked at, and why do only 12
+        /// appear in the results.
+        var summary: [String] {
+            guard attempted, requested > 0 else { return [] }
+            var parts = [checked == requested
+                ? "\(pluralized(requested, "photo")) checked"
+                : "\(checked) of \(pluralized(requested, "photo")) checked"]
+            guard checked > 0 else { return parts }
+            if withText == 0 {
+                parts.append(checked == 1 ? "it had no text" : "none had text")
+            } else if noText == 0 {
+                parts.append(checked == 1 ? "it had text" : "all had text")
+            } else {
+                parts.append("\(withText) had text")
+                parts.append("\(noText) had no text")
+            }
+            return parts
         }
     }
 
@@ -284,7 +328,7 @@ final class DeviceScanCoordinator: ObservableObject {
             // Reported, not skipped in silence. A device scan that never looked at the
             // photo library previously produced no photo rows and no explanation, which
             // reads as "your photos are clean" — the false-clean claim again.
-            photoOutcome = PhotoOutcome(requested: 0, read: 0, unreadable: 0,
+            photoOutcome = PhotoOutcome(requested: 0, withText: 0, noText: 0, unreadable: 0,
                                         withFindings: 0, attempted: false)
         }
         if PhotoLibraryAccess.current.canScan && !cancelled {
@@ -295,8 +339,8 @@ final class DeviceScanCoordinator: ObservableObject {
                              sensitivity: settings.sensitivity,
                              allDetectorsDisabled: settings.allDetectorsDisabled)
             let assets = PhotoLibraryAccess.recentImages(limit: settings.photoScanLimit)
-            photoOutcome = PhotoOutcome(requested: assets.count, read: 0, unreadable: 0,
-                                        withFindings: 0, attempted: true)
+            photoOutcome = PhotoOutcome(requested: assets.count, withText: 0, noText: 0,
+                                        unreadable: 0, withFindings: 0, attempted: true)
             if !assets.isEmpty {
                 phase = .scanningPhotos(done: 0, total: assets.count)
                 photos.scan(assets: assets)
@@ -344,8 +388,11 @@ final class DeviceScanCoordinator: ObservableObject {
                 }
 
                 vm.photoRemaskHandler = { [photos] in photos.maskAllRevealed() }
+                // Every photo lands in exactly one of the three counts: held text and
+                // was scanned, was opened and held none, or could not be opened.
                 photoOutcome = PhotoOutcome(requested: assets.count,
-                                            read: photos.scannedCount,
+                                            withText: photos.scannedCount,
+                                            noText: photos.noTextCount,
                                             unreadable: photos.unreadableCount,
                                             withFindings: photos.results.count,
                                             attempted: true)

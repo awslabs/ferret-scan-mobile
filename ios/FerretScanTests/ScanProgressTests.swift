@@ -107,21 +107,16 @@ final class ScanProgressTests: XCTestCase {
     /// must be one that was written whole, never half of one and half of another.
     func testTheBoxIsSafeToWriteAndReadFromDifferentThreads() {
         let box = ListingProgressBox()
-        let lock = NSLock()
-        var torn = 0
+        let torn = Readings()
         DispatchQueue.concurrentPerform(iterations: 2000) { i in
             if i.isMultiple(of: 2) {
                 box.set(ListingProgress(filesSeen: i, documents: i))
             } else {
                 let reading = box.get()
-                if reading.filesSeen != reading.documents {
-                    lock.lock()
-                    torn += 1
-                    lock.unlock()
-                }
+                if reading.filesSeen != reading.documents { torn.add(reading) }
             }
         }
-        XCTAssertEqual(torn, 0, "a reading mixed two writes")
+        XCTAssertEqual(torn.all, [], "a reading mixed two writes")
     }
 
     // MARK: - The counts are the engine's own
@@ -277,8 +272,8 @@ final class ScanProgressTests: XCTestCase {
     }
 }
 
-/// Collects what the finder reports. The engine calls back on its own thread, not the
-/// test's, so the readings are kept under a lock.
+/// Collects readings from threads other than the test's: the engine reports on its own
+/// thread, and the box test reads from many. Kept under a lock.
 private final class Readings: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [ListingProgress] = []

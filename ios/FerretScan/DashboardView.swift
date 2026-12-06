@@ -11,6 +11,10 @@ private enum DashboardDest: Hashable {
     case highRiskFiles
     case cleanFiles
     case filesWithFindings
+    // The yellow File Health tier: files that were opened but not checked completely
+    // and have no findings, so they would otherwise pass for clean. The tier and its
+    // legend entry were the only ones that could not be opened.
+    case notFullyExaminedFiles
     // A specific file's detail (level-2 drill-in from a drill-down list). Folded
     // into DashboardDest so the ENTIRE stack rides one homogeneous typed path:
     // a NavigationStack bound to [DashboardDest] silently drops a pushed String,
@@ -151,6 +155,13 @@ struct DashboardView: View {
             // The "Total Findings" tile routes here — to the files that contain the
             // findings, the useful destination for acting on them.
             DrillDownFileList(title: "Files with Findings", vm: vm, filter: { $0.findingCount > 0 })
+        case .notFullyExaminedFiles:
+            // The same filter the tier counts with (filesNotExaminedWithoutFindings), so
+            // the list holds exactly the number the legend names. A file that has
+            // findings AND was cut short is in the red or orange tier's list, where its
+            // row carries the same reason line.
+            DrillDownFileList(title: CoverageGapText.title, vm: vm,
+                              filter: { $0.findingCount == 0 && $0.notFullyExamined })
         case .findingsOfType(let type):
             // The REAL findings list, type-filtered — not a reveal-less list of its own.
             AllFindingsView(vm: vm, initialType: type, embedded: true)
@@ -365,6 +376,8 @@ struct DashboardView: View {
                     if notExaminedFiles > 0 {
                         Rectangle().fill(Color.yellow)
                             .frame(width: CGFloat(notExaminedFiles) / CGFloat(total) * w)
+                            .contentShape(Rectangle())
+                            .onTapGesture { navPath.append(.notFullyExaminedFiles) }
                     }
                     if cleanFiles > 0 {
                         Rectangle().fill(Color.green)
@@ -394,7 +407,11 @@ struct DashboardView: View {
                     }.buttonStyle(.plain)
                 }
                 if notExaminedFiles > 0 {
-                    legendDot(color: .yellow, label: "\(notExaminedFiles) not fully examined")
+                    Button { navPath.append(.notFullyExaminedFiles) } label: {
+                        legendDot(color: .yellow, label: "\(notExaminedFiles) not fully examined")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("FileHealthNotFullyExamined")
                 }
                 Button { navPath.append(.cleanFiles) } label: {
                     legendDot(color: .green, label: "\(cleanFiles) clean")
@@ -477,11 +494,16 @@ private struct DrillDownFileList: View {
                                     }
                                 }
                                 .font(.caption)
-                            } else {
+                            } else if file.findings.isVerifiedClean {
                                 Text("Clean")
                                     .font(.caption)
                                     .foregroundStyle(.green)
                             }
+                            // A file that was not fully examined says why, in every list
+                            // it appears in, and is never labelled Clean: this row used
+                            // to say "Clean" for any file with no findings, including one
+                            // that could not be opened (visible in All Scanned Files).
+                            CoverageGapReasonLine(file: file.findings)
                         }
                         Spacer()
                         if file.findings.findingCount > 0 {
