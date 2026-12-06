@@ -20,6 +20,7 @@
 | Remember folders (several; default on)                        | Scan My Device covers every remembered folder |
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
+| Photo locations (which photos store where they were taken)    | Device scan; a count and a list (iOS)        |
 
 ### Results & Insights
 
@@ -90,6 +91,7 @@
 | Grouped Scan History (flat / week / month)                       | ✅ Shipped (both platforms) | `InsightsView.swift`; `InsightsScreen.kt`/`InsightsMath`                                                                                                                                                        |
 | Home shell + persistent Home landing                             | ✅ Shipped (both platforms) | `RootTabView.swift`/`HomeView.swift`; `HomeLandingScreen.kt`/`MainActivity.kt` (Android keeps the drawer — SPEC §2.0 — with a real Home landing as the start destination: risk cards, launch pad, recent scans) |
 | Photo / OCR scan (Vision, on-device)                             | ✅ Shipped (both platforms) | `PhotoOCRScanner.swift`, `PhotoScanView`; `PhotoScanner.kt`/`PhotoScanCache.kt`/`PhotoScanScreen.kt` (ML Kit bundled, network perms stripped, AI overlay deferred to #15)                                        |
+| Photo locations (Home's line and list)                           | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome` (the engine's `METADATA` check decides; no finding, no coordinate kept)                                                 |
 | On-device AI second opinion (Foundation Models)                  | ✅ Shipped (both platforms) | `FindingVerifier.swift`; `AIVerifier.kt`/`OnDeviceVerifier.kt` (ML Kit GenAI Prompt → Gemini Nano via AICore; capability-gated, raise-only pure transform, no INTERNET perm)                                     |
 | Appearance System/Light/Dark (window-level)                      | ✅ Shipped (iOS)            | `FerretScanApp.swift` (WindowStyleApplier)                                                                                                                                                                      |
 | Refresh file list with delta banner                              | ✅ Shipped (both platforms) | `ScanViewModel`/`ContentView`; `ScanViewModel.kt`/`MainActivity.kt`                                                                                                                                             |
@@ -154,6 +156,20 @@ values if the app backgrounds mid-reveal. Entered from Home's "Photos" tile. iOS
 offline and its transitively-declared network permissions are stripped from the
 manifest, so the app ships with no network permission. The on-device AI second
 opinion overlay is deferred to backlog #15 (the folder scan shipped without it too).
+
+**Photo locations** — shipped iOS
+A device scan also says how many of the photos it checked store where they were
+taken ("143 of 200 photos store where they were taken") and Home lists them. Every
+photo the scan could open is asked, with text or without, HEIC included. The app
+reads the photo's position (the place Photos has for it, else the GPS tags in its
+file) and hands it to the engine as a one-pixel JPEG carrying nothing else, in a
+protected scratch file deleted right after; the engine's `METADATA` check decides
+whether it is a location, so the detector switch and the report level apply. A count
+and a list only: no finding is created, nothing is added to the totals or to
+Insights, and no coordinate is kept or shown. Not on the manual Scan Photos sheet:
+the system picker can leave a photo's location out before handing the photo over.
+iOS: `PhotoLocation.swift`, `PhotoLocationViews.swift`,
+`DeviceScanCoordinator.PhotoOutcome`. Android: not ported (SPEC §5, open gap).
 
 ### About: Results & Insights
 

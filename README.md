@@ -106,7 +106,11 @@ one its CLI uses:
 A file of any other kind (HEIC and RAW images included) is listed as skipped, never
 reported as clean. **Photos** are a separate path: the app reads them from your photo
 library in whatever format it holds them, extracts the text on-device with Vision OCR,
-and runs that text through the same engine.
+and runs that text through the same engine. On iOS a device scan also counts the photos
+that store where they were taken, HEIC included: the app reads each photo's position
+(the place Photos has for it, else the GPS tags in its file) and the engine decides
+whether it is a location. Home shows the count and the list. No finding is added and
+no coordinate is kept.
 
 ## Privacy
 
@@ -336,6 +340,13 @@ so until the builds are signed and notarized. See
 
 ### Recently shipped (iOS)
 
+- **Photo locations** — a device scan says how many of the photos it checked store
+  where they were taken ("143 of 200 photos store where they were taken") and Home
+  lists them, photos with no text and HEIC photos included. The app reads each photo's
+  position and hands it to the engine as a one-pixel JPEG; the engine's `METADATA`
+  check decides, so the detector switch and the report level apply. A count and a list
+  only: no finding, nothing in the totals or in Insights, no coordinate kept.
+  (`PhotoLocation.swift`, `PhotoLocationViews.swift`)
 - **Places** (#78) — iOS cannot read Downloads, iCloud Drive or On My iPhone without
   the user confirming each folder once in the Files screen, so the app makes that one
   tap: the first launch asks "Where should Ferret Scan look?", lists Photos and each

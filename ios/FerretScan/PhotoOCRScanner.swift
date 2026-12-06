@@ -247,6 +247,17 @@ final class PhotoOCRScanner: ObservableObject {
     /// absorb.
     @Published var unreadableCount = 0
 
+    /// Labels of the library photos that store where they were taken, in scan order.
+    ///
+    /// Set by the device scan's library pass only (`scan(assets:)`), for every photo it
+    /// could open, with text or without. What counts is the engine's decision
+    /// (PhotoLocation). Labels and nothing else: no coordinate is kept.
+    ///
+    /// The picker and the Mac's file route leave it empty. The system picker can leave a
+    /// photo's location out before handing the photo over, so a count there could say
+    /// "none" about photos that have one.
+    @Published var locationLabels: [String] = []
+
     /// OCR + scan the picked photos. Each photo's text goes to its own scratch
     /// file so findings stay attributable to the photo they came from.
     func scan(items: [PhotosPickerItem]) {
@@ -263,6 +274,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         cleanLabels = []
+        locationLabels = []
         // New scan → drop all prior reveal/AI state (new photos get fresh UUIDs, so
         // old verdicts/reveals would otherwise linger as dead entries).
         revealedByPhoto = [:]
@@ -371,6 +383,7 @@ final class PhotoOCRScanner: ObservableObject {
         noTextCount = 0
         unreadableCount = 0
         cleanLabels = []
+        locationLabels = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -378,6 +391,9 @@ final class PhotoOCRScanner: ObservableObject {
 
         let checks = self.checks
         let policy = self.policy
+        // Asked once: with the METADATA detector switched off there is no location
+        // check to run, so no photo is read for one.
+        let checksLocation = PhotoLocation.isChecked(by: checks)
         let total = assets.count
         let scanStart = Date()
 
@@ -391,6 +407,7 @@ final class PhotoOCRScanner: ObservableObject {
             var scanned = 0
             var unreadable = 0
             var clean: [String] = []
+            var located: [String] = []
 
             for (idx, asset) in assets.enumerated() {
                 if Task.isCancelled { break }
@@ -419,6 +436,26 @@ final class PhotoOCRScanner: ObservableObject {
                     continue
                 }
 
+                // Where the photo was taken, when it says. Asked of every photo that
+                // could be opened, and BEFORE the text pass: a picture with no text in it
+                // is the commonest photo with a location, and it leaves this iteration at
+                // `noText` below. The place Photos has for the asset is read first
+                // because it costs nothing; a photo with none still has its own file's
+                // GPS tags read. The engine decides what counts (PhotoLocation).
+                if checksLocation {
+                    let inPhotos = asset.location.flatMap {
+                        PhotoLocation.Position(latitude: $0.coordinate.latitude,
+                                               longitude: $0.coordinate.longitude)
+                    }
+                    let reported = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        guard let position = inPhotos ?? PhotoLocation.position(in: data) else {
+                            return false
+                        }
+                        return PhotoLocation.isReported(position, checks: checks, policy: policy)
+                    }.value
+                    if reported { located.append(label) }
+                }
+
                 if let result = await ocrAndScan(cgImage: cgImage, imageData: data, label: label,
                                                   checks: checks, sensitivity: sensitivity) {
                     scanned += 1
@@ -440,6 +477,7 @@ final class PhotoOCRScanner: ObservableObject {
             self.noTextCount = noText
             self.unreadableCount = unreadable
             self.cleanLabels = clean
+            self.locationLabels = located
             self.isScanning = false
 
             let high = collected.reduce(0) { $0 + $1.findings.high }
@@ -507,6 +545,7 @@ final class PhotoOCRScanner: ObservableObject {
         noTextCount = 0
         unreadableCount = 0
         cleanLabels = []
+        locationLabels = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -697,6 +736,7 @@ final class PhotoOCRScanner: ObservableObject {
         results = []
         scannedCount = 0
         noTextCount = 0
+        locationLabels = []
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]

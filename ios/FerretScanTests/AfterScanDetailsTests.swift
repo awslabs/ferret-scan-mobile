@@ -17,9 +17,9 @@ final class AfterScanDetailsTests: XCTestCase {
     private typealias Outcome = DeviceScanCoordinator.PhotoOutcome
 
     private func photos(_ requested: Int, withText: Int, noText: Int, unreadable: Int = 0,
-                        attempted: Bool = true) -> Outcome {
+                        withLocation: [String] = [], attempted: Bool = true) -> Outcome {
         Outcome(requested: requested, withText: withText, noText: noText, unreadable: unreadable,
-                withFindings: 0, attempted: attempted)
+                withFindings: 0, locationLabels: withLocation, attempted: attempted)
     }
 
     // MARK: - Photos
@@ -89,6 +89,46 @@ final class AfterScanDetailsTests: XCTestCase {
         let emptyLibrary = photos(0, withText: 0, noText: 0)
         XCTAssertEqual(emptyLibrary.summary, [])
         XCTAssertTrue(try XCTUnwrap(emptyLibrary.caveat).hasPrefix("No photos were found"))
+    }
+
+    // MARK: - Photos that store where they were taken
+
+    /// A third finding from the same iPhone: a camera roll of geotagged photos, and no
+    /// word about location anywhere. The line counts against the photos that were
+    /// checked, the number the summary beside it already shows, and the list it opens
+    /// holds exactly the photos it counts.
+    func testTheLocationLineCountsAgainstThePhotosThatWereChecked() {
+        let labels = (1...143).map { "Photo \($0)" }
+        let outcome = photos(200, withText: 12, noText: 188, withLocation: labels)
+        XCTAssertEqual(outcome.locationLine,
+                       "143 of 200 photos store where they were taken. Tap to see which.")
+        XCTAssertEqual(outcome.withLocation, 143)
+        XCTAssertEqual(outcome.locationLabels, labels, "the list and the count are one value")
+        XCTAssertNil(outcome.caveat, "a photo that stores a location was read; it is not a gap")
+    }
+
+    /// A photo that could not be opened was not asked, so it is in neither number.
+    func testPhotosThatCouldNotBeOpenedAreNotInTheLocationLine() {
+        let outcome = photos(200, withText: 10, noText: 180, unreadable: 10,
+                             withLocation: ["Photo 1", "Photo 2"])
+        XCTAssertEqual(outcome.summary.first, "190 of 200 photos checked")
+        XCTAssertEqual(outcome.locationLine,
+                       "2 of 190 photos store where they were taken. Tap to see which.")
+    }
+
+    /// The commonest photo with a location is one with no text in it, the kind the
+    /// text pass reports nothing about.
+    func testAPhotoWithNoTextCanStoreALocation() {
+        let outcome = photos(3, withText: 0, noText: 3, withLocation: ["Photo 2"])
+        XCTAssertEqual(outcome.summary, ["3 photos checked", "none had text"])
+        XCTAssertEqual(outcome.locationLine,
+                       "1 of 3 photos stores where it was taken. Tap to see it.")
+    }
+
+    func testThereIsNoLocationLineWhenNoPhotoStoresOne() {
+        XCTAssertNil(photos(200, withText: 12, noText: 188).locationLine)
+        XCTAssertNil(photos(0, withText: 0, noText: 0).locationLine)
+        XCTAssertNil(photos(0, withText: 0, noText: 0, attempted: false).locationLine)
     }
 
     // MARK: - Files that were not fully examined

@@ -115,7 +115,11 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         # Photo OCR scan: photos are read on-device only (Vision OCR + local scan).
-        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs. Nothing is uploaded and photos never leave your device."
+        # The device scan also checks whether each photo stores where it was taken
+        # (PhotoLocation.swift), so the question iOS asks says so. Keep it identical in
+        # the committed FerretScan/Info.plist, which xcodegen regenerates from here. The
+        # Mac's string below is unchanged: the Mac has no photo-library pass.
+        NSPhotoLibraryUsageDescription: "Ferret Scan reads text in your photos (on-device) to check for sensitive data like screenshots of logins or photos of IDs, and checks whether photos store where they were taken. Nothing is uploaded and photos never leave your device."
         # TelemetryDeck App ID. EMPTY by default: telemetry is fully dormant (SDK
         # never initialized, no connection attempted) until a release build injects
         # the ID, e.g. xcodebuild ... TELEMETRY_DECK_APP_ID_IOS=<uuid>. Never commit a
