@@ -320,13 +320,12 @@ other way.
 
 Releases are `vX.Y.Z` tags; the version is `MARKETING_VERSION` in
 [`ios/project.yml`](ios/project.yml), shared by iOS and macOS, and the release
-workflow refuses a tag that disagrees with it. A tag publishes a GitHub pre-release
-with the macOS zip, the unsigned iOS IPA and their checksums, and its notes open with
-what "unsigned" means on each platform. The IPA installs on an iPhone only after you
-sign it with your own Apple ID (a free Personal Team and Developer Mode are enough;
-the signature lasts 7 days). These are unsigned test builds, and this repository is
-public, so they are published as pre-releases; normal releases wait until the builds
-are signed and notarized. See
+workflow refuses a tag that disagrees with it. A tag publishes a GitHub release with
+the macOS zip, the unsigned iOS IPA and their checksums, and its notes open with what
+"unsigned" means on each platform. The IPA installs on an iPhone only after you sign
+it with your own Apple ID (a free Personal Team and Developer Mode are enough; the
+signature lasts 7 days), and macOS blocks the Mac app until you allow it. Both stay
+so until the builds are signed and notarized. See
 [`CONTRIBUTING.md`](CONTRIBUTING.md#cutting-a-release-ios-and-macos).
 
 ## Status
