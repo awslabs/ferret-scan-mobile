@@ -774,6 +774,17 @@ final class PhotoOCRScanner: ObservableObject {
         return revealedByPhoto[photo.id]
     }
 
+    /// The pictures of the photos behind a results row, for the results screen to show
+    /// once its values are revealed.
+    ///
+    /// Every match, not the first: the row's path is the hash of the photo's text, so
+    /// two photos holding the same text are one row (see `PhotoResult.assetIdentifier`),
+    /// and showing one of them would pass it off as the only photo the findings are in.
+    /// Empty when this scanner did not scan that photo.
+    func pictures(forPath path: String) -> [PlatformImage] {
+        results.filter { $0.findings.path == path }.map(\.image)
+    }
+
     /// Fetch the raw values for a photo once (re-scan the SAME OCR text with
     /// showMatch=true — deterministic, same order, so we index by position).
     /// Cached in `revealedByPhoto`; individual display is controlled by

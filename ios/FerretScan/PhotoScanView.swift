@@ -340,6 +340,11 @@ struct PhotoScanContent: View {
                 }
 
                 dashboardVM.photoRemaskHandler = { [scanner] in scanner.maskAllRevealed() }
+                // The same for the picture, so a photo row shows its photo in the shared
+                // results whichever route scanned it.
+                dashboardVM.photoPictureProvider = { [scanner] path in
+                    scanner.pictures(forPath: path)
+                }
                 dashboardVM.loadExternalResults(sourceName: "Photos", results: findings,
                                                  totalScanned: scanner.scannedCount,
                                                  cleanNames: scanner.cleanLabels,

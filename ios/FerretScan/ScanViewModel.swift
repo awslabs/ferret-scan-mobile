@@ -885,6 +885,26 @@ final class ScanViewModel: ObservableObject {
     /// Whether photo findings in this result set can be unmasked.
     var canRevealPhotos: Bool { photoRevealProvider != nil }
 
+    /// Supplies the picture behind a `photo:` row, when something still holds it.
+    ///
+    /// After a device scan the results name a photo "Photo 9 · date" and showed no
+    /// picture, so there was no telling which photo a finding was in (found on a real
+    /// iPhone). A library photo has no name; the picture is what identifies it. The
+    /// scanner that produced the row keeps the picture for as long as its results are
+    /// loaded, so it is injected the way `photoRevealProvider` is, by the same owners.
+    ///
+    /// An array because a photo row is keyed by its text: two photos holding the same
+    /// text share one row, and the row is about both. nil, or an empty answer, means no
+    /// picture is available (a folder scan, or results whose scanner is gone).
+    var photoPictureProvider: ((String) -> [PlatformImage])?
+
+    /// The pictures behind the row at `path`. Empty for anything that is not a photo
+    /// row, without asking the provider.
+    func photoPictures(for path: String) -> [PlatformImage] {
+        guard path.hasPrefix("photo:") else { return [] }
+        return photoPictureProvider?(path) ?? []
+    }
+
     func revealValues(for path: String) {
         // Photo findings never had a revealable route in the results list — the view
         // hard-refused a `photo:` path and told the user to "open this photo from the
