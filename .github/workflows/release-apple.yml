@@ -27,20 +27,23 @@
 # a change to this file is exercised before it is merged: a workflow can be started
 # by hand only once it exists on the default branch.
 #
-# PUBLISHED, NOT DRAFT (decided 2026-12-05)
+# PUBLISHED AS A PRE-RELEASE
 #
-# Up to 0.3.0 the release was left as a draft pre-release for a person to publish.
-# It is now published as a normal release, so the repository's Releases box shows it
-# the way the engine's does. Both builds are still unsigned test builds, and the
-# notes say so before anything else. That is acceptable while this repository is
-# PRIVATE: only people with access to it can see or download them.
+# The release is published, not left as a draft, and it is marked as a pre-release.
+# This repository is PUBLIC, so anyone can download what is published here, and both
+# builds are unsigned test builds (the notes say so before anything else). A public
+# "Latest" release of an unsigned Mac app teaches every downloader to clear the
+# quarantine flag, which is the habit notarization exists to prevent.
 #
-#   BEFORE THIS REPOSITORY IS MADE PUBLIC, either sign and notarize the builds (a
-#   Developer ID certificate for the Mac, the Apple Developer Program for the
-#   iPhone) or publish them as pre-releases again (`--prerelease` in the publish
-#   step). A public "Latest" release of an unsigned Mac app teaches every
-#   downloader to clear the quarantine flag, which is the habit notarization exists
-#   to prevent.
+#   To publish normal releases, sign and notarize the builds first (a Developer ID
+#   certificate for the Mac, the Apple Developer Program for the iPhone), then drop
+#   `--prerelease` from the publish step.
+#
+# History, because this file once said otherwise: up to 0.3.0 the release was a
+# draft pre-release for a person to publish. On 2026-12-05 it became a normal
+# published release, on the stated ground that the repository was private. It was
+# not: it has been public since it was created on 2026-08-08, so v0.3.0 went out as
+# a public "Latest" release. From 0.4.0 on a tag publishes a pre-release.
 #
 # TELEMETRY: THE ONE PLACE THE APP IDS ARE INJECTED
 #
@@ -1080,8 +1083,8 @@ jobs:
   # Separate job on purpose: it is the only one with `contents: write`, so the jobs
   # that run third-party toolchains and compile the engine keep a read-only token.
   #
-  # PUBLISHED and "Latest", like the engine's releases; the header says why, and
-  # what has to change before this repository goes public.
+  # PUBLISHED as a PRE-RELEASE: the repository is public and the builds are unsigned.
+  # The header says why, and what has to happen before `--prerelease` is dropped.
   publish:
     name: Publish the release (tags only)
     needs: assemble
@@ -1112,16 +1115,20 @@ jobs:
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             # A re-run, or a release someone already made for this tag: refresh its
             # files and make sure it is published. Its notes are left alone, so text a
-            # person edited on the release page is not overwritten.
+            # person edited on the release page is not overwritten, and so is its
+            # pre-release mark: whoever set or cleared it by hand meant to.
             echo "Release $TAG already exists: refreshing its files."
             gh release upload "$TAG" --repo "$REPO" --clobber "${FILES[@]}"
             gh release edit "$TAG" --repo "$REPO" --draft=false
           else
             # --verify-tag: the release must never create a tag by itself.
             # --generate-notes: GitHub appends its "What's Changed" list to notes.md.
+            # --prerelease: unsigned builds on a public repository are not offered as
+            # the latest release (see the header). GitHub never marks a pre-release
+            # "Latest".
             # gh uploads the files to a draft and publishes it only once they are all
             # there, so a half-filled release is never visible.
-            gh release create "$TAG" --repo "$REPO" --verify-tag \
+            gh release create "$TAG" --repo "$REPO" --verify-tag --prerelease \
               --title "$TAG" --notes-file notes.md --generate-notes \
               "${FILES[@]}"
           fi
