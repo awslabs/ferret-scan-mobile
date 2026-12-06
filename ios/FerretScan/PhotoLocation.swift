@@ -1,0 +1,176 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import CoreGraphics
+import Foundation
+import ImageIO
+
+// Which photos store where they were taken.
+//
+// The photo pass reads the text in a picture and scans that text. It never looked at the
+// picture's own details, so a camera roll full of geotagged photos reported no location
+// at all (found on a real iPhone: "I do not see reports of GPS"). The engine cannot be
+// given the photo file instead: it reads image details from JPEG, PNG, GIF, BMP, WebP
+// and TIFF, and the iPhone camera writes HEIC.
+//
+// WHO DECIDES (SPEC §7.3: detection is the engine's, never Swift's). The app does two
+// things here, and neither is detection:
+//   1. it asks the system where the photo was taken: the place Photos has for it, else
+//      the GPS tags in its file, which ImageIO reads in every format, HEIC included;
+//   2. it hands that position to the engine in the one form the engine reads a location
+//      in, a JPEG's GPS tags, as a one-pixel image that carries nothing else.
+// The engine's METADATA check then reports a GPS finding or does not, exactly as it
+// would for a JPEG in a folder, and the photo counts when it does. This is the photo
+// pass's own pattern: Vision extracts the text, the engine judges it.
+//
+// WHAT COMES OUT is a count and a list of photos, not findings. One finding per photo
+// would be up to 200 high-risk rows on a default scan, burying everything else. No
+// coordinate is kept or shown: the one-pixel image is on disk for the length of one
+// engine call, protected and deleted like the text of a photo.
+
+enum PhotoLocation {
+    /// A place on the map in signed degrees: south and west are negative.
+    struct Position: Equatable, Sendable {
+        let latitude: Double
+        let longitude: Double
+
+        /// nil unless the pair is a place at all: two finite numbers, a latitude within
+        /// 90 degrees of the equator and a longitude within 180 of Greenwich. Whether a
+        /// place is worth reporting is the engine's decision and is not made here.
+        init?(latitude: Double?, longitude: Double?) {
+            guard let latitude, let longitude,
+                  latitude.isFinite, longitude.isFinite,
+                  abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
+            self.latitude = latitude
+            self.longitude = longitude
+        }
+
+        /// From the form an image file uses: a size, and a letter for the hemisphere
+        /// ("N" or "S", "E" or "W"). A missing letter leaves the number as it is.
+        init?(latitude: Double?, latitudeRef: String?, longitude: Double?, longitudeRef: String?) {
+            self.init(latitude: latitude.map { Self.signed($0, ref: latitudeRef, negative: "S") },
+                      longitude: longitude.map { Self.signed($0, ref: longitudeRef, negative: "W") })
+        }
+
+        private static func signed(_ value: Double, ref: String?, negative: String) -> Double {
+            guard let letter = ref?.trimmingCharacters(in: .whitespaces).uppercased(),
+                  !letter.isEmpty else { return value }
+            return letter.hasPrefix(negative) ? -abs(value) : abs(value)
+        }
+
+        /// The hemisphere letters an image file stores beside the sizes.
+        var latitudeRef: String { latitude < 0 ? "S" : "N" }
+        var longitudeRef: String { longitude < 0 ? "W" : "E" }
+    }
+
+    /// The engine check that owns locations, and the finding type it reports for one.
+    static let check = "METADATA"
+    static let findingType = "GPS"
+
+    /// Whether the detectors the user left on include that check. An empty list is the
+    /// engine's "all of them" (ScanSettings.enabledChecks).
+    static func isChecked(by checks: [String]) -> Bool {
+        checks.isEmpty || checks.contains(check)
+    }
+}
+
+/// The words for it, in one place so Home's line and the list it opens agree, and so
+/// the unit suite pins them in the iOS bundle and in the Mac bundle alike.
+enum PhotoLocationText {
+    /// The title of the list Home opens.
+    static let title = "Photos With a Location"
+
+    /// Home's line under Review, or nil when no photo that was checked stores a
+    /// location. `checked` is the count Home's photo summary already shows ("200 photos
+    /// checked"), so the two lines name the same photos. It says what tapping it shows,
+    /// because a line of small text does not look like a button.
+    static func homeLine(withLocation: Int, checked: Int) -> String? {
+        guard withLocation > 0, checked > 0 else { return nil }
+        if checked == 1 {
+            return "The photo stores where it was taken. Tap to see it."
+        }
+        if withLocation >= checked {
+            return "All \(checked) photos store where they were taken. Tap to see them."
+        }
+        if withLocation == 1 {
+            return "1 of \(checked) photos stores where it was taken. Tap to see it."
+        }
+        return "\(withLocation) of \(checked) photos store where they were taken. Tap to see which."
+    }
+
+    /// Under the list: what it means, what to do about it, and what the app did not do.
+    static let listFooter = "Each of these photos has the place it was taken saved with it, "
+        + "and anyone you send the original to can read it. To send one without it, tap "
+        + "Options on the share screen in Photos and turn off Location. Ferret Scan does not "
+        + "keep the coordinates, and these photos are not counted as findings."
+}
+
+// MARK: - Reading the photo, asking the engine
+
+extension PhotoLocation {
+    /// The position in an image file's own GPS tags, or nil when it has none.
+    ///
+    /// Reads the file's properties only. No pixel is decoded, so a 48-megapixel photo
+    /// costs the same as a screenshot.
+    static func position(in imageData: Data) -> Position? {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any]
+        else { return nil }
+        return Position(
+            latitude: (gps[kCGImagePropertyGPSLatitude as String] as? NSNumber)?.doubleValue,
+            latitudeRef: gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
+            longitude: (gps[kCGImagePropertyGPSLongitude as String] as? NSNumber)?.doubleValue,
+            longitudeRef: gps[kCGImagePropertyGPSLongitudeRef as String] as? String)
+    }
+
+    /// A one-pixel JPEG whose only metadata is `position`: the form the engine reads a
+    /// location in. nil if the image could not be written.
+    static func carrier(for position: Position) -> Data? {
+        guard let pixel = onePixel else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return nil }
+        let gps: [String: Any] = [
+            kCGImagePropertyGPSLatitude as String: abs(position.latitude),
+            kCGImagePropertyGPSLatitudeRef as String: position.latitudeRef,
+            kCGImagePropertyGPSLongitude as String: abs(position.longitude),
+            kCGImagePropertyGPSLongitudeRef as String: position.longitudeRef,
+        ]
+        let properties: [String: Any] = [kCGImagePropertyGPSDictionary as String: gps]
+        CGImageDestinationAddImage(destination, pixel, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+
+    private static let onePixel: CGImage? = CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+
+    /// Whether the engine reports a location for `position`, at the user's settings.
+    ///
+    /// The engine's answer, not the app's. The position goes to the METADATA check as a
+    /// file, like everything else this app scans, so the answer honours the detector
+    /// switch (off means it is not asked, and the answer is no) and the report level.
+    ///
+    /// The file follows the photo pass's scratch lifecycle: written protected, scanned,
+    /// deleted. Its folder shares the `scan-` prefix, so the launch and background sweeps
+    /// (ScanViewModel.purgeScratch) remove one that a crash left behind.
+    static func isReported(_ position: Position, checks: [String], policy: FindingPolicy) -> Bool {
+        guard isChecked(by: checks), let image = carrier(for: position) else { return false }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scan-location-\(UUID().uuidString)", isDirectory: true)
+        let file = dir.appendingPathComponent("location.jpg")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try image.write(to: file, options: .atomic)
+            FileProtection.harden(directory: dir, file: file)
+        } catch {
+            return false
+        }
+        guard let result = Scanner.scan(paths: [file.path], checks: [check]).first else { return false }
+        return policy.apply(to: result).findings.contains { $0.type == findingType }
+    }
+}

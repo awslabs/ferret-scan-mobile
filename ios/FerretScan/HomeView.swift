@@ -32,6 +32,9 @@ struct HomeView: View {
     /// The list of files the last scan could not check completely, with each one's
     /// reason; opened from the line under Review.
     @State private var showingCoverageGaps = false
+    /// The list of photos that store where they were taken; opened from its own line
+    /// under Review.
+    @State private var showingPhotoLocations = false
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
@@ -353,6 +356,7 @@ struct HomeView: View {
                 }
                 .accessibilityIdentifier("PhotoScanCaveat")
             }
+            photoLocationLine
 
             HStack(spacing: 18) {
                 Button("Scan again") { startDeviceScan() }
@@ -391,6 +395,33 @@ struct HomeView: View {
             // sheets hang off different views.
             .sheet(isPresented: $showingCoverageGaps) {
                 CoverageGapsSheet(vm: vm)
+            }
+        }
+    }
+
+    /// Photos that store where they were taken, as a line that opens the list of them.
+    ///
+    /// The photo pass read the text in a picture and nothing about the picture, so a
+    /// camera roll of geotagged photos said nothing about location. It is one line and
+    /// a list, not a finding per photo: a default scan covers 200 photos and most
+    /// camera photos store a location, so findings would bury everything else.
+    ///
+    /// Not amber. Amber here means the scan could not vouch for something, and nothing
+    /// was missed: this is a fact about the photos, so it takes the button's own color.
+    @ViewBuilder
+    private var photoLocationLine: some View {
+        if let outcome = deviceScan.photoOutcome, let line = outcome.locationLine {
+            Button {
+                showingPhotoLocations = true
+            } label: {
+                Text(line)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityIdentifier("PhotoLocations")
+            // On its own button, like the list above: each sheet hangs off its own view.
+            .sheet(isPresented: $showingPhotoLocations) {
+                PhotoLocationsSheet(labels: outcome.locationLabels)
             }
         }
     }
