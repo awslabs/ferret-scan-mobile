@@ -29,7 +29,7 @@ final class ScanDetailsUITests: XCTestCase {
 
     func testTheRowOnHomeOpensTheDetailsOfTheScan() {
         let app = Self.makeAppUnderTest()
-        app.launchArguments = ["-seedDeviceScan", "-reportEverything"]
+        app.launchArguments = ["-seedDeviceScan", "-reportEverything", "-locationServices", "1"]
         app.launch()
 
         // Home: Review, the counts, and ONE row for everything else the scan has to say.
@@ -83,6 +83,19 @@ final class ScanDetailsUITests: XCTestCase {
         XCTAssertTrue(locations.exists,
                       "no row for the photos that store a location. \(rowsOnScreen(app))")
 
+        // The camera: eight of the ten newest sample photos store a location and
+        // Location Services is on, so the screen says it is probably still adding one,
+        // shows what that was read from, and gives the steps for stopping it.
+        let stop = row("cameraTurnOff", in: app)
+        scroll(app, until: stop)
+        XCTAssertTrue(says("The camera is probably still adding a location to new photos.", in: app),
+                      "the screen does not say what the camera is doing. \(rowsOnScreen(app))")
+        XCTAssertTrue(says("8 of your 10 newest camera photos store one.", in: app),
+                      "the line about the camera does not show what it was read from")
+        XCTAssertTrue(stop.exists, "no steps for stopping the camera. \(rowsOnScreen(app))")
+        XCTAssertTrue(says("Privacy & Security", in: app),
+                      "the steps do not name where the setting is")
+
         // Scanned with: the settings the scan ran with, the one that changed since by
         // name with both values, and Scan again right under it.
         let scanAgain = app.buttons["ScanDetailsScanAgain"]
@@ -94,6 +107,33 @@ final class ScanDetailsUITests: XCTestCase {
         XCTAssertTrue(says("You changed Report from High risk only to Everything after this scan.",
                            in: app),
                       "the screen does not say which setting changed. \(rowsOnScreen(app))")
+    }
+
+    /// With Location Services off for the device, the camera cannot add a location. The
+    /// screen says so as a fact and leaves out the steps for stopping it, while the steps
+    /// for the photos that already have one stay. `-locationServices 0` pins the switch,
+    /// so the simulator's own setting is not touched.
+    func testWithLocationServicesOffTheScreenSaysSoAndOffersNoStepsForTheCamera() {
+        let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-seedDeviceScan", "-locationServices", "0"]
+        app.launch()
+
+        let homeRow = app.buttons["ScanDetails"]
+        XCTAssertTrue(homeRow.waitForHittable(timeout: 30), "no Scan details row on Home")
+        homeRow.tap()
+        XCTAssertTrue(app.navigationBars["Scan Details"].waitForExistence(timeout: 10),
+                      "the row did not open the scan details screen")
+
+        let share = row("shareWithoutLocation", in: app)
+        scroll(app, until: share)
+        XCTAssertTrue(share.exists,
+                      "no steps for sending a photo without its location. \(rowsOnScreen(app))")
+        XCTAssertTrue(says("Location Services is off on this", in: app),
+                      "the screen does not say Location Services is off. \(rowsOnScreen(app))")
+        XCTAssertFalse(row("cameraTurnOff", in: app).exists,
+                       "steps for stopping the camera are shown although it cannot add a location")
+        XCTAssertFalse(says("probably", in: app),
+                       "with the switch off nothing is a guess, so nothing should say probably")
     }
 
     // MARK: - Helpers

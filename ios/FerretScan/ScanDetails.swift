@@ -244,11 +244,50 @@ extension ScanDetails {
         return rows
     }
 
-    /// "Photo locations": the line Home used to carry, which opens the pictures. Empty
-    /// when no photo that was checked stores a location, and then there is no section.
-    var locationRows: [ScanDetailRow] {
-        guard let line = photos?.locationLine else { return [] }
-        return [ScanDetailRow(id: "locations", title: line, opens: .photosWithLocation)]
+    /// "Photo locations": the line Home used to carry, which opens the pictures; what
+    /// the camera is probably doing; and what to do about it. Empty when no photo that
+    /// was checked stores a location, and then there is no section: none of this is
+    /// worth saying about photos that carry no location.
+    ///
+    /// `locationServicesOn` is the device-wide switch as the screen last read it, nil
+    /// until then. The steps for the camera show only while it is probably still adding
+    /// a location. The steps for a photo that already has one show whenever this
+    /// section does, because they are about those photos.
+    func locationRows(locationServicesOn: Bool? = nil,
+                      device: String = PlaceKind.deviceWord) -> [ScanDetailRow] {
+        guard let photos, let line = photos.locationLine else { return [] }
+        var rows = [ScanDetailRow(id: "locations", title: line, opens: .photosWithLocation)]
+        let status = cameraStatus(locationServicesOn: locationServicesOn)
+        if let says = CameraLocationText.status(status, device: device) {
+            rows.append(ScanDetailRow(id: "cameraStatus", title: says,
+                                      detail: CameraLocationText.evidence(status)))
+        }
+        if status.offersTurnOffSteps {
+            rows.append(ScanDetailRow(id: "cameraTurnOff", title: CameraLocationText.turnOffTitle,
+                                      detail: CameraLocationText.turnOffSteps))
+        }
+        rows.append(ScanDetailRow(id: "shareWithoutLocation", title: CameraLocationText.shareTitle,
+                                  detail: CameraLocationText.shareSteps))
+        rows.append(ScanDetailRow(id: "removeLocation", title: CameraLocationText.removeTitle,
+                                  detail: CameraLocationText.removeSteps))
+        return rows
+    }
+
+    /// What can be said about the camera's location setting after this scan.
+    func cameraStatus(locationServicesOn: Bool?) -> CameraLocationStatus {
+        CameraLocationStatus.current(newest: photos?.newestCameraPhotos,
+                                     locationServicesOn: locationServicesOn)
+    }
+
+    /// Under "Photo locations": why the line about the camera says "probably". nil when
+    /// that line is not drawn from the photos (no section, nothing known, or Location
+    /// Services off, which is certain).
+    func locationFootnote(locationServicesOn: Bool?) -> String? {
+        guard photos?.locationLine != nil else { return nil }
+        switch cameraStatus(locationServicesOn: locationServicesOn) {
+        case .stillAdding, .stopped: return CameraLocationText.howItIsKnown
+        case .locationServicesOff, .unknown: return nil
+        }
     }
 
     /// "Scanned with": the settings this scan ran with, by the names Settings gives

@@ -21,6 +21,7 @@
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
 | Photo locations (which photos store where they were taken)    | Device scan; a count and the pictures (iOS)  |
+| Camera location (is the camera still adding one, and the fix) | Device scan; on the scan details screen (iOS) |
 | Scan details (what was scanned, what was not checked)         | Device scan; one row on Home opens it (iOS)  |
 
 ### Results & Insights
@@ -93,6 +94,7 @@
 | Home shell + persistent Home landing                             | ✅ Shipped (both platforms) | `RootTabView.swift`/`HomeView.swift`; `HomeLandingScreen.kt`/`MainActivity.kt` (Android keeps the drawer — SPEC §2.0 — with a real Home landing as the start destination: risk cards, launch pad, recent scans) |
 | Photo / OCR scan (Vision, on-device)                             | ✅ Shipped (both platforms) | `PhotoOCRScanner.swift`, `PhotoScanView`; `PhotoScanner.kt`/`PhotoScanCache.kt`/`PhotoScanScreen.kt` (ML Kit bundled, network perms stripped, AI overlay deferred to #15)                                        |
 | Photo locations (the count and the pictures)                     | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome`, `PhotoLibraryAccess.thumbnail` (the engine's `METADATA` check decides; no finding, no coordinate and no copy of a photo kept) |
+| Camera location (what the camera is probably doing, and steps)   | ✅ Shipped (iOS)            | `CameraLocation.swift` (the rule and the words, unit-tested), `Platform/LocationServicesSwitch.swift` (the device's Location Services switch; no permission asked), `PhotoOCRScanner.swift` (the newest camera photos) |
 | Scan details (Home's row and the screen it opens)                | ✅ Shipped (iOS)            | `ScanDetails.swift` (what the row and the screen say, unit-tested), `Components/ScanDetailsView.swift`, `HomeView.swift`, `DeviceScanCoordinator.swift`                                                          |
 | On-device AI second opinion (Foundation Models)                  | ✅ Shipped (both platforms) | `FindingVerifier.swift`; `AIVerifier.kt`/`OnDeviceVerifier.kt` (ML Kit GenAI Prompt → Gemini Nano via AICore; capability-gated, raise-only pure transform, no INTERNET perm)                                     |
 | Appearance System/Light/Dark (window-level)                      | ✅ Shipped (iOS)            | `FerretScanApp.swift` (WindowStyleApplier)                                                                                                                                                                      |
@@ -194,6 +196,23 @@ Insights, and no coordinate is kept or shown. Not on the manual Scan Photos shee
 the system picker can leave a photo's location out before handing the photo over.
 iOS: `PhotoLocation.swift`, `PhotoLocationViews.swift`,
 `DeviceScanCoordinator.PhotoOutcome`. Android: not ported (SPEC §5, open gap).
+
+**Camera location** — shipped iOS
+When photos store a location, the scan details screen also says what the camera is
+probably doing with new photos. iOS gives an app no way to read the Camera's own
+location setting, so two other things are read: the ten newest camera photos the scan
+opened (photos whose file names a camera, which leaves out screenshots and most saved
+pictures) and whether Location Services is on for the device. With the switch off the
+screen says as a fact that the camera does not add a location. Otherwise it says the
+camera "is probably still adding", "may still be adding" or "has probably stopped
+adding" a location, with the count it read that from ("8 of your 10 newest camera
+photos store one."). While the camera is probably still adding it, the screen gives
+Apple's steps for stopping it (Settings, Privacy & Security, Location Services,
+Camera, Never). The steps for sending a photo without its location and for removing it
+from a photo show whenever photos have one. The app asks for no location permission
+and never asks where the device is. Nothing here is a finding and nothing is stored.
+iOS: `CameraLocation.swift`, `Platform/LocationServicesSwitch.swift`. Android: not
+ported (SPEC §5, open gap).
 
 ### About: Results & Insights
 

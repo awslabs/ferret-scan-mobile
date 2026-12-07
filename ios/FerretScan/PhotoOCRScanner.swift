@@ -260,6 +260,15 @@ final class PhotoOCRScanner: ObservableObject {
     /// "none" about photos that have one.
     @Published var locatedPhotos: [LocatedPhoto] = []
 
+    /// The newest camera photos the library pass opened, and how many of them store a
+    /// location: what the scan details screen reads the camera's setting from
+    /// (CameraLocation.swift). The pass reads the library newest first, so these are
+    /// the first camera photos it opens.
+    ///
+    /// nil outside the device scan's library pass, and when the location check is off:
+    /// with no answer about a photo's location there is nothing to count.
+    @Published var newestCameraPhotos: NewestCameraPhotos?
+
     /// OCR + scan the picked photos. Each photo's text goes to its own scratch
     /// file so findings stay attributable to the photo they came from.
     func scan(items: [PhotosPickerItem]) {
@@ -277,6 +286,7 @@ final class PhotoOCRScanner: ObservableObject {
         noTextCount = 0
         cleanLabels = []
         locatedPhotos = []
+        newestCameraPhotos = nil
         // New scan → drop all prior reveal/AI state (new photos get fresh UUIDs, so
         // old verdicts/reveals would otherwise linger as dead entries).
         revealedByPhoto = [:]
@@ -385,6 +395,7 @@ final class PhotoOCRScanner: ObservableObject {
         unreadableCount = 0
         cleanLabels = []
         locatedPhotos = []
+        newestCameraPhotos = nil
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -409,6 +420,9 @@ final class PhotoOCRScanner: ObservableObject {
             var unreadable = 0
             var clean: [String] = []
             var located: [LocatedPhoto] = []
+            // The library comes newest first (PhotoLibraryAccess.recentImages), so the
+            // first camera photos opened here are the newest ones.
+            var newest = NewestCameraPhotos()
 
             for (idx, asset) in assets.enumerated() {
                 if Task.isCancelled { break }
@@ -449,12 +463,18 @@ final class PhotoOCRScanner: ObservableObject {
                         PhotoLocation.Position(latitude: $0.coordinate.latitude,
                                                longitude: $0.coordinate.longitude)
                     }
-                    storesLocation = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    // Asked only until the newest camera photos are counted, so a long
+                    // scan reads this from its first few photos and no more.
+                    let countsForCamera = !newest.isFull
+                    let answer = await Task.detached(priority: .userInitiated) { () -> (stores: Bool, camera: Bool) in
+                        let camera = countsForCamera && PhotoLocation.namesACamera(data)
                         guard let position = inPhotos ?? PhotoLocation.position(in: data) else {
-                            return false
+                            return (false, camera)
                         }
-                        return PhotoLocation.isReported(position, checks: checks, policy: policy)
+                        return (PhotoLocation.isReported(position, checks: checks, policy: policy), camera)
                     }.value
+                    storesLocation = answer.stores
+                    if answer.camera { newest.add(storesLocation: storesLocation) }
                 }
 
                 var hasFindings = false
@@ -489,6 +509,7 @@ final class PhotoOCRScanner: ObservableObject {
             self.unreadableCount = unreadable
             self.cleanLabels = clean
             self.locatedPhotos = located
+            self.newestCameraPhotos = checksLocation ? newest : nil
             self.isScanning = false
 
             let high = collected.reduce(0) { $0 + $1.findings.high }
@@ -557,6 +578,7 @@ final class PhotoOCRScanner: ObservableObject {
         unreadableCount = 0
         cleanLabels = []
         locatedPhotos = []
+        newestCameraPhotos = nil
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]
@@ -747,6 +769,7 @@ final class PhotoOCRScanner: ObservableObject {
         scannedCount = 0
         noTextCount = 0
         locatedPhotos = []
+        newestCameraPhotos = nil
         revealedByPhoto = [:]
         shownByPhoto = [:]
         aiVerdicts = [:]

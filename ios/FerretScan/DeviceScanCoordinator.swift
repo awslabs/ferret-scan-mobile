@@ -99,6 +99,13 @@ final class DeviceScanCoordinator: ObservableObject {
         /// "asked and found nothing", which read identically before.
         let attempted: Bool
 
+        /// The newest camera photos this scan opened and how many of them store a
+        /// location: what the details screen reads the camera's setting from
+        /// (CameraLocation.swift). nil when the scan did not look at photo locations.
+        /// A `var` with a value so every place that builds an outcome without one still
+        /// compiles.
+        var newestCameraPhotos: NewestCameraPhotos? = nil
+
         /// Photos the scan actually looked at, with text or without.
         var checked: Int { withText + noText }
 
@@ -448,7 +455,8 @@ final class DeviceScanCoordinator: ObservableObject {
                                             unreadable: photos.unreadableCount,
                                             withFindings: photos.results.count,
                                             locatedPhotos: photos.locatedPhotos,
-                                            attempted: true)
+                                            attempted: true,
+                                            newestCameraPhotos: photos.newestCameraPhotos)
                 scannedAnything = true
             }
         }
@@ -561,8 +569,11 @@ final class DeviceScanCoordinator: ObservableObject {
             LocatedPhoto(assetIdentifier: "device-scan-sample-\(index)", label: "Photo \(index + 1)",
                          taken: Date(timeIntervalSinceNow: -Double(index) * day), hasFindings: false)
         }
+        // Eight of the ten newest camera photos store one, so the screen says the
+        // camera is probably still adding it and shows the steps.
         photoOutcome = PhotoOutcome(requested: 200, withText: 12, noText: 151, unreadable: 37,
-                                    withFindings: 0, locatedPhotos: located, attempted: true)
+                                    withFindings: 0, locatedPhotos: located, attempted: true,
+                                    newestCameraPhotos: NewestCameraPhotos(considered: 10, withLocation: 8))
         scannedPlaces = [PlaceKind.appFolder.title, PlaceKind.downloads.title,
                          PlaceKind.iCloudDrive.title]
         skippedPlaces = []
