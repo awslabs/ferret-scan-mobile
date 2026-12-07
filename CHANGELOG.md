@@ -16,6 +16,65 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- **Home says which photos store where they were taken** (iOS). After a device scan, a line
+  under Review reads "143 of 200 photos store where they were taken. Tap to see which." and
+  opens the list of those photos. Every photo the scan could open is asked, with text or
+  without, HEIC included: until now the photo pass read only the text in a picture, so a
+  camera roll of geotagged photos reported no location at all. The app reads each photo's
+  position and the engine's `METADATA` check decides whether it is a location, so the
+  detector switch and the report level apply. A count and a list only: no finding is added
+  to the totals or to Insights, and no coordinate is kept or shown. The question iOS asks
+  before the app reads Photos now mentions the location check.
+- **A photo with findings shows its photo in the results** (iOS, macOS). After a device scan
+  a photo with findings was a row named "Photo 9 · date" and nothing else, and a photo in
+  the library has no name, so there was no telling which photo the findings were in. Its
+  findings screen now starts with the photo itself, once a value is revealed: it is a
+  picture of the sensitive text, so it follows the values (hidden until Reveal, hidden
+  again on hide, on leaving the screen and when the app leaves the foreground), as on the
+  Scan Photos sheet. Until then a placeholder says how to see it. The picture is the one the
+  scan already holds in memory, so nothing new is stored. Two photos that hold the same
+  text share a row, and both are shown.
+
+### Changed
+
+- **The photos that store a location are shown as pictures** (iOS). The list behind "N of M
+  photos store where they were taken" named each photo "Photo 9 · date", and a photo in the
+  library has no name: the number was only its place in the scan, so the row said nothing
+  about which photo it was. The list is now a grid of the photos themselves, each with the
+  day it was taken, and tapping one opens it full screen. The app keeps no copy: each
+  picture is asked of the photo library as it comes on screen, and nothing is downloaded.
+  A photo that also has findings stays hidden until you open it and tap Show Photo, as on
+  the other photo screens, and is hidden again when the list closes or the app leaves the
+  foreground. Still no coordinate kept or shown.
+
+### Fixed
+
+- **Home's risk cards no longer break large counts across two lines** (iOS). With thousands
+  of findings, each of the high, medium and low counts under the donut split in two: the
+  letter on one line and the number under it ("H" over "1,183"). The two cards sit side by
+  side on a phone and three four-digit counts are wider than a card. The counts now use
+  the first layout that fits: one row as before, then three columns with the letter over
+  the full count, then the same columns with the count shortened ("123K"). The total
+  inside the donut also stays on one line and shrinks before it reaches the ring.
+- **Closing Settings no longer scans everything again** (iOS). Going from Settings back to
+  Home listed and scanned every folder again each time, whether or not a setting had
+  changed, with no progress row and no Stop: the "N clean" count under Review climbed by
+  itself. Now a look at Settings changes nothing. A scan is refreshed only when a setting
+  that changes its answer was changed: subfolders, hidden files, the detectors or the
+  report level. The Scan tab's Settings follows the same rule.
+- **A device scan is no longer refreshed in part** (iOS). The refresh after Settings read
+  the folders and not the photos, so after a change of report level the files followed the
+  new level and the photos kept the old one, and the photo rows left the results list while
+  their findings stayed in the totals. Home now leaves a device scan's results as they are
+  and says "Settings changed after this scan. Scan again to apply them." above Scan again,
+  for as long as the settings differ from the ones the scan ran with (how many photos are
+  checked included). Closing Settings while a device scan is running no longer starts a
+  second scan beside it.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
@@ -1137,7 +1196,8 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.5.0
 [0.4.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.3.0
 [0.2.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.2.0
