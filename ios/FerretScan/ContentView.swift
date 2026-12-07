@@ -11,6 +11,11 @@ struct ContentView: View {
     @ObservedObject var insightsStore: InsightsStore
     // One-shot intent from Home's launch tiles (nil most of the time).
     var scanIntent: Binding<ScanIntent?> = .constant(nil)
+    /// Starts Scan My Device again, on Home. This tab calls it for a device scan's
+    /// results in place of its own scan, which reads the files and not the photos. The
+    /// scan runs on Home because its progress and its Stop are on Home's card
+    /// (RootTabView).
+    var onScanDeviceAgain: () -> Void = {}
 
     @State private var showingPicker = false
     @State private var path: [String] = []                 // navigation: doc paths
@@ -65,6 +70,9 @@ struct ContentView: View {
                     FileFindingsView(path: docPath, vm: vm)
                 } else {
                     NotYetScannedView(name: docPath.displaySafeFileName, vm: vm) {
+                        // A file a device scan did not get to (it was stopped, or the
+                        // file could not be read) is scanned by scanning the device again.
+                        guard !showsDeviceScan else { onScanDeviceAgain(); return }
                         // Scan in place: don't pop the dashboard over this pushed
                         // detail. The live findings lookup swaps this screen to the
                         // populated results as soon as the scan reaches this file.
@@ -109,7 +117,7 @@ struct ContentView: View {
                 AllFindingsView(vm: vm)
             }
             .sheet(isPresented: $showingDashboard) {
-                DashboardView(vm: vm, coverageCaveat: settings.coverageCaveat)
+                DashboardView(vm: vm, detectorCount: settings.allChecks.count)
             }
             .sheet(isPresented: $showingPhotoScan) {
                 PhotoScanView(settings: settings, insightsStore: insightsStore, resultsVM: vm)
@@ -125,6 +133,11 @@ struct ContentView: View {
                 // that changed nothing (SettingsRefresh).
                 let before = optionsWhenSettingsOpened
                 optionsWhenSettingsOpened = nil
+                // A device scan's results are left alone, as Home leaves them
+                // (HomeView.settingsClosed). This refresh reads the files and not the
+                // photos, so it would leave one result at two report levels. The banner
+                // says the settings changed, and the device scan applies them to both.
+                guard !vm.holdsDeviceScan else { return }
                 guard SettingsRefresh.shouldRescan(hasResults: vm.hasScanned, before: before,
                                                    after: settings.scanOptions) else { return }
                 vm.applySettings(recursive: settings.recursive,
@@ -421,6 +434,10 @@ struct ContentView: View {
                 }
                 .listStyle(.insetGrouped)
                 .refreshable {
+                    // Nothing for a device scan's results: this lists the folders
+                    // again, which drops the photo rows from the list and scans the
+                    // files alone. Scan again in the bar below scans both.
+                    guard !vm.holdsDeviceScan else { return }
                     // Pull-to-refresh re-finds files AND (if already scanned)
                     // re-runs detection, so counts actually update rather than
                     // reading as "nothing happened". No dashboard pop on refresh.
@@ -516,6 +533,31 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - A device scan's results on this tab
+
+    /// The results on screen came from Scan My Device. Only that scan scans them again
+    /// (ScanOptions.swift): a pass from this tab reads the files and not the photos, so
+    /// after a changed setting it left one result at two report levels, and listing the
+    /// folders again dropped the photo rows from the list. This tab used to do both to
+    /// a device scan's results. Now closing Settings scans nothing, pull-to-refresh and
+    /// "Refresh file list" are not for these results, and the bar's button and a file's
+    /// "Scan now" start the device scan (`onScanDeviceAgain`). A device scan that is
+    /// still running counts too: Home's card has its progress and its Stop.
+    private var showsDeviceScan: Bool { vm.holdsDeviceScan }
+
+    /// What was changed in Settings since the device scan on screen ran, in the sentence
+    /// the scan details screen uses: "You changed Report from High risk only to
+    /// Everything after this scan. Scan again to apply it." nil when nothing was
+    /// changed, and for any other results: a changed setting scans those again by
+    /// itself.
+    private var settingsChangeNote: String? {
+        guard let scannedWith = vm.deviceScanOptions else { return nil }
+        return ScanSettingsText.changeNote(scannedWith: scannedWith,
+                                           now: settings.deviceScanOptions,
+                                           detectorCount: settings.allChecks.count,
+                                           allPhotosLimit: PhotoLibraryAccess.scanAllLimit)
+    }
+
     // MARK: - Risk banner (top of results → taps to Dashboard)
 
     private var riskBanner: some View {
@@ -538,11 +580,26 @@ struct ContentView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     // Disclose a narrowed scan so a partial result never reads as full.
-                    if let caveat = settings.coverageCaveat {
+                    // What THESE results were scanned with, not the settings as they
+                    // are now: after a changed setting the two differ until the next
+                    // scan, and the line used to follow the settings.
+                    if let caveat = vm.coverageCaveat(detectorCount: settings.allChecks.count) {
                         Text("Scanned with \(caveat)")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
+                    }
+                    // The settings were changed after the device scan on screen ran,
+                    // and closing Settings scanned nothing (it would have scanned the
+                    // files alone). Said here, in the sentence the scan details screen
+                    // uses, so a changed setting is never met with silence. Scan again
+                    // is in the bar below.
+                    if let note = settingsChangeNote {
+                        Label(note, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     // Fail loud: some files couldn't be read → results are partial.
                     if vm.filesFailedToScan > 0 {
@@ -661,10 +718,14 @@ struct ContentView: View {
                 }
                 if vm.hasFolder {
                     Divider()
-                    Button {
-                        applySettingsAndScan()
-                    } label: {
-                        Label("Refresh file list", systemImage: "arrow.clockwise")
+                    // Not for a device scan's results: listing the folders again would
+                    // drop the photo rows from the list (`showsDeviceScan`).
+                    if !showsDeviceScan {
+                        Button {
+                            applySettingsAndScan()
+                        } label: {
+                            Label("Refresh file list", systemImage: "arrow.clockwise")
+                        }
                     }
                     if vm.hasScanned {
                         Button {
@@ -731,7 +792,12 @@ struct ContentView: View {
     }
 
     /// Push the latest settings into the view model, then re-find documents.
+    ///
+    /// Nothing for a device scan's results (`showsDeviceScan`). The menu item is hidden
+    /// for them; the quick action that lists the remembered folders again still arrives
+    /// here, and leaves them as they are.
     private func applySettingsAndScan() {
+        guard !showsDeviceScan else { return }
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
                          checks: settings.enabledChecks,
@@ -781,7 +847,11 @@ struct ContentView: View {
     /// Run the content (detection) scan using the current detector selection.
     /// This is the user-initiated Scan-tab path, so it arms the post-scan
     /// dashboard auto-open.
+    ///
+    /// A device scan's results are scanned again by the device scan, on Home
+    /// (`showsDeviceScan`): the bar's button reads "Scan again" for them.
     private func runContentScan() {
+        guard !showsDeviceScan else { onScanDeviceAgain(); return }
         autoShowDashboardOnScan = true
         vm.applySettings(recursive: settings.recursive,
                          includeHidden: settings.includeHidden,
@@ -911,7 +981,11 @@ private struct ResultsSummaryBar: View {
 
             Spacer()
             Button(action: onRescan) {
-                Label("Rescan", systemImage: "arrow.clockwise")
+                // A device scan's results are scanned again by the device scan, files
+                // and photos, so the button has Home's words for it. For any other
+                // results it scans the listed files again, as it always did.
+                Label(vm.holdsDeviceScan ? ScanDetailsText.scanAgain : "Rescan",
+                      systemImage: "arrow.clockwise")
             }
             .font(.subheadline)
         }

@@ -223,6 +223,15 @@ final class PhotoOCRScanner: ObservableObject {
         self.allDetectorsDisabled = allDetectorsDisabled
     }
 
+    /// What the last scan ran with, as `configure` left it: every scan is configured
+    /// right before it starts. Handed to the results with the photos, so their "Scanned
+    /// with" line is about this scan and not about the settings as they are when the
+    /// line is drawn (`ScanViewModel.scannedWith`).
+    var detectionOptions: DetectionOptions {
+        DetectionOptions(checks: checks, allDetectorsDisabled: allDetectorsDisabled,
+                         sensitivity: sensitivity)
+    }
+
     /// Set when a scan is refused because every detector is disabled — the photo UI
     /// shows this instead of a misleading "no text / clean" result.
     @Published var scanBlockedMessage: String?

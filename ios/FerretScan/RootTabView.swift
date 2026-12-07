@@ -24,16 +24,25 @@ struct RootTabView: View {
     @ObservedObject private var shortcuts = ShortcutRouter.shared
     /// The first-launch places screen ("Where should Ferret Scan look?", issue #78).
     @State private var showingPlacesSetup = false
+    /// Set by the Scan tab's "Scan again" on a device scan's results. Home starts the
+    /// device scan when it sees this and clears it: the scan's progress and its Stop are
+    /// on Home's card, and Home owns the scan (the mirror of `scanIntent`).
+    @State private var deviceScanRequested = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
             HomeView(settings: settings, vm: vm, insightsStore: insightsStore,
-                     selectedTab: $selectedTab, scanIntent: $scanIntent)
+                     selectedTab: $selectedTab, scanIntent: $scanIntent,
+                     deviceScanRequested: $deviceScanRequested)
                 .tabItem { Label("Home", systemImage: "house.fill") }
                 .tag(AppTab.home)
 
             ContentView(settings: settings, vm: vm, insightsStore: insightsStore,
-                        scanIntent: $scanIntent)
+                        scanIntent: $scanIntent,
+                        onScanDeviceAgain: {
+                            deviceScanRequested = true
+                            selectedTab = .home
+                        })
                 .tabItem { Label("Scan", systemImage: "magnifyingglass") }
                 .tag(AppTab.scan)
 

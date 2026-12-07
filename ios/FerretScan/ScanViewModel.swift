@@ -74,6 +74,57 @@ final class ScanViewModel: ObservableObject {
                                   moreResultsComing: resultsStillComing)
     }
 
+    // MARK: - What the results were scanned with
+
+    /// The detectors and the report level the results on screen were scanned with; nil
+    /// while nothing has been scanned.
+    ///
+    /// The "Scanned with" line under a verdict is written from this and not from the
+    /// settings. A setting can change without the results being scanned again: a device
+    /// scan's results wait for the next device scan, and a scan with every detector off
+    /// is refused. The line then described a scan that had not run.
+    ///
+    /// Set where a scan starts or its results are loaded, so it is about the rows on
+    /// screen: `scanContents()`, `loadExternalResults`, `appendExternalResults`.
+    @Published private(set) var scannedWith: DetectionOptions?
+
+    /// The settings of the device scan these results came from; nil when they came from
+    /// anything else (a folder picked in the Scan tab, Scan Photos, the Mac).
+    ///
+    /// A device scan's results are replaced only by a device scan (ScanOptions.swift).
+    /// Home knows one ran from its own coordinator. The Scan tab shows the same results
+    /// and has only this view model to ask, so the device scan leaves its settings here
+    /// when it finishes (`noteDeviceScanFinished`), and anything else that replaces the
+    /// results clears them.
+    @Published private(set) var deviceScanOptions: DeviceScanOptions?
+
+    /// The device scan calls this once its results are final, with the settings it ran
+    /// with.
+    func noteDeviceScanFinished(with options: DeviceScanOptions) {
+        deviceScanOptions = options
+    }
+
+    /// The results on screen are a device scan's: one that finished, or one that is
+    /// still putting them together (`resultsStillComing`). The Scan tab leaves these to
+    /// the device scan, as Home does for a scan "running or finished": a pass of its own
+    /// in the middle of one would scan the files with other settings than the photos
+    /// get.
+    var holdsDeviceScan: Bool { deviceScanOptions != nil || resultsStillComing }
+
+    /// How the scan on screen was narrowed, for the "Scanned with" line: "9 of 12
+    /// detectors · high-risk findings only". nil when it was not narrowed, and before
+    /// any scan. `detectorCount` is how many detectors the engine has
+    /// (`ScanSettings.allChecks`).
+    func coverageCaveat(detectorCount: Int) -> String? {
+        scannedWith?.coverageCaveat(detectorCount: detectorCount)
+    }
+
+    /// The detectors and the level the next scan runs with, as `applySettings` left them.
+    private var appliedDetection: DetectionOptions {
+        DetectionOptions(checks: checks, allDetectorsDisabled: allDetectorsDisabled,
+                         sensitivity: sensitivity)
+    }
+
     /// One-line partial-coverage notice for a truncated listing, or nil. Shared by
     /// the iOS and macOS banners and Home's summary so all three say the same thing.
     var listingTruncatedNotice: String? {
@@ -489,6 +540,8 @@ final class ScanViewModel: ObservableObject {
         filesFailedToScan = 0
         listingTruncated = false
         unlistedFiles = 0
+        scannedWith = nil
+        deviceScanOptions = nil
         ScanViewModel.purgeScratch(root: scratchRoot)
     }
 
@@ -526,6 +579,10 @@ final class ScanViewModel: ObservableObject {
         findingsByPath = [:]
         aiVerdicts = [:]        // results replaced → stale AI overlays must not carry over
         aiUnchecked = []
+        // Nothing is scanned yet, and what is loaded from here on is this listing, not
+        // the device scan that may have been on screen.
+        scannedWith = nil
+        deviceScanOptions = nil
         ScanViewModel.purgeScratch(root: scratchRoot)
         errorMessage = nil
         scan()
@@ -654,9 +711,11 @@ final class ScanViewModel: ObservableObject {
     /// Guard: refuse to scan when every detector is disabled, surfacing a clear
     /// message instead of silently scanning with all of them. Returns true when it
     /// is safe to proceed. Mirrors Android's guardDetectorsEnabled().
+    ///
+    /// `detection` is what the scan is about to run with (`scanContents()`).
     @discardableResult
-    private func guardDetectorsEnabled() -> Bool {
-        if allDetectorsDisabled {
+    private func guardDetectorsEnabled(_ detection: DetectionOptions) -> Bool {
+        if detection.allDetectorsDisabled {
             showDetectorsDisabledAlert = true
             return false
         }
@@ -688,6 +747,12 @@ final class ScanViewModel: ObservableObject {
         // the photo findings the user just produced. Reachable in one tap from Home's
         // Settings dismiss and the Scan tab's "Refresh file list".
         guard !isPhotoOnlyResults else { return }
+        // A device scan's results are not listed again in part. The listing replaces
+        // the rows: the photo rows would leave the list while their findings stayed in
+        // the totals, and the places that scan could not read would stop being named,
+        // so a partial result would read as a whole one. Only a device scan replaces
+        // them, and it starts from `selectFolders`, which lets go of them first.
+        guard deviceScanOptions == nil else { return }
         // Re-entrancy guard: ignore a new find while one is already running, so
         // overlapping passes can't interleave writes to documents/counts.
         guard !isScanning else { return }
@@ -762,14 +827,35 @@ final class ScanViewModel: ObservableObject {
         // Nothing on disk to scan (a photos-only result set): the engine has no work, and
         // running the pipeline would only clear findingsByPath. Leave the results alone.
         guard !isPhotoOnlyResults else { return }
+        // What this pass runs with: the applied settings, except over results that keep
+        // their own.
+        //
+        // Photo rows stay as they are (below), because this pass reads files and no
+        // photos. So the files beside them are scanned with what those photos were
+        // scanned with, whatever was applied since. A changed setting used to leave one
+        // result at two report levels here, under one "Scanned with" line that was wrong
+        // about half of it. A device scan's results keep its settings for the same
+        // reason even when it found no photo: Home goes on describing them as that scan
+        // (`deviceScanOptions`). The device scan applies a changed setting to everything.
+        let keepsItsSettings = deviceScanOptions != nil
+            || findingsByPath.keys.contains { $0.hasPrefix("photo:") }
+        let detection = keepsItsSettings ? (scannedWith ?? appliedDetection) : appliedDetection
         // Refuse to scan when every detector is disabled — otherwise the engine
         // reads the empty checks list as "run all" and reports a misleading verdict.
-        guard guardDetectorsEnabled() else { return }
+        guard guardDetectorsEnabled(detection) else { return }
         // Re-entrancy guard: a second content scan while one is running would
         // reset findingsByPath/progress and interleave writes with the first.
         guard !isDetecting else { return }
         isDetecting = true
         detectProgress = 0
+        // The scan runs from here, and the results it leaves were scanned with this.
+        // The applied settings follow, so the clean headline and a reveal (which read
+        // them) describe the same pass as the line that reads `scannedWith`.
+        // (`self.`: this function declares a local `checks` further down.)
+        self.checks = detection.checks
+        self.allDetectorsDisabled = detection.allDetectorsDisabled
+        self.sensitivity = detection.sensitivity
+        self.scannedWith = detection
         // Photo rows are NOT scannable: `photo:<hash>` is a content-derived key, not a file.
         // Feeding them to the engine made scanMaterializedStrict fail, and the fallback
         // returned a 0-finding row carrying a read error — so every re-scan entry point
@@ -1170,12 +1256,16 @@ final class ScanViewModel: ObservableObject {
     /// padding rows were anonymous ("Clean photos", repeated), which told the user nothing
     /// about WHICH photos were cleared — the one thing that makes a clean result
     /// trustworthy rather than a shrug.
+    ///
+    /// `options` is what the external scanner ran with. The device scan reads its
+    /// settings once, when it starts, and gives both halves the same ones, so what the
+    /// photo rows were scanned with is also what the file rows beside them were.
     func appendExternalResults(sourceName: String, results: [FileFindings],
                                totalScanned: Int? = nil, cleanNames: [String] = [],
-                               scannedAt: FindingSensitivity? = nil) {
+                               scannedWith options: DetectionOptions? = nil) {
         // Merged results are a MIX of sources; the level still has to describe what the
         // clean claim may say, so record the external scanner's level here too.
-        if let scannedAt { sensitivity = scannedAt }
+        if let options { sensitivity = options.sensitivity }
         // `!isPhotoOnlyResults` matters as much as `hasFolder`. After a photos-only device
         // scan, `folder` is the synthetic "/Photos" — so `hasFolder` is true and a SECOND
         // photos-only scan took the merge path and merged the library into its own stale
@@ -1187,7 +1277,7 @@ final class ScanViewModel: ObservableObject {
             // keeps the padding logic in one place.
             loadExternalResults(sourceName: sourceName, results: results,
                                 totalScanned: totalScanned, cleanNames: cleanNames,
-                                scannedAt: scannedAt)
+                                scannedWith: options)
             return
         }
         // Drop the PREVIOUS photo rows first. A photo scan re-reads the library wholesale,
@@ -1230,18 +1320,31 @@ final class ScanViewModel: ObservableObject {
         documents = docs
         findingsByPath = byPath
         totalFiles = docs.count
+        // What the rows on screen were scanned with. A caller that names nothing leaves
+        // what the file rows were scanned with, or failing that the applied settings,
+        // the same assumption the level above makes.
+        scannedWith = options ?? scannedWith ?? appliedDetection
     }
 
-    /// - Parameter scannedAt: the level the EXTERNAL scanner ran at.
+    /// - Parameter options: what the EXTERNAL scanner ran with: its detectors and its
+    ///   level.
     ///
-    ///   Required because the results bar and the file detail both read `vm.sensitivity` to
-    ///   decide what a zero-findings result may claim. This path never set it, so after a
-    ///   photo scan the claim described whatever level the last FOLDER scan used — wrong in
-    ///   either direction if the user changed the setting in between.
+    ///   The level is required because the results bar and the file detail both read
+    ///   `vm.sensitivity` to decide what a zero-findings result may claim. This path never
+    ///   set it, so after a photo scan the claim described whatever level the last FOLDER
+    ///   scan used — wrong in either direction if the user changed the setting in between.
+    ///   The "Scanned with" line had the same fault with the detectors, and reads
+    ///   `scannedWith`, which is set here. A caller that names nothing is taken to have
+    ///   scanned with the applied settings.
     func loadExternalResults(sourceName: String, results: [FileFindings],
                             totalScanned: Int? = nil, cleanNames: [String] = [],
-                            scannedAt: FindingSensitivity? = nil) {
-        if let scannedAt { sensitivity = scannedAt }
+                            scannedWith options: DetectionOptions? = nil) {
+        if let options { sensitivity = options.sensitivity }
+        // These results replace whatever was loaded, a device scan's included. The
+        // device scan loads its photos through here when it read no folder, and says
+        // the results are its own afterwards (`noteDeviceScanFinished`).
+        scannedWith = options ?? appliedDetection
+        deviceScanOptions = nil
         folder = URL(fileURLWithPath: "/\(sourceName)")   // synthetic label only
         // The user just scanned something deliberately, so the remembered-folder offer is
         // no longer what this tab should be showing.

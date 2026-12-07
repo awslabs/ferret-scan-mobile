@@ -30,9 +30,15 @@ private enum DashboardDest: Hashable {
 
 struct DashboardView: View {
     @ObservedObject var vm: ScanViewModel
-    /// Optional "scanned with N of M detectors · low-confidence hidden" disclosure,
-    /// shown under the gauge so a narrowed scan never reads as full. nil = full scan.
-    var coverageCaveat: String? = nil
+    /// How many detectors the engine has (`ScanSettings.allChecks`), for the "Scanned
+    /// with N of M detectors · low-confidence hidden" line under the gauge, which keeps
+    /// a narrowed scan from reading as a full one.
+    ///
+    /// The line itself is not handed in. It used to be, written from the settings as
+    /// they were when the dashboard opened, so after a changed setting it described a
+    /// scan that had not run. The dashboard writes it from what its own results were
+    /// scanned with (`ScanViewModel.coverageCaveat`).
+    let detectorCount: Int
     @Environment(\.dismiss) private var dismiss
     @State private var navPath: [DashboardDest] = []
     /// Whether the type breakdown is showing every type or just the top few.
@@ -253,7 +259,7 @@ struct DashboardView: View {
 
             // Disclose a narrowed scan under the gauge (parity with the results
             // risk banner) so a partial scan never reads as full.
-            if vm.hasScanned, let coverageCaveat {
+            if vm.hasScanned, let coverageCaveat = vm.coverageCaveat(detectorCount: detectorCount) {
                 Text("Scanned with \(coverageCaveat)")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)

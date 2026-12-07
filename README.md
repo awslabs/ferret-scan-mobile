@@ -349,6 +349,12 @@ so until the builds are signed and notarized. See
   settings the scan ran with. A setting changed since the scan is named with both
   values, above a Scan again button.
   (`ScanDetails.swift`, `Components/ScanDetailsView.swift`)
+- **Results keep the settings they were scanned with** — the "Scanned with" line
+  describes the scan on screen, so changing a setting afterwards no longer changes
+  what the results say about themselves. The Scan tab leaves a device scan's results
+  alone, as Home does: it names the changed setting, and its Scan again runs the
+  device scan, files and photos together.
+  (`ScanOptions.swift`, `ScanViewModel.swift`, `ContentView.swift`)
 - **Photo locations** — a device scan says how many of the photos it checked store
   where they were taken ("143 of 200 photos store where they were taken") and the scan
   details screen shows them as a grid of pictures you can tap, photos with no text and
@@ -411,8 +417,9 @@ so until the builds are signed and notarized. See
 - **Scan honesty / Android-parity guardrails** — refuses to scan when every detector
   is disabled (with a clear message); a "Save scan history" opt-out; a coverage caveat
   that NAMES the bands withheld ("Scanned with N of M detectors · high-risk findings
-  only") on the risk banner and dashboard; and fail-loud handling of files that can't
-  be decoded (marked Skipped ·
+  only") on the risk banner and dashboard, written from what the scan on screen ran
+  with and not from the settings as they are now; and fail-loud handling of files
+  that can't be decoded (marked Skipped ·
   "Could not be read", with a partial-results banner).
 
 ### macOS

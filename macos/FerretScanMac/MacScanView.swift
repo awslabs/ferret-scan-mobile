@@ -516,7 +516,11 @@ struct MacScanView: View {
                     Text(pluralized(vm.totalFindings, "finding"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if let caveat = settings.coverageCaveat {
+                    // What THESE results were scanned with, not the settings as they are
+                    // now. A changed setting starts a silent re-scan here, and the line
+                    // used to change before the results did. A scan refused because
+                    // every detector was turned off left it wrong until the next scan.
+                    if let caveat = vm.coverageCaveat(detectorCount: settings.allChecks.count) {
                         Text("Scanned with \(caveat)")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)

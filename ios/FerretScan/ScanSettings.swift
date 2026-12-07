@@ -236,25 +236,17 @@ final class ScanSettings: ObservableObject {
     /// not-yet-loaded validator list as "all disabled".)
     var allDetectorsDisabled: Bool { !allChecks.isEmpty && enabledCount == 0 }
 
-    /// A short disclosure of how the scan was NARROWED, shown under a verdict so a
-    /// partial scan never reads as a full one (e.g. "9 of N detectors · low-
-    /// confidence hidden", where N = allChecks.count, the live engine validator
-    /// count — never hardcoded). nil when the scan was full (all detectors on,
-    /// nothing hidden). Mirrors Android's CoverageInfo.caveat.
+    /// A short disclosure of how a scan started with these settings would be NARROWED
+    /// (e.g. "9 of N detectors · low-confidence hidden", where N = allChecks.count, the
+    /// live engine validator count — never hardcoded). nil when it would be full (all
+    /// detectors on, nothing hidden). Mirrors Android's CoverageInfo.caveat.
+    ///
+    /// The settings as they are NOW. The line under a verdict is about a scan that
+    /// already ran, so no screen writes it from this: results keep what they were
+    /// scanned with, and the line reads that (`ScanViewModel.coverageCaveat`). The
+    /// words are in one place, `DetectionOptions.coverageCaveat`.
     var coverageCaveat: String? {
-        var parts: [String] = []
-        if !allChecks.isEmpty && !disabledChecks.isEmpty {
-            parts.append("\(enabledCount) of \(allChecks.count) detectors")
-        }
-        // Name the band(s) actually withheld. "low-confidence hidden" understated the
-        // new default, which also withholds the MEDIUM band — a report that omits medium
-        // findings while claiming only lows were hidden misrepresents its own coverage.
-        switch sensitivity {
-        case .highOnly: parts.append("high-risk findings only")
-        case .balanced: parts.append("low-confidence hidden")
-        case .everything: break
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        scanOptions.detection.coverageCaveat(detectorCount: allChecks.count)
     }
 
     func isEnabled(_ check: String) -> Bool { !disabledChecks.contains(check) }
