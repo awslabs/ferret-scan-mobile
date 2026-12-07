@@ -60,7 +60,18 @@ final class AllFindingsUITests: XCTestCase {
         // that looks it up once, before the menu is populated, fails with "No matches"
         // and reads as a regrouping failure. (firstMatch is the Group-by row, which
         // precedes Sort-by's own "Data type".)
-        app.buttons["Organize"].firstMatch.tap()
+        //
+        // The button is waited for too, until it can take a tap. This test failed once on
+        // CI with "the Organize menu did not open": the recording showed All Findings
+        // open and no menu after the tap, and the re-run passed. The cause was not
+        // established. All Findings is presented the moment the seeded scan ends, and a
+        // control that is covered or still sliding reports that it exists and takes no
+        // tap, so the tap now waits until the button is hittable. One tap, not a retry: a
+        // menu that needs two taps would be a defect, and a retry would hide it.
+        let organize = app.buttons["Organize"].firstMatch
+        XCTAssertTrue(organize.waitForHittable(timeout: 20),
+                      "the Organize button never became tappable")
+        organize.tap()
         let byType = app.buttons["Data type"].firstMatch
         XCTAssertTrue(byType.waitForExistence(timeout: 10), "the Organize menu did not open")
         byType.tap()
