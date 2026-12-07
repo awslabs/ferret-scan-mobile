@@ -32,12 +32,10 @@ struct HomeView: View {
         case beforeScan, manage
         var id: String { rawValue }
     }
-    /// The list of files the last scan could not check completely, with each one's
-    /// reason; opened from the line under Review.
-    @State private var showingCoverageGaps = false
-    /// The list of photos that store where they were taken; opened from its own line
-    /// under Review.
-    @State private var showingPhotoLocations = false
+    /// The details of the finished device scan, pushed from the row under Review: what
+    /// was scanned, what was not checked, the photos that store a location, and the
+    /// settings it ran with (ScanDetailsView).
+    @State private var showingScanDetails = false
     /// iOS only: Home presents the photo scan as a sheet. macOS selects the Photos
     /// SECTION instead (a sheet there renders no toolbar), so this must not exist —
     /// leaving it would invite the modal route back in.
@@ -130,8 +128,8 @@ struct HomeView: View {
     /// The device scan is left alone, running or finished. This refresh reads the
     /// folders and not the photos, so it would leave one result at two report levels,
     /// and it replaces the listing the photo rows were merged into. A device scan's
-    /// results are replaced only by a device scan: the card says the settings changed
-    /// and Scan again is one tap below (`settingsChangedLine`).
+    /// results are replaced only by a device scan: the card's details row says the
+    /// settings changed, and Scan again is one tap below it (`scanDetailsRow`).
     private func settingsClosed() {
         let before = optionsWhenSettingsOpened
         optionsWhenSettingsOpened = nil
@@ -321,6 +319,18 @@ struct HomeView: View {
                 DeviceScanSetupView(settings: settings)
             }
         }
+        // Pushed, not a sheet: it is the long form of this card, and it opens sheets of
+        // its own (the files not fully examined, the photos that store a location).
+        .navigationDestination(isPresented: $showingScanDetails) {
+            ScanDetailsView(details: scanDetails, vm: vm, settings: settings,
+                            locatedPhotos: deviceScan.photoOutcome?.locatedPhotos ?? [],
+                            onScanAgain: {
+                                // Back to Home first: the scan's progress and its Stop
+                                // button are on this card.
+                                showingScanDetails = false
+                                startDeviceScan()
+                            })
+        }
     }
 
     private func startDeviceScan() {
@@ -358,29 +368,7 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("DeviceScanSummary")
             }
-            notFullyExaminedLine
-            // Photos the scan could not read. Amber, not grey: this is the difference
-            // between "your photos are clean" and "we never saw your photos", and only
-            // one of those is reassuring.
-            if let caveat = deviceScan.photoOutcome?.caveat {
-                // A BUTTON, not a Text. It used to read "Tap Scan My Device to set it up"
-                // while that button was not on screen — after a scan the card shows
-                // Review/Scan again, so the instruction pointed at nothing. Telling
-                // someone to press a control that does not exist is worse than saying
-                // nothing, because they conclude the app is broken rather than that a
-                // permission is missing.
-                Button {
-                    placesSheet = .manage
-                } label: {
-                    Text(caveat)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                }
-                .accessibilityIdentifier("PhotoScanCaveat")
-            }
-            photoLocationLine
-            settingsChangedLine
+            scanDetailsRow
 
             HStack(spacing: 18) {
                 Button("Scan again") { startDeviceScan() }
@@ -396,78 +384,91 @@ struct HomeView: View {
         }
     }
 
-    /// Files the scan opened but could not check completely, as a line that leads
-    /// somewhere: tapping it lists the files, each with its reason.
+    /// The one row that stands for everything else the scan has to say, and opens it.
     ///
-    /// It was a phrase in the grey summary ("2 files not fully examined") and nothing
-    /// more, so the user was told there was a gap and given no way to see which files or
-    /// why. Amber and a button, like the photo caveat under it, because it is the same
-    /// kind of fact: something the scan could not vouch for.
-    @ViewBuilder
-    private var notFullyExaminedLine: some View {
-        if vm.filesNotFullyExamined > 0 {
-            Button {
-                showingCoverageGaps = true
-            } label: {
-                Text(CoverageGapText.homeLine(count: vm.filesNotFullyExamined))
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
+    /// Under Review there were up to five lines of small centred text: the photo counts,
+    /// the files not fully examined, the photos that could not be read, the photos that
+    /// store a location, and "Settings changed". Three were buttons that looked like
+    /// text, and none had room to explain itself. They are rows on the details screen
+    /// now (ScanDetailsView), each with its explanation and the list it opens.
+    ///
+    /// What stays on Home is the part that must not need a tap: in amber, how much the
+    /// scan could not check and whether the settings changed since, because a partial
+    /// scan must never read as a complete one. With nothing missed the line is grey and
+    /// says what was checked. The photos that store a location are a fact about the
+    /// photos and not a gap, so that line is never amber.
+    private var scanDetailsRow: some View {
+        let details = scanDetails
+        return Button {
+            showingScanDetails = true
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ScanDetailsText.homeRow)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if let gaps = details.homeGapLine {
+                        Text(gaps)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if let covered = details.homeCoveredLine {
+                        Text(covered)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let locations = details.homeLocationLine {
+                        Text(locations)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .accessibilityIdentifier("NotFullyExamined")
-            // On the button rather than beside the places sheet on the card, so the two
-            // sheets hang off different views.
-            .sheet(isPresented: $showingCoverageGaps) {
-                CoverageGapsSheet(vm: vm)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).stroke(Color.ferretGray4, lineWidth: 1)
             }
+            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens what was scanned, what was not checked and the settings it ran with")
+        .accessibilityIdentifier("ScanDetails")
     }
 
-    /// Photos that store where they were taken, as a line that opens the list of them.
-    ///
-    /// The photo pass read the text in a picture and nothing about the picture, so a
-    /// camera roll of geotagged photos said nothing about location. It is one line and
-    /// a list, not a finding per photo: a default scan covers 200 photos and most
-    /// camera photos store a location, so findings would bury everything else.
-    ///
-    /// Not amber. Amber here means the scan could not vouch for something, and nothing
-    /// was missed: this is a fact about the photos, so it takes the button's own color.
-    @ViewBuilder
-    private var photoLocationLine: some View {
-        if let outcome = deviceScan.photoOutcome, let line = outcome.locationLine {
-            Button {
-                showingPhotoLocations = true
-            } label: {
-                Text(line)
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-            }
-            .accessibilityIdentifier("PhotoLocations")
-            // On its own button, like the list above: each sheet hangs off its own view.
-            .sheet(isPresented: $showingPhotoLocations) {
-                PhotoLocationsSheet(photos: outcome.locatedPhotos)
-            }
-        }
-    }
-
-    /// Says the results are older than the settings, right above Scan again.
-    ///
-    /// Shown while the settings differ from the ones this scan ran with: a detector
-    /// switched, the report level, hidden files, subfolders, or how many photos. The
-    /// results stay as they are until the user scans again (`settingsClosed`). Changing
-    /// the setting back removes the line.
-    ///
-    /// Amber, like the other lines about what these results cannot vouch for.
-    @ViewBuilder
-    private var settingsChangedLine: some View {
-        if SettingsRefresh.changedSinceScan(scannedWith: deviceScan.scannedWith,
-                                            now: settings.deviceScanOptions) {
-            Text(SettingsChangeText.homeLine)
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .multilineTextAlignment(.center)
-                .accessibilityIdentifier("SettingsChangedSinceScan")
-        }
+    /// The finished scan as the facts the row and the details screen are built from
+    /// (ScanDetails), read from the three objects that hold them.
+    private var scanDetails: ScanDetails {
+        let skippedPlaces = deviceScan.skippedPlaces
+        return ScanDetails(
+            files: vm.fileResultCount,
+            places: deviceScan.scannedPlaces,
+            // The skipped count holds an entry for each place the scan could not read
+            // (`recordSkipped`). Those have rows of their own.
+            filesLeftOut: max(0, vm.skipped - skippedPlaces.count),
+            photos: deviceScan.photoOutcome,
+            finished: deviceScan.finishedAt,
+            filesNotFullyExamined: vm.filesNotFullyExamined,
+            filesNotRead: vm.filesFailedToScan,
+            filesNotListed: vm.unlistedFiles,
+            // A place the scan could not read also marks the listing as cut short, so
+            // that every results surface reads as partial. Here the place is named, so
+            // the listing is said to be cut short only when a real cap cut it.
+            listingCutShort: vm.listingTruncated && vm.unlistedFiles == 0 && skippedPlaces.isEmpty,
+            placesNotScanned: skippedPlaces.map { place in
+                ScanDetails.PlaceGap(name: PlacesFlow.title(of: place),
+                                     reason: PlacesFlow.skipReason(for: place.status) ?? "")
+            },
+            stopped: deviceScan.stoppedEarly,
+            scannedWith: deviceScan.scannedWith,
+            settingsNow: settings.deviceScanOptions,
+            detectorCount: settings.allChecks.count,
+            allPhotosLimit: PhotoLibraryAccess.scanAllLimit)
     }
 
     /// The button says what it DOES: open the results, all of them.
@@ -485,32 +486,14 @@ struct HomeView: View {
         vm.totalFindings > 0 ? "Review \(pluralized(vm.totalFindings, "finding"))" : "Review Results"
     }
 
-    /// The urgency signal, stated as fact rather than as a destination.
+    /// The urgency signal, stated as fact rather than as a destination: the files that
+    /// need a look, and the ones the scan cleared.
+    ///
+    /// The photo counts, the places the scan left out and a listing that was cut short
+    /// used to be phrases in this line too. They are on the details screen, and the row
+    /// below this line counts what was not checked (`scanDetailsRow`).
     private var reviewSummary: String? {
-        var parts: [String] = []
-        // Every photo accounted for: how many were looked at, and how many of those
-        // held text. "12 of 200 photos read" counted only the ones with text, which read
-        // as 188 photos the app could not read (PhotoOutcome.summary).
-        if let outcome = deviceScan.photoOutcome { parts += outcome.summary }
-        if vm.filesWithHigh > 0 { parts.append("\(pluralized(vm.filesWithHigh, "high-risk file"))") }
-        // Files that were not fully examined are no longer a phrase in this line: a
-        // count with no way to see which files, or why, was a dead end. They have their
-        // own line below, which opens the list (`notFullyExaminedLine`).
-
-        // Places this scan left out (access lost, folder missing), by name: the banner
-        // below has the fix. They also set `listingTruncated`, so the generic "cut short"
-        // line is said only when a real listing cap is what cut it.
-        let skippedPlaces = deviceScan.skippedPlaces.map { PlacesFlow.title(of: $0) }
-        if !skippedPlaces.isEmpty {
-            parts.append("\(PlacesFlow.joined(skippedPlaces)) not scanned")
-        }
-        if vm.listingTruncated && (skippedPlaces.isEmpty || vm.unlistedFiles > 0) {
-            parts.append(vm.unlistedFiles > 0
-                ? "\(pluralized(vm.unlistedFiles, "file")) not scanned (folder too large)"
-                : "folder listing cut short")
-        }
-        if vm.filesVerifiedClean > 0 { parts.append("\(vm.filesVerifiedClean) clean") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        ScanDetailsText.homeCounts(highRiskFiles: vm.filesWithHigh, clean: vm.filesVerifiedClean)
     }
 
     /// Progress plus a way out. A determinate bar when the total is known (scanning the

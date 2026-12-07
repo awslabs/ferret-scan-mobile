@@ -228,6 +228,10 @@ final class PlacesFlowTests: XCTestCase {
         let notes = home.appendingPathComponent("Notes", isDirectory: true)
         XCTAssertEqual(PlacesFlow.scanningName(roots: [root, taxes, notes], places: [cloud]),
                        "iCloud Drive and 2 more places")
+        // The scan details screen lists every one of them, by the same names.
+        XCTAssertEqual(PlacesFlow.scanningNames(roots: [root, taxes, notes], places: [cloud]),
+                       ["iCloud Drive", "Taxes", "Notes"])
+        XCTAssertEqual(PlacesFlow.scanningNames(roots: [], places: [cloud]), [])
     }
 
     func testASkippedPlaceIsNamedWithItsReason() throws {

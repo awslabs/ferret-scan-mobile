@@ -17,9 +17,9 @@ import Foundation
 //   1. Closing Settings scans again only when a setting that changes a scan's answer was
 //      changed while Settings was open.
 //   2. A device scan's results are replaced only by a device scan. Home says the
-//      settings changed and leaves the tap to the user: a device scan is long, and
-//      stopping one that started by itself would replace complete results with partial
-//      ones.
+//      settings changed (on the row under Review, and by name on the details screen it
+//      opens) and leaves the tap to the user: a device scan is long, and stopping one
+//      that started by itself would replace complete results with partial ones.
 //
 // Pure and free of SwiftUI, so the unit suite pins it in the iOS bundle and in the Mac
 // bundle alike.
@@ -84,9 +84,6 @@ enum SettingsRefresh {
     }
 }
 
-/// The words for it, here so the unit suite pins them.
-enum SettingsChangeText {
-    /// Home's line under Review while the settings differ from the ones the device scan
-    /// on screen ran with. "Scan again" is the button right below it.
-    static let homeLine = "Settings changed after this scan. Scan again to apply them."
-}
+// The words for it are with the rest of what Home's details row says: "settings changed"
+// on the row, and on the details screen the setting by name with both values
+// (ScanDetails.swift, `ScanSettingsText.changeNote`).

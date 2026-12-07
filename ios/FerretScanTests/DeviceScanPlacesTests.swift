@@ -62,4 +62,35 @@ final class DeviceScanPlacesTests: XCTestCase {
         XCTAssertTrue(vm.skippedFiles.isEmpty)
         XCTAssertEqual(vm.skipped, 0)
     }
+
+    /// The real coordinator: a finished scan keeps what the details screen says about
+    /// it, which is when it finished, the places it read by name, and whether it was
+    /// stopped. Fresh settings hold no folder grant, so the scan is short: the test
+    /// host's own Documents folder on iOS, nothing on the Mac.
+    func testAFinishedScanKeepsWhatTheDetailsScreenSaysAboutIt() async throws {
+        let settings = ScanSettings(
+            defaults: UserDefaults(suiteName: "device-scan-places-\(UUID().uuidString)")!)
+        settings.saveScanHistory = false
+        let history = FileManager.default.temporaryDirectory
+            .appendingPathComponent("device-scan-places-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+        let coordinator = DeviceScanCoordinator()
+        XCTAssertNil(coordinator.finishedAt, "nothing has finished yet")
+        XCTAssertEqual(coordinator.scannedPlaces, [])
+        let started = Date()
+
+        await coordinator.runDeviceScan(vm: ScanViewModel(), photos: PhotoOCRScanner(),
+                                        settings: settings,
+                                        insightsStore: InsightsStore(directory: history))
+
+        XCTAssertEqual(coordinator.phase, .finished)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(coordinator.finishedAt), started)
+        XCTAssertFalse(coordinator.stoppedEarly, "nobody stopped it")
+        #if os(iOS)
+        XCTAssertEqual(coordinator.scannedPlaces, [PlaceKind.appFolder.title],
+                       "the app's own folder, by the name its place has")
+        #else
+        XCTAssertEqual(coordinator.scannedPlaces, [], "no folder is read without a grant")
+        #endif
+    }
 }

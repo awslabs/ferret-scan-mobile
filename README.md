@@ -109,8 +109,9 @@ library in whatever format it holds them, extracts the text on-device with Visio
 and runs that text through the same engine. On iOS a device scan also counts the photos
 that store where they were taken, HEIC included: the app reads each photo's position
 (the place Photos has for it, else the GPS tags in its file) and the engine decides
-whether it is a location. Home shows the count and the photos themselves. No finding is
-added, and no coordinate or copy of a photo is kept.
+whether it is a location. The scan details screen, one tap from Home, shows the count
+and the photos themselves. No finding is added, and no coordinate or copy of a photo is
+kept.
 
 ## Privacy
 
@@ -340,10 +341,17 @@ so until the builds are signed and notarized. See
 
 ### Recently shipped (iOS)
 
+- **Scan details** — after a device scan, Home shows one row under Review instead of
+  up to five lines of small text. The row says in amber how much the scan could not
+  check ("2 files and 37 photos not checked"), and opens a screen with what was
+  scanned, what was not checked and why, the photos that store a location, and the
+  settings the scan ran with. A setting changed since the scan is named with both
+  values, above a Scan again button.
+  (`ScanDetails.swift`, `Components/ScanDetailsView.swift`)
 - **Photo locations** — a device scan says how many of the photos it checked store
-  where they were taken ("143 of 200 photos store where they were taken") and Home
-  shows them as a grid of pictures you can tap, photos with no text and HEIC photos
-  included. The app reads each photo's position and hands it to the engine as a
+  where they were taken ("143 of 200 photos store where they were taken") and the scan
+  details screen shows them as a grid of pictures you can tap, photos with no text and
+  HEIC photos included. The app reads each photo's position and hands it to the engine as a
   one-pixel JPEG; the engine's `METADATA` check decides, so the detector switch and the
   report level apply. A count and the pictures only: no finding, nothing in the totals
   or in Insights, no coordinate and no copy of a photo kept. A photo that also has

@@ -114,10 +114,11 @@ enum PhotoLocationText {
     /// The title of the list Home opens.
     static let title = "Photos With a Location"
 
-    /// Home's line under Review, or nil when no photo that was checked stores a
-    /// location. `checked` is the count Home's photo summary already shows ("200 photos
-    /// checked"), so the two lines name the same photos. It says what tapping it shows,
-    /// because a line of small text does not look like a button.
+    /// The line that opens the list, or nil when no photo that was checked stores a
+    /// location: the row under "Photo locations" on the scan details screen, which
+    /// Home's row leads to. It was a line under Review on Home itself, hence the name.
+    /// `checked` is the count the Photos row on that screen shows ("163 of 200
+    /// checked"), so the two name the same photos. It says what tapping it shows.
     static func homeLine(withLocation: Int, checked: Int) -> String? {
         guard withLocation > 0, checked > 0 else { return nil }
         if checked == 1 {

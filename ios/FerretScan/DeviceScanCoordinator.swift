@@ -105,7 +105,8 @@ final class DeviceScanCoordinator: ObservableObject {
         /// How many of them store where they were taken.
         var withLocation: Int { locatedPhotos.count }
 
-        /// Home's line about those photos; nil when there are none.
+        /// The line about those photos, which opens them (a row on the scan details
+        /// screen); nil when there are none.
         var locationLine: String? {
             PhotoLocationText.homeLine(withLocation: withLocation, checked: checked)
         }
@@ -118,8 +119,9 @@ final class DeviceScanCoordinator: ObservableObject {
         var caveat: String? {
             if !attempted {
                 // "Tap to set it up", not "Tap Scan My Device": this caveat is itself the
-                // button (HomeView), and once a folder is allowed Scan My Device scans
-                // instead of opening the places screen, so that instruction led nowhere.
+                // button (a row on the scan details screen, which opens the places
+                // screen), and once a folder is allowed Scan My Device scans instead of
+                // opening the places screen, so that instruction led nowhere.
                 return "Photos were not scanned because Ferret Scan isn't allowed to read them. "
                      + "Tap to set it up."
             }
@@ -137,9 +139,10 @@ final class DeviceScanCoordinator: ObservableObject {
             return nil
         }
 
-        /// What the scan did with the photos, as short phrases for the line under Review:
-        /// how many were looked at, then how many of those held text. Empty when the
-        /// library was not looked at or held no photos (the caveat covers those).
+        /// What the scan did with the photos, as short phrases: how many were looked at,
+        /// then how many of those held text. The scan details screen shows them on its
+        /// Photos row. Empty when the library was not looked at or held no photos (the
+        /// caveat covers those).
         ///
         /// "200 photos checked · 12 had text · 188 had no text" answers the two questions
         /// "12 of 200 photos read" left open: were they all looked at, and why do only 12
@@ -169,6 +172,17 @@ final class DeviceScanCoordinator: ObservableObject {
     /// tap to the user (SettingsRefresh). Read when the scan starts, so a setting changed
     /// while it runs counts as changed afterwards.
     @Published private(set) var scannedWith: DeviceScanOptions?
+
+    /// The folder places the scan on screen read, each by the name the user knows it by,
+    /// for the details screen ("What was scanned"). Empty when it read no folder.
+    @Published private(set) var scannedPlaces: [String] = []
+
+    /// When the scan on screen finished; nil before the first one did.
+    @Published private(set) var finishedAt: Date?
+
+    /// The user stopped the scan on screen before it finished, so it did not check
+    /// everything it set out to. The details screen says so beside what it did check.
+    @Published private(set) var stoppedEarly = false
 
     /// Set when a scan could not run, in the user's terms. Never a raw engine string.
     @Published var blockedMessage: String?
@@ -255,6 +269,8 @@ final class DeviceScanCoordinator: ObservableObject {
         blockedMessage = nil
         photoOutcome = nil
         skippedPlaces = []
+        scannedPlaces = []
+        stoppedEarly = false
         cancelled = false
 
         guard !settings.allDetectorsDisabled else {
@@ -308,6 +324,7 @@ final class DeviceScanCoordinator: ObservableObject {
             scannedFolders = true
             // Place names ("iCloud Drive"), not folder names ("com~apple~CloudDocs").
             let name = PlacesFlow.scanningName(roots: folders, places: places)
+            scannedPlaces = PlacesFlow.scanningNames(roots: folders, places: places)
             phase = .findingFiles(name: name, progress: ListingProgress())
             vm.applySettings(recursive: settings.recursive,
                              includeHidden: settings.includeHidden,
@@ -448,6 +465,7 @@ final class DeviceScanCoordinator: ObservableObject {
                     : "Nothing was scanned. Allow your places again to include them."
             }
             scannedWith = options
+            finishedAt = Date()
             phase = .finished
             return
         }
@@ -469,7 +487,9 @@ final class DeviceScanCoordinator: ObservableObject {
             // conclude is that the device came back clean.
             blockedMessage = "Scan stopped. Showing what was found before you stopped it."
         }
+        stoppedEarly = cancelled
         scannedWith = options
+        finishedAt = Date()
         phase = .finished
     }
 }

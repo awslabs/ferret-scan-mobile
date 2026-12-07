@@ -12,8 +12,9 @@ import UIKit
 // iOS only: the list is fed by the device scan's photo-library pass, which the Mac
 // does not have.
 
-/// The list Home opens from "N of M photos store where they were taken": a grid of the
-/// photos themselves, each with the day it was taken. Tapping one opens it.
+/// The list the scan details screen opens from "N of M photos store where they were
+/// taken": a grid of the photos themselves, each with the day it was taken. Tapping one
+/// opens it.
 ///
 /// It was a list of labels ("Photo 9 · 5 Dec 2026 at 14:03"), and a library photo has
 /// no name: the number is its place in the scan, so the row said nothing about which

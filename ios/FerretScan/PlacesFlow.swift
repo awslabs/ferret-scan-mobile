@@ -371,16 +371,23 @@ enum PlacesFlow {
         }
     }
 
-    /// What the progress line names while the folder walk runs: place names rather than
-    /// folder names ("iCloud Drive", not "com~apple~CloudDocs").
-    static func scanningName(roots: [URL], places: [ScanPlace]) -> String {
-        let names: [String] = roots.map { root in
+    /// The folders a scan reads, each by the name the user knows it by: a place's name
+    /// rather than its folder's ("iCloud Drive", not "com~apple~CloudDocs"), and the
+    /// folder's own name for a root no place names. In the order of `roots`.
+    static func scanningNames(roots: [URL], places: [ScanPlace]) -> [String] {
+        roots.map { root in
             let match = places.first { place in
                 guard let url = place.url else { return false }
                 return PlaceGrantResolver.sameFolder(url, root)
             }
             return match.map { title(of: $0) } ?? root.lastPathComponent.displaySafe
         }
+    }
+
+    /// What the progress line names while the folder walk runs: those names, as one
+    /// phrase.
+    static func scanningName(roots: [URL], places: [ScanPlace]) -> String {
+        let names = scanningNames(roots: roots, places: places)
         switch names.count {
         case 0: return "your places"
         case 1: return names[0]

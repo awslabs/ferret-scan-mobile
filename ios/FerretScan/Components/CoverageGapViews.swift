@@ -26,8 +26,8 @@ struct CoverageGapReasonLine: View {
     }
 }
 
-/// The list Home opens from "N files not fully examined": every such file by name, with
-/// its reason. Read-only on purpose. The findings in these files, and the files
+/// The list the scan details screen opens from "N files not fully examined": every such
+/// file by name, with its reason. Read-only on purpose. The findings in these files, and the files
 /// themselves, are one tap away under Review; this answers "which files, and why".
 struct CoverageGapsSheet: View {
     @ObservedObject var vm: ScanViewModel
