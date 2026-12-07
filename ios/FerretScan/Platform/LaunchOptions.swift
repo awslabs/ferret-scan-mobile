@@ -121,6 +121,11 @@ enum LaunchOptions {
     /// UI test reaches it.
     static var showPlacesSetup: Bool { debugArgs.contains("-showPlacesSetup") }
 
+    /// -locationServices <0|1> pins what `LocationServicesSwitch` reports (iOS), so a UI
+    /// test can see the scan details screen with the device's Location Services on and
+    /// off without changing the simulator's own setting. nil reads the real switch.
+    static var locationServices: Bool? { value(after: "-locationServices").map { $0 == "1" } }
+
     /// -icloudAvailable <0|1> pins what `PlaceAvailability` reports, so a UI test can
     /// assert both the signed-in and the signed-out places list without controlling the
     /// machine's real iCloud state. Read by PlaceAvailability; nil runs the real check.

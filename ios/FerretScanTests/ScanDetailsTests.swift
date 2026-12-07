@@ -274,15 +274,17 @@ final class ScanDetailsTests: XCTestCase {
     /// The line Home carried is the row, and it opens the pictures.
     func testTheLocationRowIsTheLineHomeCarried() throws {
         let outcome = photos(located: 143)
-        let row = try XCTUnwrap(ScanDetails(photos: outcome).locationRows.first)
+        let row = try XCTUnwrap(ScanDetails(photos: outcome).locationRows().first)
         XCTAssertEqual(row.title, "143 of 163 photos store where they were taken. Tap to see which.")
         XCTAssertEqual(row.title, try XCTUnwrap(outcome.locationLine))
         XCTAssertEqual(row.opens, .photosWithLocation)
     }
 
     func testThereIsNoLocationSectionWhenNoPhotoStoresOne() {
-        XCTAssertEqual(ScanDetails(photos: photos()).locationRows, [])
-        XCTAssertEqual(ScanDetails().locationRows, [])
+        XCTAssertEqual(ScanDetails(photos: photos()).locationRows(), [])
+        XCTAssertEqual(ScanDetails().locationRows(), [])
+        XCTAssertNil(ScanDetails(photos: photos()).locationFootnote(locationServicesOn: true),
+                     "there is no section, so there is nothing to explain under it")
     }
 
     // MARK: - Scanned with

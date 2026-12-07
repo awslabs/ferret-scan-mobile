@@ -28,12 +28,19 @@ struct ScanDetailsView: View {
 
     /// The list a row opened. One at a time, so the sheets cannot fight over the screen.
     @State private var sheet: ScanDetailRow.Opens?
+    /// Whether Location Services is on for this device, as last read; nil until it has
+    /// been. It is about the device now and not about the scan, so the screen reads it
+    /// when it appears and again when the app comes back from Settings.
+    @State private var locationServicesOn: Bool?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
             section(ScanDetailsText.scannedHeader, rows: details.scannedRows())
             section(ScanDetailsText.notCheckedHeader, rows: details.notCheckedRows, warning: true)
-            section(ScanDetailsText.locationsHeader, rows: details.locationRows)
+            section(ScanDetailsText.locationsHeader,
+                    rows: details.locationRows(locationServicesOn: locationServicesOn),
+                    footnote: details.locationFootnote(locationServicesOn: locationServicesOn))
             settingsSection
         }
         .ferretListStyle()
@@ -53,14 +60,29 @@ struct ScanDetailsView: View {
                 PhotoLocationsSheet(photos: locatedPhotos)
             }
         }
+        .task { await readLocationServices() }
+        .onChange(of: scenePhase) { phase in
+            // Back from Settings, where the switch may just have been changed.
+            if phase == .active { Task { await readLocationServices() } }
+        }
+    }
+
+    /// Reads the device's Location Services switch for the line about the camera. Not
+    /// asked at all when no photo stores a location: the section that would use the
+    /// answer is not drawn.
+    private func readLocationServices() async {
+        guard details.photos?.locationLine != nil else { return }
+        locationServicesOn = await LocationServicesSwitch.isOn()
     }
 
     // MARK: - Sections
 
-    /// One titled group of rows. Draws nothing when there are none, so a scan that
-    /// missed nothing has no "Not checked" section at all.
+    /// One titled group of rows, with a line under it when it has one. Draws nothing
+    /// when there are no rows, so a scan that missed nothing has no "Not checked"
+    /// section at all.
     @ViewBuilder
-    private func section(_ title: String, rows: [ScanDetailRow], warning: Bool = false) -> some View {
+    private func section(_ title: String, rows: [ScanDetailRow], warning: Bool = false,
+                         footnote: String? = nil) -> some View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
@@ -68,6 +90,11 @@ struct ScanDetailsView: View {
                 }
             } header: {
                 Text(title)
+            } footer: {
+                if let footnote {
+                    Text(footnote)
+                        .accessibilityIdentifier("ScanDetailsFootnote")
+                }
             }
         }
     }

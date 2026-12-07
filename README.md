@@ -126,6 +126,7 @@ The properties the app is built to hold, in one place:
 | Clipboard auto-clear | Copied values clear on a configurable timer (Never / 30s / 1m / 2m). |
 | Only the folders you allow | Apple gives an app no way to read Downloads, iCloud Drive, Desktop or Documents on its own. Each place is allowed once by you (the Files screen on iOS, the open panel or macOS's own Downloads question on the Mac), kept as a security-scoped bookmark, and shown with its status; access that is revoked in Settings > Privacy & Security > Files and Folders or lost to a moved folder is reported and re-asked, never assumed. The Mac app runs in the App Sandbox in every build. |
 | Privacy manifest | `ios/FerretScan/Shared/PrivacyInfo.xcprivacy`, shipped in the iOS app, the widget and the Mac app, declares the required-reason APIs used and the two data types telemetry collects (product interaction, a per-install ID); no tracking. |
+| No access to where you are | The app asks for no location permission and never asks where the device is. A photo's own stored location is read during a device scan and not kept (Photo locations, below). On iOS the scan details screen reads one switch, whether Location Services is on for the device (`CLLocationManager.locationServicesEnabled()`), to say whether the camera can add a location to new photos. |
 | No accounts, no backend | Nothing to sign into; results stay on the device. |
 
 See [`docs/threat-model.md`](docs/threat-model.md) for the STRIDE analysis and
@@ -357,6 +358,15 @@ so until the builds are signed and notarized. See
   or in Insights, no coordinate and no copy of a photo kept. A photo that also has
   findings stays hidden until you ask to see it.
   (`PhotoLocation.swift`, `PhotoLocationViews.swift`)
+- **Camera location** — when photos store a location, the scan details screen also
+  says whether the camera is probably still adding one to new photos, and what that
+  was read from ("8 of your 10 newest camera photos store one"). iOS gives an app no
+  way to read the Camera's own setting, so it is worked out from the newest camera
+  photos and from whether Location Services is on for the device. While the camera is
+  probably still adding it, the screen gives Apple's steps for stopping it; the steps
+  for sending a photo without its location and for removing it show whenever photos
+  have one. The app asks for no location permission and never asks where the device is.
+  (`CameraLocation.swift`, `Platform/LocationServicesSwitch.swift`)
 - **Places** (#78) — iOS cannot read Downloads, iCloud Drive or On My iPhone without
   the user confirming each folder once in the Files screen, so the app makes that one
   tap: the first launch asks "Where should Ferret Scan look?", lists Photos and each
