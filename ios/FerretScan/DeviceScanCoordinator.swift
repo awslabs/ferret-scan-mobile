@@ -278,6 +278,14 @@ final class DeviceScanCoordinator: ObservableObject {
             return
         }
 
+        // From here to every way out, the results are still being put together: the
+        // files first, then the photos merged into them. The dashboard shows the scan's
+        // progress for as long as this is set, not numbers that climb and then jump
+        // (ScanViewModel.resultsStillComing). After the two guards above on purpose: a
+        // call they turn away has started nothing and must not clear a running scan's flag.
+        vm.resultsStillComing = true
+        defer { vm.resultsStillComing = false }
+
         // What this scan runs with, kept for Home once it has finished (`scannedWith`).
         let options = settings.deviceScanOptions
 

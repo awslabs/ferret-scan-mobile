@@ -15,6 +15,35 @@ struct FlatFinding: Identifiable, Hashable {
     var category: FileCategory { FileCategory.from(path: filePath, ext: fileExt) }
 }
 
+/// How many findings of one type a scan holds: a row of the dashboard's "Findings by
+/// Type".
+struct FindingTypeCount: Equatable {
+    let type: String
+    let count: Int
+
+    /// The types found in `files`, most findings first, and types with the same count
+    /// by name.
+    ///
+    /// The name is what keeps a row where it is. Sorted by count alone, two types with
+    /// the same count came out in whatever order the dictionary behind them happened to
+    /// hold, and that order changes as results arrive: the rows swapped places while a
+    /// scan ran, which read as the list flickering.
+    static func ordered<Files: Sequence>(in files: Files) -> [FindingTypeCount]
+    where Files.Element == FileFindings {
+        var counts: [String: Int] = [:]
+        for file in files {
+            for finding in file.findings { counts[finding.type, default: 0] += 1 }
+        }
+        return counts.map { FindingTypeCount(type: $0.key, count: $0.value) }.sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            let byName = Finding.title(forType: lhs.type)
+                .localizedStandardCompare(Finding.title(forType: rhs.type))
+            // Two types can share a title; the type itself settles it.
+            return byName == .orderedSame ? lhs.type < rhs.type : byName == .orderedAscending
+        }
+    }
+}
+
 /// How the aggregated findings list is grouped.
 enum FindingGroup: String, CaseIterable, Identifiable {
     case confidence = "How sure we are"

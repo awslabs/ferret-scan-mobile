@@ -108,4 +108,50 @@ enum ScanProgressText {
         guard total > 0 else { return nil }
         return min(max(done, 0), total) * 100 / total
     }
+
+    // MARK: - The dashboard while a scan runs
+
+    /// Over the progress the dashboard shows in place of its numbers.
+    static let dashboardTitle = "Scan in progress"
+
+    /// Beside the spinner when the files are done and the rest of the scan is not.
+    static let dashboardStillScanning = "Still scanning…"
+
+    /// Under the progress: where the numbers went, and when they come back.
+    static let dashboardNote = "The results appear here when the scan finishes."
+}
+
+/// The scan that is still producing the results on screen, as the dashboard shows it
+/// in place of its numbers.
+///
+/// The dashboard reads the results as they are, and a scan publishes them file by
+/// file. Opened while a scan was running, it showed the clean count climbing and the
+/// type list reordering for as long as the scan took, with nothing saying a scan was
+/// running (reported as: "is that being scanned on open the first time?").
+/// Numbers that are still being counted are not a result, so the dashboard shows the
+/// scan's progress until they are, and then the numbers once.
+enum DashboardProgress: Equatable {
+    /// The folders of a scan that fills the dashboard are being listed.
+    case findingFiles(name: String, progress: ListingProgress)
+    /// The files are being scanned: how many are done, of how many.
+    case scanningFiles(done: Int, total: Int)
+    /// The files are done and another part of the same scan is still running: the
+    /// device scan reads the photo library after the files.
+    case stillScanning
+
+    /// What the dashboard shows instead of results; nil when no scan is producing
+    /// them, and it shows the results.
+    ///
+    /// A listing alone is not a scan. The app lists the remembered folders at launch
+    /// and scans nothing until asked, and a refresh lists before it scans; in both the
+    /// results on screen stay as they are until a content scan starts. So a listing
+    /// counts only inside a scan that said more results are coming.
+    static func current(listing: Bool, listingName: String, listingProgress: ListingProgress,
+                        scanningFiles: Bool, done: Int, total: Int,
+                        moreResultsComing: Bool) -> DashboardProgress? {
+        if scanningFiles { return .scanningFiles(done: done, total: total) }
+        guard moreResultsComing else { return nil }
+        if listing { return .findingFiles(name: listingName, progress: listingProgress) }
+        return .stillScanning
+    }
 }
