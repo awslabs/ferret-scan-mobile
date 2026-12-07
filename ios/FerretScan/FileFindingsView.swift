@@ -68,9 +68,26 @@ struct FileFindingsView: View {
     /// Any value currently shown → AI double-check is offered (reveal-first).
     private var anyRevealed: Bool { !revealedIDs.isEmpty }
 
+    /// The photo this row is about, when it is a photo row whose scan still holds the
+    /// picture. Empty for a file, and for a photo whose scanner is gone.
+    private var photoPictures: [PlatformImage] { vm.photoPictures(for: path) }
+
     var body: some View {
         ScrollViewReader { proxy in
         List {
+            // A photo row names its photo "Photo 9 · date", which does not say which
+            // photo it is: a library photo has no name. So the photo itself goes first,
+            // under the reveal rule of the photo scan's own screen (PhotoBehindFindings):
+            // it is a picture of the sensitive text, drawn only while a value is shown,
+            // and hidden again with the values (hide, leaving, backgrounding).
+            if !photoPictures.isEmpty {
+                Section {
+                    PhotoBehindFindings(pictures: photoPictures, revealed: anyRevealed)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.ferretGroupedBackground)
+            }
+
             if !file.error.isEmpty {
                 Section {
                     Label(file.error, systemImage: "exclamationmark.triangle")

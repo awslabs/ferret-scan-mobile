@@ -418,6 +418,9 @@ final class DeviceScanCoordinator: ObservableObject {
                 }
 
                 vm.photoRemaskHandler = { [photos] in photos.maskAllRevealed() }
+                // And how to show the photo a row is about, once its values are revealed.
+                // The scanner keeps the picture of every photo with findings.
+                vm.photoPictureProvider = { [photos] path in photos.pictures(forPath: path) }
                 // Every photo lands in exactly one of the three counts: held text and
                 // was scanned, was opened and held none, or could not be opened. The
                 // photos that store a location are named beside those counts, and are
