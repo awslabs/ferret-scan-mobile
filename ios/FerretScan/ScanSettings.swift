@@ -172,11 +172,13 @@ final class ScanSettings: ObservableObject {
         // someone's existing scans would hide findings they had already been shown, which
         // is the one outcome a scanner must not produce silently. Only a genuinely fresh
         // install gets the new quieter default.
-        if let raw = defaults.string(forKey: Keys.sensitivity),
-           let stored = FindingSensitivity(rawValue: raw) {
-            self.sensitivity = stored
+        let storedLevel = defaults.string(forKey: Keys.sensitivity)
+            .flatMap { FindingSensitivity(rawValue: $0) }
+        let level: FindingSensitivity
+        if let storedLevel {
+            level = storedLevel
         } else if defaults.object(forKey: Keys.hideLow) != nil {
-            self.sensitivity = defaults.bool(forKey: Keys.hideLow) ? .balanced : .everything
+            level = defaults.bool(forKey: Keys.hideLow) ? .balanced : .everything
         } else if defaults.object(forKey: Keys.lastScanDate) != nil {
             // An EXISTING user who never opened Settings. The `hideLow` key is only written
             // when the old toggle was touched, so "no key" conflated a brand-new install with
@@ -187,10 +189,21 @@ final class ScanSettings: ObservableObject {
             //
             // `lastScanDate` is the marker because it is only ever written after a completed
             // scan, so its presence means the app has produced results for this user before.
-            self.sensitivity = .everything
+            level = .everything
         } else {
             // Genuinely fresh install: no stored level, no old toggle, no scan history.
-            self.sensitivity = .highOnly
+            level = .highOnly
+        }
+        self.sensitivity = level
+        // Keep what was just worked out, once. A property's `didSet` does not run for the
+        // value `init` gives it, so nothing was stored until the Report picker was used,
+        // and every launch worked the level out again. The first finished scan changed the
+        // answer: from then on a fresh install has the date of a scan, which is the mark
+        // of someone who was here before the levels existed, so the next launch moved it
+        // from High risk only to Everything by itself. Stored here, the level changes
+        // only when the person changes it.
+        if storedLevel == nil {
+            defaults.set(level.rawValue, forKey: Keys.sensitivity)
         }
         self.rememberLastFolder = defaults.object(forKey: Keys.rememberFolder) as? Bool ?? true
         self.photoScanLimit = (defaults.object(forKey: Keys.photoScanLimit) as? Int) ?? 200
