@@ -54,12 +54,25 @@ final class ShareAppUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForExistence(timeout: 60),
                       "the share sheet never appeared (or flashed away before it could be observed)")
 
-        // THE ASSERTION: once up, it STAYS up. waitForNonExistence returning true means it
-        // left; the trailing exists guards a starved poll that times out without really
-        // evaluating, which would otherwise read as "still there".
-        XCTAssertFalse(sheet.waitForNonExistence(timeout: 3),
-                       "the share sheet flashed and dismissed itself")
-        XCTAssertTrue(sheet.exists,
+        // THE ASSERTION: once up, it STAYS up.
+        //
+        // A sheet that dismissed itself stays gone, so "gone" is believed only when the
+        // sheet does not come back. One read can miss a sheet that is on screen: its
+        // content is drawn by another process, and the test reads it through a
+        // placeholder in the app's own tree. On CI the sheet was found 41.6, 43.2 and
+        // 44.2 seconds into the test and not at 45.1, while the recording shows it on
+        // screen, unchanged, until the test ended (run 47902147845). That one read
+        // failed the test with "the share sheet flashed and dismissed itself". In the
+        // bug this test is for, the sheet is up for about one frame and never returns,
+        // so the wait for it to come back fails, with the same words.
+        if sheet.waitForNonExistence(timeout: 3) {
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5),
+                          "the share sheet flashed and dismissed itself")
+        }
+        // The trailing check guards a starved poll above that timed out without really
+        // evaluating, which would otherwise read as "still there". A wait and not one
+        // read, for the reason above.
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5),
                       "the share sheet is not on screen 3s after it appeared — it dismissed itself")
     }
 }
