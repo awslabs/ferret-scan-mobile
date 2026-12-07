@@ -109,8 +109,8 @@ library in whatever format it holds them, extracts the text on-device with Visio
 and runs that text through the same engine. On iOS a device scan also counts the photos
 that store where they were taken, HEIC included: the app reads each photo's position
 (the place Photos has for it, else the GPS tags in its file) and the engine decides
-whether it is a location. Home shows the count and the list. No finding is added and
-no coordinate is kept.
+whether it is a location. Home shows the count and the photos themselves. No finding is
+added, and no coordinate or copy of a photo is kept.
 
 ## Privacy
 
@@ -342,10 +342,12 @@ so until the builds are signed and notarized. See
 
 - **Photo locations** — a device scan says how many of the photos it checked store
   where they were taken ("143 of 200 photos store where they were taken") and Home
-  lists them, photos with no text and HEIC photos included. The app reads each photo's
-  position and hands it to the engine as a one-pixel JPEG; the engine's `METADATA`
-  check decides, so the detector switch and the report level apply. A count and a list
-  only: no finding, nothing in the totals or in Insights, no coordinate kept.
+  shows them as a grid of pictures you can tap, photos with no text and HEIC photos
+  included. The app reads each photo's position and hands it to the engine as a
+  one-pixel JPEG; the engine's `METADATA` check decides, so the detector switch and the
+  report level apply. A count and the pictures only: no finding, nothing in the totals
+  or in Insights, no coordinate and no copy of a photo kept. A photo that also has
+  findings stays hidden until you ask to see it.
   (`PhotoLocation.swift`, `PhotoLocationViews.swift`)
 - **Places** (#78) — iOS cannot read Downloads, iCloud Drive or On My iPhone without
   the user confirming each folder once in the Files screen, so the app makes that one
