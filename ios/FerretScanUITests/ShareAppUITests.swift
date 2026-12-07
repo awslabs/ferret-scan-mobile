@@ -65,9 +65,15 @@ final class ShareAppUITests: XCTestCase {
         // failed the test with "the share sheet flashed and dismissed itself". In the
         // bug this test is for, the sheet is up for about one frame and never returns,
         // so the wait for it to come back fails, with the same words.
+        //
+        // Both outcomes go to the job log (the `###` lines), because CI keeps the step
+        // log of a failed run only: in a passing run a read that missed the sheet would
+        // otherwise leave no trace, and neither would a sheet that left and came back.
         if sheet.waitForNonExistence(timeout: 3) {
-            XCTAssertTrue(sheet.waitForExistence(timeout: 5),
-                          "the share sheet flashed and dismissed itself")
+            print("### share sheet: one read did not find it; waiting up to 5s to find it again")
+            let foundAgain = sheet.waitForExistence(timeout: 5)
+            print("### share sheet: \(foundAgain ? "found again" : "not found again")")
+            XCTAssertTrue(foundAgain, "the share sheet flashed and dismissed itself")
         }
         // The trailing check guards a starved poll above that timed out without really
         // evaluating, which would otherwise read as "still there". A wait and not one
