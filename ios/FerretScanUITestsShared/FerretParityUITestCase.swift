@@ -36,9 +36,11 @@ class FerretParityUITestCase: XCTestCase {
     ///
     /// `-reportEverything` decouples these tests from the CONTAINER'S HISTORY. The
     /// sensitivity default is not a constant: `ScanSettings.init` resolves it from
-    /// stored state, and a container that has ever completed a scan (it has a
-    /// `lastScanDate`) migrates to `.everything`, while a genuinely fresh one gets
-    /// `.highOnly`. The seeded photo findings are mostly MEDIUM/LOW and the seed path
+    /// stored state. A genuinely fresh container gets `.highOnly` and keeps it (the
+    /// level is stored at the first launch), while a developer's lived-in one can hold
+    /// `.everything`: from before the levels existed, or from the time when a fresh
+    /// container moved to `.everything` at the launch after its first scan. The seeded
+    /// photo findings are mostly MEDIUM/LOW and the seed path
     /// really does filter them (`scanner.configure(…, sensitivity:)`), so without this
     /// flag the suite reports findings on a developer's lived-in container and NOTHING
     /// on a fresh one — green here, red on a clean checkout, for reasons no failure
