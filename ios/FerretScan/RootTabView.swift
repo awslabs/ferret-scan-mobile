@@ -57,7 +57,10 @@ struct RootTabView: View {
                                  sensitivity: settings.sensitivity,
                                      allDetectorsDisabled: settings.allDetectorsDisabled)
                 vm.selectFolder(demo)
-            } else if !vm.hasFolder {
+            } else if !vm.hasFolder, !LaunchOptions.seedDeviceScan {
+                // (Not with -seedDeviceScan: Home shows made-up results for that hook, and
+                // this listing would replace them when it finished. Always false in Release.)
+                //
                 // Every ALLOWED place, so the restored offer covers what the device scan
                 // covers. A place whose access was lost is left out: restoring it alone
                 // failed the walk and opened on "Couldn't read that folder", whose only

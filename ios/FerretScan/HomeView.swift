@@ -331,12 +331,27 @@ struct HomeView: View {
                                 startDeviceScan()
                             })
         }
+        .onAppear { seedDeviceScanIfAsked() }
     }
 
     private func startDeviceScan() {
         Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
                                               settings: settings,
                                               insightsStore: insightsStore) }
+    }
+
+    /// The `-seedDeviceScan` launch hook: show this card as a finished device scan
+    /// leaves it, with made-up results, so a UI test can reach the row under Review and
+    /// the details screen behind it (LaunchOptions.seedDeviceScan). Does nothing without
+    /// the argument, and nothing at all in Release.
+    ///
+    /// The `#if` is inside the body on purpose: wrapped around the `.onAppear` above, it
+    /// would sit between a view and its modifiers.
+    private func seedDeviceScanIfAsked() {
+        #if DEBUG
+        guard LaunchOptions.seedDeviceScan else { return }
+        deviceScan.seedFinishedScan(vm: vm, settings: settings)
+        #endif
     }
 
     /// The way OUT of a finished scan.
