@@ -105,7 +105,8 @@ final class DeviceScanCoordinator: ObservableObject {
         /// How many of them store where they were taken.
         var withLocation: Int { locatedPhotos.count }
 
-        /// Home's line about those photos; nil when there are none.
+        /// The line about those photos, which opens them (a row on the scan details
+        /// screen); nil when there are none.
         var locationLine: String? {
             PhotoLocationText.homeLine(withLocation: withLocation, checked: checked)
         }
@@ -118,8 +119,9 @@ final class DeviceScanCoordinator: ObservableObject {
         var caveat: String? {
             if !attempted {
                 // "Tap to set it up", not "Tap Scan My Device": this caveat is itself the
-                // button (HomeView), and once a folder is allowed Scan My Device scans
-                // instead of opening the places screen, so that instruction led nowhere.
+                // button (a row on the scan details screen, which opens the places
+                // screen), and once a folder is allowed Scan My Device scans instead of
+                // opening the places screen, so that instruction led nowhere.
                 return "Photos were not scanned because Ferret Scan isn't allowed to read them. "
                      + "Tap to set it up."
             }
@@ -137,9 +139,10 @@ final class DeviceScanCoordinator: ObservableObject {
             return nil
         }
 
-        /// What the scan did with the photos, as short phrases for the line under Review:
-        /// how many were looked at, then how many of those held text. Empty when the
-        /// library was not looked at or held no photos (the caveat covers those).
+        /// What the scan did with the photos, as short phrases: how many were looked at,
+        /// then how many of those held text. The scan details screen shows them on its
+        /// Photos row. Empty when the library was not looked at or held no photos (the
+        /// caveat covers those).
         ///
         /// "200 photos checked · 12 had text · 188 had no text" answers the two questions
         /// "12 of 200 photos read" left open: were they all looked at, and why do only 12
@@ -169,6 +172,17 @@ final class DeviceScanCoordinator: ObservableObject {
     /// tap to the user (SettingsRefresh). Read when the scan starts, so a setting changed
     /// while it runs counts as changed afterwards.
     @Published private(set) var scannedWith: DeviceScanOptions?
+
+    /// The folder places the scan on screen read, each by the name the user knows it by,
+    /// for the details screen ("What was scanned"). Empty when it read no folder.
+    @Published private(set) var scannedPlaces: [String] = []
+
+    /// When the scan on screen finished; nil before the first one did.
+    @Published private(set) var finishedAt: Date?
+
+    /// The user stopped the scan on screen before it finished, so it did not check
+    /// everything it set out to. The details screen says so beside what it did check.
+    @Published private(set) var stoppedEarly = false
 
     /// Set when a scan could not run, in the user's terms. Never a raw engine string.
     @Published var blockedMessage: String?
@@ -255,6 +269,8 @@ final class DeviceScanCoordinator: ObservableObject {
         blockedMessage = nil
         photoOutcome = nil
         skippedPlaces = []
+        scannedPlaces = []
+        stoppedEarly = false
         cancelled = false
 
         guard !settings.allDetectorsDisabled else {
@@ -308,6 +324,7 @@ final class DeviceScanCoordinator: ObservableObject {
             scannedFolders = true
             // Place names ("iCloud Drive"), not folder names ("com~apple~CloudDocs").
             let name = PlacesFlow.scanningName(roots: folders, places: places)
+            scannedPlaces = PlacesFlow.scanningNames(roots: folders, places: places)
             phase = .findingFiles(name: name, progress: ListingProgress())
             vm.applySettings(recursive: settings.recursive,
                              includeHidden: settings.includeHidden,
@@ -448,6 +465,7 @@ final class DeviceScanCoordinator: ObservableObject {
                     : "Nothing was scanned. Allow your places again to include them."
             }
             scannedWith = options
+            finishedAt = Date()
             phase = .finished
             return
         }
@@ -469,7 +487,99 @@ final class DeviceScanCoordinator: ObservableObject {
             // conclude is that the device came back clean.
             blockedMessage = "Scan stopped. Showing what was found before you stopped it."
         }
+        stoppedEarly = cancelled
         scannedWith = options
+        finishedAt = Date()
         phase = .finished
     }
+
+    #if DEBUG
+    // MARK: - UI-test seed
+
+    /// Put this coordinator and `vm` in the state a finished device scan leaves them in,
+    /// with made-up results that fill every part of Home's card and of the scan details
+    /// screen: files with findings, files not fully examined, files left out, photos
+    /// that could not be read, photos that store a location, and a scan that ran at
+    /// "High risk only".
+    ///
+    /// The only way a UI test reaches that card. A real device scan needs the photo
+    /// library and folders with files in them, and a simulator in CI has neither, so no
+    /// UI test ever saw the finished state. Nothing here runs the engine, reads a file
+    /// or asks for a permission: the located photos have identifiers no library holds,
+    /// so their pictures would show as no longer available.
+    ///
+    /// Compiled out of Release entirely, and driven by the `-seedDeviceScan` launch
+    /// argument. With `-reportEverything` beside it the settings differ from the ones
+    /// this scan "ran with", so the changed-setting note shows too.
+    func seedFinishedScan(vm: ScanViewModel, settings: ScanSettings) {
+        guard phase == .idle else { return }
+
+        let folder = "/DeviceScanSample/Downloads"
+        func file(_ name: String, finding type: String? = nil, masked: String = "",
+                  notExamined cause: String? = nil) -> FileFindings {
+            let findings = type.map {
+                [Finding(type: $0, validator: $0.lowercased(), confidence: .high,
+                         confidenceScore: 95, line: 2, masked: masked, matchText: "",
+                         rationale: "", verdict: "likely_real")]
+            } ?? []
+            return FileFindings(path: "\(folder)/\(name)", name: name,
+                                incomplete: cause != nil,
+                                notExamined: cause.map { [NotExaminedInfo(cause: $0, detail: "")] } ?? [],
+                                error: "", findings: findings)
+        }
+
+        // 1423 files: three with a high-risk finding, two not fully examined, the rest
+        // clean. Twelve photos held text and were clean. Every finding is high risk,
+        // because this scan "ran" at High risk only.
+        var files = [
+            file("passwords.txt", finding: "SECRETS", masked: "••••••••••••"),
+            file("tax-return-2025.pdf", finding: "SSN", masked: "•••-••-••••"),
+            file("contacts.csv", finding: "CREDIT_CARD", masked: "••••-••••-••••-••••"),
+            file("scan-0042.pdf", notExamined: "no body text (metadata still scanned)"),
+            file("export.docx", notExamined: "coverage cut short"),
+        ]
+        files += (1...1418).map { file("notes-\($0).txt") }
+        vm.loadExternalResults(sourceName: "Photos", results: files,
+                               totalScanned: files.count + 12,
+                               cleanNames: (1...12).map { "Photo \($0)" },
+                               scannedAt: .highOnly)
+        vm.folders = [URL(fileURLWithPath: folder, isDirectory: true)]
+        // 340 files the listing left out, each one in the list the "Left out" row opens.
+        vm.skippedFiles = (1...340).map { index in
+            let name = index % 4 == 0 ? "backup-\(index).zip" : "clip-\(index).mp4"
+            return SkippedFile(path: "\(folder)/\(name)", name: name,
+                               ext: index % 4 == 0 ? ".zip" : ".mp4", size: 0,
+                               sizeHuman: index % 4 == 0 ? "340 MB" : "48 MB",
+                               reason: "Unsupported file type")
+        }
+        vm.skipped = vm.skippedFiles.count
+
+        // 200 photos asked for: 163 opened (12 with text), 37 stored only in iCloud.
+        // 143 of the ones opened store where they were taken.
+        let day: TimeInterval = 86_400
+        let located = (0..<143).map { index in
+            LocatedPhoto(assetIdentifier: "device-scan-sample-\(index)", label: "Photo \(index + 1)",
+                         taken: Date(timeIntervalSinceNow: -Double(index) * day), hasFindings: false)
+        }
+        photoOutcome = PhotoOutcome(requested: 200, withText: 12, noText: 151, unreadable: 37,
+                                    withFindings: 0, locatedPhotos: located, attempted: true)
+        scannedPlaces = [PlaceKind.appFolder.title, PlaceKind.downloads.title,
+                         PlaceKind.iCloudDrive.title]
+        skippedPlaces = []
+        stoppedEarly = false
+        blockedMessage = nil
+
+        // The settings as they are, except the report level: this scan ran at the
+        // level a new install starts with.
+        let now = settings.deviceScanOptions
+        scannedWith = DeviceScanOptions(
+            scan: ScanOptions(recursive: now.scan.recursive, includeHidden: now.scan.includeHidden,
+                              checks: now.scan.checks,
+                              allDetectorsDisabled: now.scan.allDetectorsDisabled,
+                              sensitivity: .highOnly),
+            photoScanLimit: now.photoScanLimit)
+        finishedAt = Date()
+        phase = .finished
+    }
+    #endif
 }

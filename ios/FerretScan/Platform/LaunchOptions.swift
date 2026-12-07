@@ -75,6 +75,15 @@ enum LaunchOptions {
     /// hosts the sheet, so this also implies starting there. Inert in Release.
     static var seedPhotos: Bool { debugArgs.contains("-seedPhotos") }
 
+    /// -seedDeviceScan (iOS) shows Home as a finished device scan leaves it, with made-up
+    /// results (`DeviceScanCoordinator.seedFinishedScan`): the ONLY way a UI test reaches
+    /// the row under Review and the scan details screen, because a device scan needs a
+    /// photo library and folders with files in them, and a CI simulator has neither.
+    /// Nothing is scanned, read or recorded in the history. With -reportEverything
+    /// beside it, the settings differ from the ones that scan "ran with", so the
+    /// changed-setting note shows too. Inert in Release.
+    static var seedDeviceScan: Bool { debugArgs.contains("-seedDeviceScan") }
+
     /// -openFirstPhoto (with -seedPhotos, macOS): once the seeded results land,
     /// push the first photo's detail — reaches the pushed-detail state for
     /// screenshot verification without UI scripting (which needs Accessibility).
@@ -134,7 +143,8 @@ enum LaunchOptions {
         #endif
         let args = debugArgs
         let screenHooks = ["-skipPlacesSetup", "-seedDemo", "-seedLarge", "-seedPhotos", "-demoFolder",
-                           "-openDashboard", "-openInsights", "-openAllFindings", "-openSkipped", "-openFile"]
+                           "-openDashboard", "-openInsights", "-openAllFindings", "-openSkipped", "-openFile",
+                           "-seedDeviceScan"]
         return screenHooks.contains { args.contains($0) }
     }
 

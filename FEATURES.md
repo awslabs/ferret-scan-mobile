@@ -21,6 +21,7 @@
 | Refresh file list with delta banner ("3 new, 1 removed")      |                                              |
 | Photo/OCR scan (text in images via OS Vision/ML Kit)          | Photos of IDs, screenshots, receipts (both)  |
 | Photo locations (which photos store where they were taken)    | Device scan; a count and the pictures (iOS)  |
+| Scan details (what was scanned, what was not checked)         | Device scan; one row on Home opens it (iOS)  |
 
 ### Results & Insights
 
@@ -91,7 +92,8 @@
 | Grouped Scan History (flat / week / month)                       | ✅ Shipped (both platforms) | `InsightsView.swift`; `InsightsScreen.kt`/`InsightsMath`                                                                                                                                                        |
 | Home shell + persistent Home landing                             | ✅ Shipped (both platforms) | `RootTabView.swift`/`HomeView.swift`; `HomeLandingScreen.kt`/`MainActivity.kt` (Android keeps the drawer — SPEC §2.0 — with a real Home landing as the start destination: risk cards, launch pad, recent scans) |
 | Photo / OCR scan (Vision, on-device)                             | ✅ Shipped (both platforms) | `PhotoOCRScanner.swift`, `PhotoScanView`; `PhotoScanner.kt`/`PhotoScanCache.kt`/`PhotoScanScreen.kt` (ML Kit bundled, network perms stripped, AI overlay deferred to #15)                                        |
-| Photo locations (Home's line and pictures)                       | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome`, `PhotoLibraryAccess.thumbnail` (the engine's `METADATA` check decides; no finding, no coordinate and no copy of a photo kept) |
+| Photo locations (the count and the pictures)                     | ✅ Shipped (iOS)            | `PhotoLocation.swift`, `PhotoLocationViews.swift`, `DeviceScanCoordinator.PhotoOutcome`, `PhotoLibraryAccess.thumbnail` (the engine's `METADATA` check decides; no finding, no coordinate and no copy of a photo kept) |
+| Scan details (Home's row and the screen it opens)                | ✅ Shipped (iOS)            | `ScanDetails.swift` (what the row and the screen say, unit-tested), `Components/ScanDetailsView.swift`, `HomeView.swift`, `DeviceScanCoordinator.swift`                                                          |
 | On-device AI second opinion (Foundation Models)                  | ✅ Shipped (both platforms) | `FindingVerifier.swift`; `AIVerifier.kt`/`OnDeviceVerifier.kt` (ML Kit GenAI Prompt → Gemini Nano via AICore; capability-gated, raise-only pure transform, no INTERNET perm)                                     |
 | Appearance System/Light/Dark (window-level)                      | ✅ Shipped (iOS)            | `FerretScanApp.swift` (WindowStyleApplier)                                                                                                                                                                      |
 | Refresh file list with delta banner                              | ✅ Shipped (both platforms) | `ScanViewModel`/`ContentView`; `ScanViewModel.kt`/`MainActivity.kt`                                                                                                                                             |
@@ -157,10 +159,27 @@ offline and its transitively-declared network permissions are stripped from the
 manifest, so the app ships with no network permission. The on-device AI second
 opinion overlay is deferred to backlog #15 (the folder scan shipped without it too).
 
+**Scan details** — shipped iOS
+After a device scan, Home shows the Review button, one line of counts ("3 high-risk
+files · 1412 clean") and one row, "Scan details". The row says in amber how much the
+scan could not check and whether the settings changed since ("2 files and 37 photos
+not checked · settings changed"), so a partial scan never reads as a complete one;
+with nothing missed it says what was checked. It opens a screen with four sections:
+what was scanned (the files and the places they were in, the photos, the files left
+out, when it finished), what was not checked (each gap with its reason and, where
+there is one, the list behind it), the photos that store a location, and the
+settings the scan ran with. When a setting changed since the scan, the screen names
+it with both values ("You changed Report from High risk only to Everything after
+this scan. Scan again to apply it.") above a Scan again button. Home used to stack
+all of this as up to five lines of small text under Review.
+iOS: `ScanDetails.swift`, `Components/ScanDetailsView.swift`. Android: not ported
+(SPEC §5, open gap).
+
 **Photo locations** — shipped iOS
 A device scan also says how many of the photos it checked store where they were
-taken ("143 of 200 photos store where they were taken") and Home shows them as a
-grid of pictures, each with the day it was taken; tapping one opens the photo. A
+taken ("143 of 200 photos store where they were taken") and the scan details screen
+shows them as a grid of pictures, each with the day it was taken; tapping one opens
+the photo. A
 library photo has no name, so the picture is what says which photo it is. The app
 keeps no copy: the list asks the photo library for each picture as it comes on
 screen. A photo that also has findings stays hidden there until the user asks to see

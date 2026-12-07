@@ -172,10 +172,19 @@ final class SettingsRefreshTests: XCTestCase {
                       "the photo limit changed and Home did not say so")
     }
 
-    /// The line names the button under it, so it tells the user what to do next.
-    func testHomesLineNamesTheButtonBelowIt() {
-        XCTAssertEqual(SettingsChangeText.homeLine,
-                       "Settings changed after this scan. Scan again to apply them.")
+    /// What Home says while they differ: "settings changed" on its details row, and on
+    /// the details screen the setting by name, ending with the button that applies it.
+    func testHomeSaysTheSettingsChangedAndWhatToDoAboutIt() {
+        let settings = freshSettings()
+        let scannedWith = settings.deviceScanOptions
+        settings.sensitivity = scannedWith.scan.sensitivity == .everything ? .highOnly : .everything
+        let details = ScanDetails(scannedWith: scannedWith, settingsNow: settings.deviceScanOptions,
+                                  detectorCount: settings.allChecks.count)
+
+        XCTAssertEqual(details.homeGapLine, "Settings changed")
+        let note = details.settingsChangeNote ?? ""
+        XCTAssertTrue(note.hasPrefix("You changed Report from "), note)
+        XCTAssertTrue(note.hasSuffix("\(ScanDetailsText.scanAgain) to apply it."), note)
     }
 
     /// The real coordinator: a device scan that finishes keeps the settings it started

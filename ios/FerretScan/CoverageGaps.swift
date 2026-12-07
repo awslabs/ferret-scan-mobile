@@ -11,8 +11,9 @@ import Foundation
 // yellow tier in File Health, and neither could be opened: the user was told there was a
 // gap and had to hunt through the file list for the rows it meant.
 //
-// These are the rules the two entry points share (Home's line, the dashboard's tier), so
-// they list the same files in the same order with the same words. Free of SwiftUI, so
+// These are the rules the two entry points share (the row on the scan details screen
+// that Home leads to, and the dashboard's tier), so they list the same files in the same
+// order with the same words. Free of SwiftUI, so
 // the unit suite pins them in the iOS bundle and in the Mac bundle alike.
 
 extension FileFindings {
@@ -40,8 +41,9 @@ enum CoverageGapText {
     /// The title of the list, on Home's sheet and on the dashboard's drill-down.
     static let title = "Not Fully Examined"
 
-    /// Home's line under Review. It says what tapping it shows, because a count in
-    /// amber text does not look like a button.
+    /// The line that opens the list: a row under "Not checked" on the scan details
+    /// screen, which Home's row leads to. It was a line under Review on Home itself,
+    /// hence the name. It says what tapping it shows.
     static func homeLine(count: Int) -> String {
         "\(pluralized(count, "file")) not fully examined. Tap to see which, and why."
     }
