@@ -58,22 +58,25 @@ struct DashboardView: View {
     private var threatLevel: ThreatLevel { vm.threatLevel }
 
     private var findingsByType: [(type: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        for file in vm.findingsByPath.values {
-            for f in file.findings { counts[f.type, default: 0] += 1 }
-        }
-        return counts.sorted { $0.value > $1.value }.map { (type: $0.key, count: $0.value) }
+        FindingTypeCount.ordered(in: vm.findingsByPath.values).map { (type: $0.type, count: $0.count) }
     }
 
     var body: some View {
         NavigationStack(path: $navPath) {
             ScrollView {
                 VStack(spacing: 24) {
-                    threatGauge
-                        .padding(.top, 8)
-                    if vm.hasScanned { statTiles }
-                    if vm.hasScanned && !findingsByType.isEmpty { breakdownSection }
-                    if vm.hasScanned { fileHealthSection }
+                    if let progress = vm.dashboardProgress {
+                        // A scan is still producing these results. Its progress, not
+                        // numbers that climb file by file (DashboardProgress).
+                        scanInProgress(progress)
+                            .padding(.top, 8)
+                    } else {
+                        threatGauge
+                            .padding(.top, 8)
+                        if vm.hasScanned { statTiles }
+                        if vm.hasScanned && !findingsByType.isEmpty { breakdownSection }
+                        if vm.hasScanned { fileHealthSection }
+                    }
                 }
                 .padding()
             }
@@ -170,6 +173,42 @@ struct DashboardView: View {
         case .fileDetailFocused(let path, let focus):
             FileFindingsView(path: path, vm: vm, focusFindingID: focus)
         }
+    }
+
+    // MARK: - While a scan is running
+
+    /// In place of the gauge, the tiles and the two breakdowns while a scan is still
+    /// producing them: the scan's own progress, in the words and the views the Scan tab
+    /// uses for it, and a line saying when the results come back.
+    private func scanInProgress(_ progress: DashboardProgress) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "gauge.with.dots.needle.33percent")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(ScanProgressText.dashboardTitle)
+                .font(.headline)
+
+            switch progress {
+            case .findingFiles(let name, let listing):
+                ListingProgressView(folderName: name, progress: listing)
+            case .scanningFiles(let done, let total):
+                ContentScanProgressView(fraction: ScanProgressText.fraction(done: done, total: total) ?? 0,
+                                        done: done, total: total, titleFont: .subheadline)
+            case .stillScanning:
+                ProgressView(ScanProgressText.dashboardStillScanning)
+            }
+
+            Text(ScanProgressText.dashboardNote)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .background(Color.ferretCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("DashboardScanInProgress")
     }
 
     // MARK: - Threat Gauge

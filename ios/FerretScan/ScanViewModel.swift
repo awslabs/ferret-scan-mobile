@@ -55,6 +55,25 @@ final class ScanViewModel: ObservableObject {
     /// `FindResult.unlistedFiles`. Zero when only the skipped/error lists were cut.
     @Published var unlistedFiles: Int = 0
 
+    /// A scan that fills this result set in more than one pass is still running, so what
+    /// is loaded is part of its result and not the result.
+    ///
+    /// Set by the device scan for its whole run: it lists the folders, scans the files,
+    /// then reads the photo library and merges the photos in. `isScanning` and
+    /// `isDetecting` each cover one of those steps and are false between them and
+    /// during the photo pass. The dashboard reads this to keep showing the scan's
+    /// progress until the last pass has landed (`dashboardProgress`).
+    @Published var resultsStillComing = false
+
+    /// The scan that is still producing the results on screen, for the dashboard; nil
+    /// when none is, and the dashboard shows the results (DashboardProgress).
+    var dashboardProgress: DashboardProgress? {
+        DashboardProgress.current(listing: isScanning, listingName: folderName,
+                                  listingProgress: listingProgress,
+                                  scanningFiles: isDetecting, done: detectDone, total: detectTotal,
+                                  moreResultsComing: resultsStillComing)
+    }
+
     /// One-line partial-coverage notice for a truncated listing, or nil. Shared by
     /// the iOS and macOS banners and Home's summary so all three say the same thing.
     var listingTruncatedNotice: String? {
