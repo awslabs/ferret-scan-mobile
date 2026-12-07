@@ -20,12 +20,10 @@ import XCTest
 /// for the pictures, and on a simulator that was never asked about Photos the first
 /// request puts the system's permission alert over the app.
 ///
-/// Set FERRET_SCREENSHOT_DIR to get a PNG of each step, also attached to the test
-/// (`TEST_RUNNER_FERRET_SCREENSHOT_DIR=/tmp/shots xcodebuild test …`; xcodebuild strips
-/// the prefix and hands the variable to the runner). That is how to look at these
-/// screens with sample data, without a device that has photos and files on it. Off
-/// unless asked for: on the hosted CI runner the simulator did not answer a screenshot
-/// request in time, and XCTest records that as a failure of the test (run 47847863823).
+/// No screenshots are taken. On the hosted CI runner the simulator did not answer a
+/// screenshot request in time, and XCTest records that as a failure of the test (run
+/// 47847863823). To look at these screens with the sample data, launch a Debug build in
+/// the simulator with the same two arguments.
 final class ScanDetailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -48,7 +46,6 @@ final class ScanDetailsUITests: XCTestCase {
             XCTAssertTrue(says(words, in: app),
                           "Home's row should say \"\(words)\", it says: \(homeRow.label)")
         }
-        shot(app, "1-home-after-device-scan")
 
         XCTAssertTrue(homeRow.waitForHittable(timeout: 5), "the Scan details row cannot be tapped")
         homeRow.tap()
@@ -69,7 +66,6 @@ final class ScanDetailsUITests: XCTestCase {
         scroll(app, until: gaps)
         XCTAssertTrue(gaps.waitForHittable(timeout: 5),
                       "no row for the files not fully examined. \(rowsOnScreen(app))")
-        shot(app, "2-scan-details")
         gaps.tap()
         let list = app.navigationBars["Not Fully Examined"]
         XCTAssertTrue(list.waitForExistence(timeout: 10),
@@ -78,7 +74,6 @@ final class ScanDetailsUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 5),
                           "\(name) is missing from the list of files not fully examined")
         }
-        shot(app, "3-not-fully-examined")
         list.buttons["Done"].tap()
         XCTAssertTrue(list.waitForNonExistence(timeout: 10), "Done did not close the list")
 
@@ -99,7 +94,6 @@ final class ScanDetailsUITests: XCTestCase {
         XCTAssertTrue(says("You changed Report from High risk only to Everything after this scan.",
                            in: app),
                       "the screen does not say which setting changed. \(rowsOnScreen(app))")
-        shot(app, "4-scan-details-scanned-with")
     }
 
     // MARK: - Helpers
@@ -133,23 +127,5 @@ final class ScanDetailsUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ScanDetails"))
             .allElementsBoundByIndex.map(\.identifier)
         return "Rows on screen: \(Array(Set(ids)).sorted())"
-    }
-
-    /// With FERRET_SCREENSHOT_DIR set: writes the screen there as a PNG and attaches it
-    /// to the test. Without it, nothing (see the note on this class). A short wait
-    /// first, so a push or a sheet has finished moving.
-    private func shot(_ app: XCUIApplication, _ name: String) {
-        guard let directory = ProcessInfo.processInfo.environment["FERRET_SCREENSHOT_DIR"],
-              !directory.isEmpty else { return }
-        Thread.sleep(forTimeInterval: 1)
-        let screenshot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-
-        let folder = URL(fileURLWithPath: directory, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? screenshot.pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
     }
 }
