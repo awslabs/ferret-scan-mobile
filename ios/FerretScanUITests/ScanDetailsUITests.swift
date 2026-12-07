@@ -20,10 +20,12 @@ import XCTest
 /// for the pictures, and on a simulator that was never asked about Photos the first
 /// request puts the system's permission alert over the app.
 ///
-/// Every step attaches a screenshot to the test. Set FERRET_SCREENSHOT_DIR to get them
-/// as PNG files as well (`TEST_RUNNER_FERRET_SCREENSHOT_DIR=/tmp/shots xcodebuild test …`;
-/// xcodebuild strips the prefix and hands the variable to the runner). That is how to
-/// look at these screens with sample data, without a device that has photos and files.
+/// Set FERRET_SCREENSHOT_DIR to get a PNG of each step, also attached to the test
+/// (`TEST_RUNNER_FERRET_SCREENSHOT_DIR=/tmp/shots xcodebuild test …`; xcodebuild strips
+/// the prefix and hands the variable to the runner). That is how to look at these
+/// screens with sample data, without a device that has photos and files on it. Off
+/// unless asked for: on the hosted CI runner the simulator did not answer a screenshot
+/// request in time, and XCTest records that as a failure of the test (run 47847863823).
 final class ScanDetailsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -133,9 +135,12 @@ final class ScanDetailsUITests: XCTestCase {
         return "Rows on screen: \(Array(Set(ids)).sorted())"
     }
 
-    /// Attaches the screen to the test, and writes it to FERRET_SCREENSHOT_DIR when that
-    /// is set. A short wait first, so a push or a sheet has finished moving.
+    /// With FERRET_SCREENSHOT_DIR set: writes the screen there as a PNG and attaches it
+    /// to the test. Without it, nothing (see the note on this class). A short wait
+    /// first, so a push or a sheet has finished moving.
     private func shot(_ app: XCUIApplication, _ name: String) {
+        guard let directory = ProcessInfo.processInfo.environment["FERRET_SCREENSHOT_DIR"],
+              !directory.isEmpty else { return }
         Thread.sleep(forTimeInterval: 1)
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
@@ -143,8 +148,6 @@ final class ScanDetailsUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        guard let directory = ProcessInfo.processInfo.environment["FERRET_SCREENSHOT_DIR"],
-              !directory.isEmpty else { return }
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? screenshot.pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
