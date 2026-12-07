@@ -11,6 +11,10 @@ struct HomeView: View {
     @ObservedObject var insightsStore: InsightsStore
     @Binding var selectedTab: AppTab
     @Binding var scanIntent: ScanIntent?
+    /// iOS: the Scan tab asked for the device scan to run again (RootTabView). Home
+    /// starts it and clears this (`startRequestedDeviceScan`). A constant where there is
+    /// no device scan, which is the Mac.
+    var deviceScanRequested: Binding<Bool> = .constant(false)
 
     @State private var showingSettings = false
     /// The scan settings as they were when Settings opened, so closing it can tell a
@@ -331,13 +335,32 @@ struct HomeView: View {
                                 startDeviceScan()
                             })
         }
-        .onAppear { seedDeviceScanIfAsked() }
+        .onAppear {
+            seedDeviceScanIfAsked()
+            startRequestedDeviceScan()
+        }
+        // Both, like the Scan tab with `scanIntent`: the change when this card is
+        // already there, the appearance when the tab is only now coming on screen.
+        .onChange(of: deviceScanRequested.wrappedValue) { requested in
+            if requested { startRequestedDeviceScan() }
+        }
     }
 
     private func startDeviceScan() {
         Task { await deviceScan.runDeviceScan(vm: vm, photos: photoScanner,
                                               settings: settings,
                                               insightsStore: insightsStore) }
+    }
+
+    /// The Scan tab asked for the device scan to run again: its "Scan again" on a device
+    /// scan's results, where a scan of its own would read the files and not the photos.
+    /// It starts here, as with Scan again on the details screen, because the progress
+    /// and the Stop button are on this card.
+    private func startRequestedDeviceScan() {
+        guard deviceScanRequested.wrappedValue else { return }
+        deviceScanRequested.wrappedValue = false
+        showingScanDetails = false
+        startDeviceScan()
     }
 
     /// The `-seedDeviceScan` launch hook: show this card as a finished device scan

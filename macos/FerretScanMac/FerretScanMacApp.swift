@@ -161,7 +161,7 @@ struct FerretScanMacApp: App {
         // toolbar "Done" dismisses the window. Both can render revealed values,
         // so both carry the window capture exclusion.
         Window("Dashboard", id: MacWindowID.dashboard) {
-            DashboardView(vm: vm, coverageCaveat: settings.coverageCaveat)
+            DashboardView(vm: vm, detectorCount: settings.allChecks.count)
                 .macWindowPrivacy()
         }
         .defaultSize(width: 660, height: 760)

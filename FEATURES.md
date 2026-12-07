@@ -143,6 +143,8 @@ launch. Turning it off forgets every folder and releases every standing access g
 Re-enumerate the current folder to pick up new, removed, or renamed files. A
 non-blocking banner shows what changed since the last enumeration ("3 new,
 1 removed") so users know what is different without re-scanning everything.
+On iOS it is not offered for a device scan's results: listing the folders again
+would drop the photo rows from the list. The device scan lists and scans both.
 
 **Photo / OCR scan** — shipped both platforms
 Pick photos (screenshots, photos of documents/IDs) and extract their text
@@ -174,8 +176,12 @@ settings the scan ran with. When a setting changed since the scan, the screen na
 it with both values ("You changed Report from High risk only to Everything after
 this scan. Scan again to apply it.") above a Scan again button. Home used to stack
 all of this as up to five lines of small text under Review.
-iOS: `ScanDetails.swift`, `Components/ScanDetailsView.swift`. Android: not ported
-(SPEC §5, open gap).
+The Scan tab shows the same results and says the same: its risk banner carries that
+sentence, and the button in its results bar reads Scan again and starts the device
+scan on Home. A device scan's results are scanned again by the device scan only,
+because a pass from the Scan tab reads the files and not the photos.
+iOS: `ScanDetails.swift`, `Components/ScanDetailsView.swift`, `ContentView.swift`.
+Android: not ported (SPEC §5, open gap).
 
 **Photo locations** — shipped iOS
 A device scan also says how many of the photos it checked store where they were
@@ -394,7 +400,8 @@ name, path, or masked value. Tapping opens the Home landing.
 Standard swipe-down gesture on the document list to re-enumerate the folder and
 refresh file statuses. Triggers the same full refresh as the toolbar "Refresh
 file list" action but via the native platform pull gesture (`.refreshable` on
-iOS, `PullToRefreshBox` on Android).
+iOS, `PullToRefreshBox` on Android). On iOS the gesture does nothing for a device
+scan's results: listing the folders again would drop the photo rows from the list.
 
 **Quick Actions (long-press app icon shortcuts)**
 Long-pressing the app icon on the home screen shows shortcuts that deep-link

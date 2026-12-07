@@ -348,7 +348,7 @@ struct PhotoScanContent: View {
                 dashboardVM.loadExternalResults(sourceName: "Photos", results: findings,
                                                  totalScanned: scanner.scannedCount,
                                                  cleanNames: scanner.cleanLabels,
-                                       scannedAt: scanner.sensitivity)
+                                                 scannedWith: scanner.detectionOptions)
                 // Honor the save-scan-history opt-out (privacy): skip persisting.
                 if settings.saveScanHistory {
                     insightsStore.recordScan(
@@ -414,10 +414,11 @@ struct PhotoScanContent: View {
                 #endif
             }
             .ferretFullScreenCover(isPresented: $showingDashboard) {
-                // Pass the coverage caveat: a scan narrowed by disabled detectors
-                // or hidden low-confidence findings must never read as a full one
-                // (the folder dashboard already discloses this).
-                DashboardView(vm: dashboardVM, coverageCaveat: settings.coverageCaveat)
+                // A scan narrowed by disabled detectors or hidden low-confidence
+                // findings must never read as a full one (the folder dashboard already
+                // discloses this). The dashboard writes the line from what these photos
+                // were scanned with, which the load above handed over.
+                DashboardView(vm: dashboardVM, detectorCount: settings.allChecks.count)
             }
             .onChange(of: scanner.aiVerdicts) { _ in syncAIVerdictsToDashboard() }
             #if os(macOS)

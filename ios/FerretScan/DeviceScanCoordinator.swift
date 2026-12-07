@@ -396,10 +396,16 @@ final class DeviceScanCoordinator: ObservableObject {
             // Same configure() every other photo entry point calls — without it the
             // scanner runs with an empty checks list, which the engine reads as
             // "all detectors", silently ignoring the user's Settings.
-            photos.configure(checks: settings.enabledChecks,
-                             sensitivity: settings.sensitivity,
-                             allDetectorsDisabled: settings.allDetectorsDisabled)
-            let assets = PhotoLibraryAccess.recentImages(limit: settings.photoScanLimit)
+            //
+            // From `options`, the settings this scan started with, and not from the
+            // settings as they are by now. Settings can be opened while the files are
+            // being scanned, and a change made there used to reach the photos and not
+            // the files: one result at two report levels, kept as "scanned with" the
+            // first. A change made during a scan counts as made after it.
+            photos.configure(checks: options.scan.checks,
+                             sensitivity: options.scan.sensitivity,
+                             allDetectorsDisabled: options.scan.allDetectorsDisabled)
+            let assets = PhotoLibraryAccess.recentImages(limit: options.photoScanLimit)
             photoOutcome = PhotoOutcome(requested: assets.count, withText: 0, noText: 0,
                                         unreadable: 0, withFindings: 0, locatedPhotos: [],
                                         attempted: true)
@@ -420,7 +426,7 @@ final class DeviceScanCoordinator: ObservableObject {
                                              results: findings,
                                              totalScanned: photos.scannedCount,
                                              cleanNames: photos.cleanLabels,
-                                             scannedAt: photos.sensitivity)
+                                             scannedWith: photos.detectionOptions)
                 } else {
                     // No folder was read this time, so the photos ARE the whole answer:
                     // load, do not merge into whatever an earlier scan left loaded.
@@ -428,7 +434,7 @@ final class DeviceScanCoordinator: ObservableObject {
                                            results: findings,
                                            totalScanned: photos.scannedCount,
                                            cleanNames: photos.cleanLabels,
-                                           scannedAt: photos.sensitivity)
+                                           scannedWith: photos.detectionOptions)
                     // loadExternalResults keeps these three from the earlier folder scan.
                     // This result has no listing and no file reads, so they describe
                     // nothing in it; left set, a clean photo scan read as partial.
@@ -505,6 +511,9 @@ final class DeviceScanCoordinator: ObservableObject {
         }
         stoppedEarly = cancelled
         scannedWith = options
+        // The results are this scan's wherever they are shown. The Scan tab shows them
+        // too and cannot see this coordinator, so the view model carries it.
+        vm.noteDeviceScanFinished(with: options)
         finishedAt = Date()
         phase = .finished
     }
@@ -555,10 +564,19 @@ final class DeviceScanCoordinator: ObservableObject {
             file("export.docx", notExamined: "coverage cut short"),
         ]
         files += (1...1418).map { file("notes-\($0).txt") }
+        // The settings as they are, except the report level: this scan ran at the
+        // level a new install starts with.
+        let now = settings.deviceScanOptions
+        let ranWith = DeviceScanOptions(
+            scan: ScanOptions(recursive: now.scan.recursive, includeHidden: now.scan.includeHidden,
+                              checks: now.scan.checks,
+                              allDetectorsDisabled: now.scan.allDetectorsDisabled,
+                              sensitivity: .highOnly),
+            photoScanLimit: now.photoScanLimit)
         vm.loadExternalResults(sourceName: "Photos", results: files,
                                totalScanned: files.count + 12,
                                cleanNames: (1...12).map { "Photo \($0)" },
-                               scannedAt: .highOnly)
+                               scannedWith: ranWith.scan.detection)
         vm.folders = [URL(fileURLWithPath: folder, isDirectory: true)]
         // 340 files the listing left out, each one in the list the "Left out" row opens.
         vm.skippedFiles = (1...340).map { index in
@@ -588,15 +606,9 @@ final class DeviceScanCoordinator: ObservableObject {
         stoppedEarly = false
         blockedMessage = nil
 
-        // The settings as they are, except the report level: this scan ran at the
-        // level a new install starts with.
-        let now = settings.deviceScanOptions
-        scannedWith = DeviceScanOptions(
-            scan: ScanOptions(recursive: now.scan.recursive, includeHidden: now.scan.includeHidden,
-                              checks: now.scan.checks,
-                              allDetectorsDisabled: now.scan.allDetectorsDisabled,
-                              sensitivity: .highOnly),
-            photoScanLimit: now.photoScanLimit)
+        scannedWith = ranWith
+        // As a real device scan ends: the results are a device scan's for the Scan tab too.
+        vm.noteDeviceScanFinished(with: ranWith)
         finishedAt = Date()
         phase = .finished
     }
