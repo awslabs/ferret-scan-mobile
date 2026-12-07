@@ -378,6 +378,53 @@ final class FindingSensitivityTests: XCTestCase {
         XCTAssertEqual(s.sensitivity, .everything)
     }
 
+    /// Someone who scanned before the levels existed and never opened Settings has no
+    /// stored level and no old toggle, only the date of a scan. They keep Everything.
+    func testSomeoneWhoScannedBeforeTheLevelsKeepsEverything() {
+        let s = settings { $0.set(Date(), forKey: ScanSettings.Keys.lastScanDate) }
+        XCTAssertEqual(s.sensitivity, .everything)
+    }
+
+    /// The level a fresh install starts with is still its level after a scan.
+    ///
+    /// It used to be worked out again on every launch and stored only when the Report
+    /// picker was used. A fresh install has the date of a scan from its first finished
+    /// scan on, which is the mark of someone who was here before the levels existed, so
+    /// the next launch moved it from High risk only to Everything by itself.
+    func testAFreshInstallKeepsItsLevelAfterItsFirstScan() throws {
+        let defaults = try XCTUnwrap(
+            UserDefaults(suiteName: "sensitivity-test-\(UUID().uuidString)"))
+        let firstLaunch = ScanSettings(defaults: defaults)
+        XCTAssertEqual(firstLaunch.sensitivity, .highOnly)
+
+        // What a finished scan does (ScanCompletion).
+        firstLaunch.lastScanDate = Date()
+
+        let nextLaunch = ScanSettings(defaults: defaults)
+        XCTAssertEqual(nextLaunch.sensitivity, .highOnly,
+                       "the Report level changed by itself after the first scan")
+    }
+
+    /// Whatever the first launch works out is stored then, so a later launch reads it
+    /// instead of working it out again from marks that change.
+    func testTheLevelIsStoredTheFirstTimeItIsWorkedOut() throws {
+        func storedLevel(after seed: (UserDefaults) -> Void) throws -> String? {
+            let defaults = try XCTUnwrap(
+                UserDefaults(suiteName: "sensitivity-test-\(UUID().uuidString)"))
+            seed(defaults)
+            _ = ScanSettings(defaults: defaults)
+            return defaults.string(forKey: ScanSettings.Keys.sensitivity)
+        }
+        XCTAssertEqual(try storedLevel(after: { _ in }),
+                       FindingSensitivity.highOnly.rawValue)
+        XCTAssertEqual(try storedLevel(after: { $0.set(true, forKey: ScanSettings.Keys.hideLow) }),
+                       FindingSensitivity.balanced.rawValue)
+        XCTAssertEqual(try storedLevel(after: { $0.set(false, forKey: ScanSettings.Keys.hideLow) }),
+                       FindingSensitivity.everything.rawValue)
+        XCTAssertEqual(try storedLevel(after: { $0.set(Date(), forKey: ScanSettings.Keys.lastScanDate) }),
+                       FindingSensitivity.everything.rawValue)
+    }
+
     /// The exported report must name what it withheld.
     func testCaveatNamesTheWithheldBands() {
         let high = settings { $0.set(FindingSensitivity.highOnly.rawValue,

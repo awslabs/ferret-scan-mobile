@@ -145,6 +145,9 @@ struct MacRootView: View {
         // high-risk findings, Read text from 2 photos"), and found no Reveal control — while
         // every later test passed because that first scan had written `lastScanDate`.
         // That is why exactly one test failed, always the alphabetically first one.
+        // (The level is now stored at the first launch, so a fresh container keeps
+        // `.highOnly` after its first scan too, and this flag is the only thing that
+        // widens it for a test.)
         if LaunchOptions.reportEverything { settings.sensitivity = .everything }
         #endif
         // Seed a demo folder for previews/UI tests (DEBUG only), else restore EVERY
