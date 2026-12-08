@@ -16,6 +16,71 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- The scan details screen says whether the camera is probably still adding a location to new
+  photos, and what that was read from ("8 of your 10 newest camera photos store one."). iOS
+  gives an app no way to read the Camera's own setting, so it is worked out from the newest
+  camera photos and from whether Location Services is on for the device. While the camera is
+  probably still adding it, the screen gives Apple's steps for stopping it. The steps for
+  sending a photo without its location and for removing it show whenever photos store one.
+  The app asks for no location permission. (iOS)
+
+### Changed
+
+- **Home shows one "Scan details" row after a device scan, with a screen behind it** (iOS).
+  Under Review there were up to five lines of small text: the photo counts, the files not
+  fully examined, the photos that could not be read, the photos that store a location, and
+  "Settings changed". Three of them were buttons that looked like text, and none had room
+  to explain itself. Home now keeps one row. It says in amber how much the scan could not
+  check ("2 files and 37 photos not checked · settings changed"), or in grey what was
+  checked when nothing was missed. It opens Scan Details: what was scanned (the files and
+  the places they were in, the photos, the files left out, when the scan finished), what
+  was not checked and why, the photos that store a location, and the settings the scan ran
+  with. A setting changed since the scan is named with both values ("You changed Report
+  from High risk only to Everything after this scan. Scan again to apply it."), above a
+  Scan again button. The lists the old lines opened now open from the screen's rows.
+
+### Fixed
+
+- **The Report setting no longer changes by itself** (iOS, macOS). A new install starts at
+  "High risk only". After its first finished scan, the next launch moved Report to
+  "Everything" without being asked: scans then reported medium and low-confidence matches
+  too, and the "Scanned with high-risk findings only" line went away. The app worked the
+  level out again on every launch until the Report picker was used, and a finished scan
+  changed the answer. The level is now stored the first time it is worked out, and it
+  changes only when you change it. If Report already moved to "Everything" on your device
+  it stays there, because the app cannot tell that from a choice: set it back in Settings,
+  under Scan Options.
+- The dashboard no longer counts up while a scan is running (iOS, macOS). Opened during a
+  scan, it showed the clean files climbing and the Findings by Type rows changing places for
+  as long as the scan took. It now shows the scan's progress, and the results once the scan
+  has finished. On iOS a device scan counts as one scan, so the dashboard waits for the
+  photos too.
+- **The "Scanned with" line describes the scan on screen** (iOS, macOS). It was written from
+  the settings as they are now. Results scanned at "High risk only" lost the line when Report
+  was set to "Everything", and read as a full scan. Results now keep what they were scanned
+  with, and the line under the verdict, on the Scan tab and on the dashboard, is written
+  from that.
+- **The Scan tab leaves a device scan's results alone, as Home does** (iOS). Closing Settings
+  there, Rescan and pull-to-refresh each scanned the files again without the photos. After a
+  changed setting that left one result at two report levels, and listing the folders again
+  dropped the photos from the list while their findings stayed in the totals. For a device
+  scan's results the tab now names the setting that changed, and its button reads "Scan
+  again" and runs the device scan on Home, files and photos together.
+- **A device scan uses the settings it started with** (iOS). A setting changed while the files
+  were being scanned reached the photos and not the files.
+- After a device scan, the clean headline and an exported report named the level Report is
+  set to now and not the level the results were scanned at (iOS, macOS).
+- Home went on showing the finished device scan's card, with Review and the details row, after
+  a scan of your own on the Scan tab. It now offers Scan My Device again.
+- Cancel on the Scan tab during a device scan stopped only the files: the photos were still
+  scanned and the result read as finished. It now stops the device scan.
+- The latest-scan dial on Home cut a long name ("Documents and 2 more fol…"). It now takes
+  two lines.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added
@@ -1196,7 +1261,8 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.6.0
 [0.5.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.5.0
 [0.4.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.4.0
 [0.3.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.3.0
