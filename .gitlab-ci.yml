@@ -1,0 +1,31 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# GitLab CI for ferret-scan-mobile.
+#
+# This is the GitLab version of the GitHub Actions workflows in .github/workflows/, for a
+# copy or mirror of this repository on a GitLab instance. GitHub Actions is the project's
+# CI: GitHub does not read these files and nothing here runs there. The step bodies under
+# .gitlab/ci/scripts/ are copies of the workflows' `run:` blocks, so a change to a workflow
+# step needs the same change in the matching script (each script's header names its step).
+# The map from workflow to pipeline, and how to set a GitLab project up, is in
+# .gitlab/ci/README.md.
+#
+# The files, in the order a pipeline reads them:
+#   .gitlab/ci/common.yml      when pipelines run, the stages, the pinned images, shared caches
+#   .gitlab/ci/go.yml          Go facade tests                     (tests-apple.yml, go-tests)
+#   .gitlab/ci/changelog.yml   release-note check and promotion    (changelog-check.yml, changelog-promote.yml)
+#   .gitlab/ci/android.yml     JVM tests, release build, test build (tests-android.yml, release-android.yml, test-build-android.yml)
+#   .gitlab/ci/apple.yml       iOS/macOS tests and release builds   (tests-apple.yml, release-apple.yml): needs a macOS runner
+#   .gitlab/ci/release.yml     assemble and publish the Apple release                                      (release-apple.yml)
+#
+# Not converted: CodeQL (codeql.yml, codeql-android.yml). It is a GitHub code-scanning
+# product with no GitLab equivalent; see the README for what GitLab offers instead.
+
+include:
+  - local: .gitlab/ci/common.yml
+  - local: .gitlab/ci/go.yml
+  - local: .gitlab/ci/changelog.yml
+  - local: .gitlab/ci/android.yml
+  - local: .gitlab/ci/apple.yml
+  - local: .gitlab/ci/release.yml

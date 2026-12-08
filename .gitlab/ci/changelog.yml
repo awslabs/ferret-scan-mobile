@@ -1,0 +1,46 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Release notes: the check on every merge request and the promotion on a release tag.
+# Both run tools/changelog, a plain Go program, so they run on any Linux runner.
+
+# .github/workflows/changelog-check.yml. A merge request that changes something a user
+# runs needs a fragment under changelog.d/, or the `no-changelog` label.
+Check the release note:
+  stage: check
+  image: $GO_IMAGE
+  extends: .go-cache
+  timeout: 10m
+  variables:
+    GIT_DEPTH: "0"   # the check diffs against the target branch's merge base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - git fetch --quiet origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+    # The tool reads the labels as a JSON array; GitLab gives them comma-separated.
+    - |
+      export PR_LABELS="$(python3 -c 'import json, os; print(json.dumps([l for l in os.environ.get("CI_MERGE_REQUEST_LABELS", "").split(",") if l]))')"
+    - export PR_AUTHOR="$GITLAB_USER_LOGIN"
+    - go run ./tools/changelog check -dir changelog.d -changelog CHANGELOG.md -base-ref "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+
+# .github/workflows/changelog-promote.yml. A v* tag turns the fragments into a dated
+# section of CHANGELOG.md and commits that to the default branch. It can also be run by
+# hand for a tag: start a pipeline with PROMOTE_TAG set.
+#
+# Exit code 42 (the push was refused) is shown as a warning: see promote-changelog.sh.
+Promote CHANGELOG on release:
+  stage: release
+  needs: []   # independent of the builds, as its own workflow was on GitHub
+  image: $GO_IMAGE
+  extends: .go-cache
+  timeout: 10m
+  interruptible: false
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $PROMOTE_TAG
+  allow_failure:
+    exit_codes: 42
+  script:
+    - bash .gitlab/ci/scripts/promote-changelog.sh

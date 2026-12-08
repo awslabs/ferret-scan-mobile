@@ -1,0 +1,91 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# When pipelines run, the stages, the pinned images and the shared caches.
+
+# ── What starts a pipeline ───────────────────────────────────────────────────────────
+# GitHub ran its workflows on: a push to main, a pull request into main, a v* tag, a
+# schedule (CodeQL only) and a manual dispatch. The same here, plus a pipeline for a
+# branch that has no merge request yet, so a change can be tried before one is opened.
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible   # GitHub: cancel-in-progress for pull requests
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Manual and scheduled runs always go ahead, even on a branch with an open merge request.
+    - if: $CI_PIPELINE_SOURCE =~ /^(web|api)$/
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    # A branch with an open merge request already gets the merge request pipeline.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH
+
+stages:
+  - check
+  - test
+  - build
+  - release
+
+# ── Inputs for a manual pipeline (Build > Pipelines > New pipeline) ──────────────────
+# GitHub's workflow_dispatch inputs. The description shows next to each field.
+variables:
+  REASON:
+    value: "manual verification"
+    description: "Why this manual run (recorded in the log of the Android builds)"
+  TELEMETRY:
+    value: "true"
+    options: ["true", "false"]
+    description: "Android Test Build: inject the App ID so telemetry runs (TelemetryDeck TEST mode)"
+  PROMOTE_TAG:
+    value: ""
+    description: "Promote CHANGELOG: tag to promote, vX.Y.Z (a tag pipeline uses its own tag)"
+  PROMOTE_BRANCH:
+    value: ""
+    description: "Promote CHANGELOG: branch to write to (default: the default branch)"
+
+  # The images. Pinned by digest the way the GitHub actions were pinned by commit: a tag
+  # can move, a digest cannot. The image is the official Docker "golang" image, pulled from
+  # its public mirror on Amazon ECR Public, which needs no account and has no Docker Hub pull
+  # limit. To use another registry, set the project variable GO_IMAGE (a project variable
+  # beats this default); it must hold Go 1.27 and python3, and be Debian-like. Bump the tag
+  # and the digest together; read the new digest with:  curl -sI -H "Authorization: Bearer $(curl -s https://public.ecr.aws/token/ | jq -r .token)" \
+  #   -H "Accept: application/vnd.oci.image.index.v1+json" https://public.ecr.aws/v2/docker/library/golang/manifests/<tag>
+  # go.mod says `go 1.27`; GitHub's setup-go took the newest 1.27.x, which was 1.27.4.
+  GO_IMAGE: public.ecr.aws/docker/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+
+  # Set this project variable (Settings > CI/CD > Variables) to the tag of a macOS runner
+  # to turn on the Apple jobs. With it unset they are not created at all. See apple.yml.
+  # MACOS_RUNNER_TAG is not defined here on purpose: there is no sensible default tag.
+
+default:
+  interruptible: true
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - scheduler_failure
+
+# ── Shared building blocks ───────────────────────────────────────────────────────────
+# Rules that most jobs use. Tag pipelines are for releases only, as on GitHub.
+.rules-checks:
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+
+# Go modules and the build cache live inside the project so the runner can cache them.
+# The key follows go.sum, so a dependency change starts a new cache and nothing else does.
+.go-cache:
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
+  cache:
+    - key:
+        prefix: go
+        files:
+          - go.sum
+      paths:
+        - .go/pkg/mod/
+        - .cache/go-build/
+      policy: pull-push
