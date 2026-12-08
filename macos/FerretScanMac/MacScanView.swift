@@ -95,7 +95,7 @@ struct MacScanView: View {
                     exportItems = try ReportGenerator.items(
                         format: format, folderName: vm.folderName,
                         documents: vm.documents, findingsByPath: vm.findingsByPath,
-                        sensitivity: vm.sensitivity,
+                        sensitivity: vm.resultsSensitivity,
                         listingNotice: vm.listingTruncatedNotice)
                 } catch {
                     // No file was written, so there is nothing to save: say so.
@@ -664,10 +664,10 @@ struct MacScanView: View {
                             // the Mac made the unqualified claim while the medium and low
                             // bands were withheld — on a shared setting that now defaults to
                             // high-risk-only.
-                            Label(vm.sensitivity.cleanHeadline, systemImage: "checkmark.seal.fill")
+                            Label(vm.resultsSensitivity.cleanHeadline, systemImage: "checkmark.seal.fill")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.green)
-                            if let caveat = vm.sensitivity.cleanCaveat {
+                            if let caveat = vm.resultsSensitivity.cleanCaveat {
                                 Text(caveat)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)

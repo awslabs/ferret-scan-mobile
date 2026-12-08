@@ -111,6 +111,27 @@ final class ScanViewModel: ObservableObject {
     /// get.
     var holdsDeviceScan: Bool { deviceScanOptions != nil || resultsStillComing }
 
+    /// A device scan has finished and its results are still the ones on screen. Home's
+    /// card shows "Review" and the details row only then: after a scan of its own on the
+    /// Scan tab, or a folder loaded there, the results are not the device scan's and the
+    /// card would describe a scan they did not come from. `holdsDeviceScan` is not this:
+    /// it is also true while the results are still being put together.
+    var showsFinishedDeviceScan: Bool { hasScanned && deviceScanOptions != nil }
+
+    /// The level the results on screen were scanned at, which is what a zero-findings
+    /// claim, the clean headline and a report's own line have to say. `sensitivity` is
+    /// the level the NEXT scan runs at: it moves the moment Settings closes, while a
+    /// device scan's results wait for the next device scan, so after a changed setting
+    /// the headline said "No findings" at a level the files were not scanned at.
+    /// Falls back to the applied level when nothing recorded one (before any scan).
+    var resultsSensitivity: FindingSensitivity { scannedWith?.sensitivity ?? sensitivity }
+
+    /// How many times a scan was cancelled or the session was reset, since the view
+    /// model was made. The device scan notes it when it starts and compares it as it goes,
+    /// because Cancel on the Scan tab stops the content scan through the view model and
+    /// the coordinator waiting on it cannot otherwise tell a stop from a finish.
+    private(set) var cancelCount = 0
+
     /// How the scan on screen was narrowed, for the "Scanned with" line: "9 of 12
     /// detectors · high-risk findings only". nil when it was not narrowed, and before
     /// any scan. `detectorCount` is how many detectors the engine has
@@ -513,6 +534,7 @@ final class ScanViewModel: ObservableObject {
     /// Cancel an in-progress content scan. Idempotent — no-op when not detecting.
     /// Mirrors Android's ScanViewModel.cancel().
     func cancelScan() {
+        cancelCount += 1
         scanTask?.cancel()
         scanTask = nil
         isDetecting = false
@@ -1329,8 +1351,8 @@ final class ScanViewModel: ObservableObject {
     /// - Parameter options: what the EXTERNAL scanner ran with: its detectors and its
     ///   level.
     ///
-    ///   The level is required because the results bar and the file detail both read
-    ///   `vm.sensitivity` to decide what a zero-findings result may claim. This path never
+    ///   The level is required because the results bar and the file detail decide what a
+    ///   zero-findings result may claim from it (`resultsSensitivity`). This path never
     ///   set it, so after a photo scan the claim described whatever level the last FOLDER
     ///   scan used — wrong in either direction if the user changed the setting in between.
     ///   The "Scanned with" line had the same fault with the detectors, and reads
