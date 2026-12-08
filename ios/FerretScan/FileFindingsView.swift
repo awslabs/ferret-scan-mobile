@@ -140,7 +140,7 @@ struct FileFindingsView: View {
                     // indistinguishable from a genuinely empty one and earns the same green
                     // seal. Under the high-risk-only default that made this screen contradict
                     // the bar one level up, and this is the more specific, more trusted one.
-                    Label(vm.sensitivity.perFileCleanHeadline,
+                    Label(vm.resultsSensitivity.perFileCleanHeadline,
                           systemImage: "checkmark.seal")
                         .foregroundStyle(.green)
                 }

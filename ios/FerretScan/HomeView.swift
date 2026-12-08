@@ -232,10 +232,15 @@ struct HomeView: View {
             // H/M/L counts (letter + number, color-coded — so meaning doesn't rely on
             // color alone), in whichever layout fits the card: see RiskCounts.
             RiskCounts(high: high, medium: medium, low: low)
+            // Two lines, both always reserved: "Documents and 2 more folders" is wider than
+            // half the screen and was cut to "Documents and 2 more fol…" on one line.
+            // Reserving the second line keeps the two cards the same height when only one
+            // of them needs it.
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true)
             // Explicit tappable affordance so both cards read as buttons and each
             // signals where it goes (the two lead to different places).
             HStack(spacing: 3) {
@@ -278,7 +283,10 @@ struct HomeView: View {
             case .scanningPhotos(let done, let total):
                 progressRow(text: "Scanning photos — \(done) of \(total)",
                             fraction: total > 0 ? Double(done) / Double(total) : nil)
-            case .finished where vm.hasScanned:
+            // Only while the results on screen are this scan's. A scan of its own on the
+            // Scan tab replaces them, and the card then offered Review and a details row
+            // about a device scan the results no longer came from.
+            case .finished where vm.showsFinishedDeviceScan:
                 reviewFindingsButton
             case .idle, .finished:
                 Button {

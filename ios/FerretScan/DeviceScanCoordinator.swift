@@ -296,6 +296,19 @@ final class DeviceScanCoordinator: ObservableObject {
         // What this scan runs with, kept for Home once it has finished (`scannedWith`).
         let options = settings.deviceScanOptions
 
+        // Cancel on the Scan tab reaches the content scan through the view model, and
+        // this coordinator, waiting on it, saw the wait end and carried on: the files
+        // stopped, the photo pass started anyway, and the result read as a finished scan.
+        // The view model counts its cancels; one that happened since this scan began is a
+        // stop, treated like Stop on Home (`cancel`). Read before the listing starts,
+        // and nothing in this method cancels the view model except `cancel` itself.
+        let cancelsAtStart = vm.cancelCount
+        func noticeStopFromScanTab() {
+            guard !cancelled, vm.cancelCount != cancelsAtStart else { return }
+            cancelled = true
+            photos.cancelScan()
+        }
+
         // Captured BEFORE any scanning, because that is the only window the guard can
         // protect: ScanCompletion refuses to record when the generation moved, i.e. when the
         // user cleared history WHILE the scan was running. Reading it after the scan (as this
@@ -379,6 +392,8 @@ final class DeviceScanCoordinator: ObservableObject {
                     show(.scanningFolder(name: name, done: vm.detectDone, total: vm.detectTotal))
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
+                // The wait above also ends when the Scan tab's Cancel stopped the scan.
+                noticeStopFromScanTab()
                 scannedAnything = true
             }
         }
@@ -416,6 +431,7 @@ final class DeviceScanCoordinator: ObservableObject {
                     phase = .scanningPhotos(done: Int(photos.progress * Double(assets.count)),
                                             total: assets.count)
                     try? await Task.sleep(nanoseconds: 150_000_000)
+                    noticeStopFromScanTab()
                 }
                 // Bridge into the same dashboard the folder scan feeds, so Home's status
                 // and the results screen describe the whole device rather than whichever

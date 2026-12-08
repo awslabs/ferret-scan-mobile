@@ -160,7 +160,7 @@ struct ContentView: View {
                     exportItems = try ReportGenerator.items(
                         format: format, folderName: vm.folderName,
                         documents: vm.documents, findingsByPath: vm.findingsByPath,
-                        sensitivity: vm.sensitivity,
+                        sensitivity: vm.resultsSensitivity,
                         listingNotice: vm.listingTruncatedNotice)
                 } catch {
                     // No file was written, so there is nothing to share: say so.
@@ -947,13 +947,13 @@ private struct ResultsSummaryBar: View {
                                 .foregroundStyle(.orange)
                         } else if vm.totalFindings == 0 {
                             VStack(alignment: .leading, spacing: 2) {
-                                Label(vm.sensitivity.cleanHeadline,
+                                Label(vm.resultsSensitivity.cleanHeadline,
                                       systemImage: "checkmark.seal.fill")
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.green)
                                 // The claim is qualified where it is made, not only in a
                                 // coverage footnote elsewhere.
-                                if let caveat = vm.sensitivity.cleanCaveat {
+                                if let caveat = vm.resultsSensitivity.cleanCaveat {
                                     Text(caveat)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)

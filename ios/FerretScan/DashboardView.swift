@@ -135,7 +135,7 @@ struct DashboardView: View {
                     exportItems = try ReportGenerator.items(
                         format: format, folderName: vm.folderName,
                         documents: vm.documents, findingsByPath: vm.findingsByPath,
-                        sensitivity: vm.sensitivity,
+                        sensitivity: vm.resultsSensitivity,
                         listingNotice: vm.listingTruncatedNotice)
                 } catch {
                     // No file was written, so there is nothing to share: say so.
