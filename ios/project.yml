@@ -46,8 +46,8 @@ settings:
     # defaults "1.0" and "1" into the generated Info.plist (its
     # InfoPlistGenerator does), so this setting never reached the built app and
     # About showed "1.0 (1)" for every build up to 0.1.0.
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "6"
     SWIFT_VERSION: "5.0"
     # Ad-hoc signing enables App Group containers on the Simulator
     # (required for widget data sharing). No team/profile needed.
