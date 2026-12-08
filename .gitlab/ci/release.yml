@@ -1,0 +1,53 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Assemble and publish the Apple release (release-apple.yml, jobs assemble and publish).
+# Both run on Linux; only the two builds before them need the macOS runner.
+
+Assemble the release:
+  stage: release
+  image: $GO_IMAGE
+  rules:
+    - if: $MACOS_RUNNER_TAG == null || $MACOS_RUNNER_TAG == ""
+      when: never
+    - if: $CI_COMMIT_TAG || $CI_PIPELINE_SOURCE =~ /^(web|api)$/
+  needs:
+    - job: Build iOS
+      artifacts: true
+    - job: Build macOS
+      artifacts: true
+  script:
+    - .gitlab/ci/scripts/apple/assemble.sh
+    - ls -lh dist
+  artifacts:
+    name: release-bundle
+    expire_in: 2 weeks
+    paths:
+      - dist/
+      - notes.md
+
+# GitHub: `gh release create`. Here: the GitLab release API, with the files in the project's
+# generic package registry (a release asset link points at them). Authenticated with the
+# job's own short-lived token, so no secret is stored. Run again for the same tag it
+# refreshes the files and keeps the release, as the GitHub step did.
+Publish the release:
+  stage: release
+  image: $GO_IMAGE
+  rules:
+    - if: $MACOS_RUNNER_TAG == null || $MACOS_RUNNER_TAG == ""
+      when: never
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: Assemble the release
+      artifacts: true
+  variables:
+    PKG: $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/ferret-scan-mobile/$CI_COMMIT_TAG
+  script:
+    - |
+      set -eu
+      FILES="FerretScanMac.zip FerretScan.ipa checksums.txt README.txt README-iOS.txt"
+      for f in $FILES; do
+        curl -fsS --retry 3 --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "dist/$f" "$PKG/$f" -o /dev/null
+        echo "uploaded $f"
+      done
+      python3 .gitlab/ci/scripts/publish-release.py "$PKG" "$FILES"

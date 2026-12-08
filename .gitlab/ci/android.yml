@@ -1,0 +1,164 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Android jobs. They need Linux, Go, a JDK and the Android SDK/NDK, and no
+# hardware, so they run in a container on any Docker or Kubernetes runner that takes
+# untagged jobs (the image and the tools are installed by the job itself).
+#
+#   Unit tests (JVM)           tests-android.yml        every pipeline except a tag's
+#   Android Release Build      release-android.yml      a v* tag (by hand elsewhere)
+#   Android Test Build         test-build-android.yml   by hand
+#
+# Telemetry: the release and test builds read the TelemetryDeck App ID from the CI
+# variable TELEMETRY_DECK_APP_ID_ANDROID (Settings > CI/CD > Variables; masked and, for
+# the release build, protected). With no variable the build is dormant and says so, the
+# same as GitHub's build without its secret.
+
+.android:
+  image: $GO_IMAGE
+  extends: .go-cache
+  variables:
+    JAVA_HOME: /opt/java/jdk21
+    ANDROID_HOME: /opt/android-sdk
+    ANDROID_NDK_HOME: /opt/android-sdk/ndk/27.3.13750724
+    GRADLE_USER_HOME: $CI_PROJECT_DIR/.gradle-home
+    # Resources. Gradle's heap alone is 2 GiB (gradle.properties), and the native build and
+    # the Kotlin compile use several cores, so these jobs need about 4 CPUs and 6 GiB. The
+    # four variables below are GitLab Runner's own way to ask a Kubernetes runner for that
+    # (docs.gitlab.com/runner/executors/kubernetes, "Overwrite container resources"). Per
+    # that page the values are restricted to the maximum the runner's administrator set, and
+    # a runner with no maximum set does not use them. Other executors do not read them.
+    # Measured on a Kubernetes runner whose default pod is 1 CPU and 1 GiB: without them one
+    # run was OOM-killed and another hit the 45-minute timeout in the Kotlin compile; with
+    # them the job takes 4 minutes. To use other numbers on your runner, set the same names
+    # as project variables, which win over these. The setup step prints what the job got.
+    KUBERNETES_CPU_REQUEST: "4"
+    KUBERNETES_CPU_LIMIT: "4"
+    KUBERNETES_MEMORY_REQUEST: 6Gi
+    KUBERNETES_MEMORY_LIMIT: 6Gi
+  cache:
+    - !reference [.go-cache, cache]
+    - key:
+        prefix: gradle
+        files:
+          - android/gradle/wrapper/gradle-wrapper.properties   # a cache key takes at most two files
+          - android/app/build.gradle.kts
+      paths:
+        - .gradle-home/caches/
+        - .gradle-home/wrapper/
+      policy: pull-push
+  before_script:
+    - export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+    - bash .gitlab/ci/scripts/validate-gradle-wrapper.sh
+    - bash .gitlab/ci/scripts/setup-android.sh
+
+# .github/workflows/tests-android.yml
+Unit tests (JVM):
+  stage: test
+  extends:
+    - .android
+    - .rules-checks
+  timeout: 45m
+  script:
+    - bash .gitlab/ci/scripts/build-aar.sh android/arm64
+    - cd android && ./gradlew --no-daemon --max-workers=4 testDebugUnitTest
+  after_script:
+    - python3 .gitlab/ci/scripts/junit-summary.py android/app/build/test-results/testDebugUnitTest
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - android/app/build/reports/tests/testDebugUnitTest/
+    reports:
+      junit: android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+
+# .github/workflows/release-android.yml. The APK is unsigned and stays an artifact; it
+# is not attached to a release, as on GitHub. On a branch it is a button to press.
+Android Release Build:
+  stage: build
+  needs: []   # its own workflow on GitHub: it does not wait for, or depend on, the tests
+  extends: .android
+  timeout: 60m
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - when: manual
+      allow_failure: true
+  variables:
+    ORG_GRADLE_PROJECT_telemetryDeckAppId: $TELEMETRY_DECK_APP_ID_ANDROID
+  script:
+    - 'if [ -n "${CI_COMMIT_TAG:-}" ]; then echo "Run reason: release tag $CI_COMMIT_TAG"; else echo "Run reason: $REASON"; fi'
+    - bash .gitlab/ci/scripts/build-aar.sh android
+    - |
+      set -euo pipefail
+      if [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+        echo "WARNING: TELEMETRY_DECK_APP_ID_ANDROID is not set, so this build ships with telemetry disabled. Set the CI variable to enable it."
+        REDACT_VALUE='s|__no_secret_configured__|&|'   # no-op
+      else
+        echo "Telemetry secret present (${#TELEMETRY_DECK_APP_ID_ANDROID} chars)."
+        REDACT_VALUE="s|${TELEMETRY_DECK_APP_ID_ANDROID}|***REDACTED***|g"
+      fi
+      REDACT_TAIL='s/App ID ends [^)]*/App ID ends ****/'
+      (cd android && ./gradlew --no-daemon --max-workers=4 assembleRelease 2>&1) | sed -E -e "$REDACT_VALUE" -e "$REDACT_TAIL"
+    - bash .gitlab/ci/scripts/verify-android-apk.sh android/app/build/outputs/apk/release true
+  artifacts:
+    name: FerretScan-Release-unsigned
+    expire_in: 14 days
+    paths:
+      - android/app/build/outputs/apk/release/*.apk
+      - android/app/build/outputs/mapping/release/mapping.txt
+
+# .github/workflows/test-build-android.yml. An installable debug APK, for trying the app
+# on a phone. Start a pipeline with TELEMETRY=true to have it report to TelemetryDeck's
+# test mode, or press the button on any pipeline for the default (true).
+Android Test Build:
+  stage: build
+  needs: []   # its own workflow on GitHub: playable at once, whatever the tests do
+  extends: .android
+  timeout: 60m
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: manual
+      allow_failure: true
+  variables:
+    ORG_GRADLE_PROJECT_telemetryDeckAppId: $TELEMETRY_DECK_APP_ID_ANDROID
+    ORG_GRADLE_PROJECT_telemetryInDebug: $TELEMETRY
+  script:
+    - 'echo "Reason: ${REASON}; telemetry requested: ${TELEMETRY}"'
+    - bash .gitlab/ci/scripts/build-aar.sh android
+    - |
+      set -euo pipefail
+      if [ "$TELEMETRY" = "true" ] && [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+        echo "WARNING: telemetry requested but TELEMETRY_DECK_APP_ID_ANDROID is not set, so this build is dormant despite the input."
+      fi
+      if [ -z "${TELEMETRY_DECK_APP_ID_ANDROID:-}" ]; then
+        REDACT_VALUE='s|__no_secret_configured__|&|'   # no-op
+      else
+        REDACT_VALUE="s|${TELEMETRY_DECK_APP_ID_ANDROID}|***REDACTED***|g"
+      fi
+      REDACT_TAIL='s/App ID ends [^)]*/App ID ends ****/'
+      (cd android && ./gradlew --no-daemon --max-workers=4 assembleDebug 2>&1) | sed -E -e "$REDACT_VALUE" -e "$REDACT_TAIL"
+    - bash .gitlab/ci/scripts/verify-android-apk.sh android/app/build/outputs/apk/debug "$TELEMETRY" | tee verify.out
+    - |
+      APK="$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)"
+      {
+        echo "## Installable debug APK"
+        echo
+        echo "- **Telemetry:** $(sed -n 's/^POSTURE=//p' verify.out)"
+        echo "- **Size:** $(du -h "$APK" | cut -f1) (bundled OCR model + native engine, four ABIs)"
+        echo
+        echo '```sh'
+        echo "# download and unzip the job artifacts, then:"
+        echo "adb uninstall com.awslabs.ferretscan   # CI re-signs each build"
+        echo "adb install $(basename "$APK")"
+        echo '```'
+        echo
+        echo "Signals only appear once the app RUNS: install it, use it, then check the TelemetryDeck dashboard in test mode."
+      } | tee INSTALL.md
+  artifacts:
+    name: FerretScan-debug
+    expire_in: 14 days
+    paths:
+      - android/app/build/outputs/apk/debug/*.apk
+      - INSTALL.md

@@ -84,6 +84,10 @@ Build and test:
 - Android: `make -f Makefile.android` targets; tests via `./gradlew test` (from `android/`).
 - Pre-commit hooks (secret detection + SAST) run on every commit — install
   [pre-commit](https://pre-commit.com) and run `pre-commit install`.
+- GitLab: `.gitlab-ci.yml` and `.gitlab/ci/` hold the same pipelines for a copy of this
+  repository on a GitLab instance (see `.gitlab/ci/README.md`). GitHub does not run them.
+  Their scripts are copies of the workflows' `run:` blocks, so a change to a workflow step
+  needs the same change in the matching script under `.gitlab/ci/scripts/`.
 - **Bumping the engine pin:** the engine is an ordinary Go module, so the pin is
   `go.mod`/`go.sum` (`go get github.com/awslabs/ferret-scan/v2@<tag>`; the
   `verify` target, `go mod verify`, runs before every build). The same version is

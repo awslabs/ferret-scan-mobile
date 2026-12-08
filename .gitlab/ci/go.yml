@@ -1,0 +1,19 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Go facade tests: the `go-tests` job of .github/workflows/tests-apple.yml. It is Go
+# and nothing else, so it runs on any Linux runner and needs no Apple hardware.
+#
+# It runs in every pipeline, a release tag's included: on GitHub release-apple.yml calls
+# tests-apple.yml first, so a tag ran these tests before the Apple builds. The Apple release
+# builds in apple.yml wait for this job for the same reason.
+
+Go facade tests:
+  stage: test
+  image: $GO_IMAGE
+  extends: .go-cache
+  timeout: 20m
+  script:
+    - scripts/check-third-party.sh      # THIRD-PARTY matches go.mod
+    - go vet ./mobile-shared/
+    - go test ./mobile-shared/ -count=1

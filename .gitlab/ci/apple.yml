@@ -1,0 +1,205 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# iOS and macOS: the tests (tests-apple.yml) and the release builds (release-apple.yml).
+#
+# THESE JOBS NEED A macOS RUNNER. GitHub gave them macos-26 for free; a GitLab project has
+# one only if the instance offers hosted macOS runners or somebody registered a Mac. Set the
+# project variable MACOS_RUNNER_TAG (Settings > CI/CD > Variables) to the tag of that
+# runner and the jobs appear; without it none is created, so a project with Linux runners
+# only is not blocked by jobs that can never start. Which tag, image and variables suit
+# which kind of runner is in .gitlab/ci/README.md.
+#
+# The step bodies are not written here. They are the `run:` blocks of the GitHub workflows,
+# extracted unchanged except for the GitHub-only parts (annotations, step summary, temp
+# folder) into .gitlab/ci/scripts/apple/, so the two systems run the same commands.
+
+.macos:
+  tags: [$MACOS_RUNNER_TAG]
+  # For a runner that starts a VM from a named image, as GitLab's hosted macOS runners do.
+  # The shell executor does not support `image` (GitLab Runner's compatibility chart), so on
+  # a Mac you own this line should have no effect; that is untested, like the rest of the
+  # macOS jobs. Set the project variable MACOS_IMAGE to use another image.
+  image: $MACOS_IMAGE
+  variables:
+    MACOS_IMAGE: macos-26-xcode-26
+    # The toolchain, pinned. XCODE_BUILD and the first path are the Xcode 26.6 of GitHub's
+    # macos-26 image (the defaults of .github/actions/setup-apple-toolchain). The other two
+    # paths follow the naming GitLab documents for its hosted images (the examples there are
+    # /Applications/Xcode-27.2.0.app and /Applications/Xcode-27.app). They are inferred for
+    # 26.6 and UNTESTED: no job has run on such a runner. A runner with another Xcode: set
+    # XCODE_APP and XCODE_BUILD as project variables, which win over these. XCODE_BUILD=any
+    # skips the build check.
+    XCODE_APP: /Applications/Xcode_26.6.app /Applications/Xcode-26.6.0.app /Applications/Xcode-26.6.app
+    XCODE_BUILD: 17F113
+    XCODEGEN_VERSION: "2.46.0"
+    XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+    GOPATH: $CI_PROJECT_DIR/.go
+    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
+    TOOLS_DIR: $CI_PROJECT_DIR/.ci-tools
+  cache:
+    # Downloaded and checksum-checked tools (xcodegen, Go) and the Go caches. Keyed on the pins.
+    - key: apple-tools-$XCODEGEN_VERSION-go1.27.4
+      paths:
+        - .ci-tools/
+        - .go/pkg/mod/
+        - .cache/go-build/
+  timeout: 1h
+
+# ── Tests (tests-apple.yml, job apple-tests) ─────────────────────────────────────────
+# GitHub ran these for pull requests and for pushes to main (tests-apple.yml), by hand, and
+# on a v* tag as the first step of release-apple.yml. The same here. A branch with no merge
+# request gets a button instead of a run, so an unreviewed push does not use up the macOS
+# runner (on hosted macOS runners, billed minutes).
+.rules-apple-tests:
+  rules:
+    - if: $MACOS_RUNNER_TAG == null || $MACOS_RUNNER_TAG == ""
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_TAG || $CI_PIPELINE_SOURCE =~ /^(web|api)$/ || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: on_success
+    - when: manual
+      allow_failure: true
+
+.apple-tests:
+  extends: [.macos, .rules-apple-tests]
+  stage: test
+  script:
+    - . .gitlab/ci/scripts/apple/setup-toolchain.sh
+    - |
+      if [ "$PLATFORM" = iOS ]; then
+        . .gitlab/ci/scripts/apple/pick-simulator.sh
+      else
+        export TEST_DESTINATION="platform=macOS"
+      fi
+    - .gitlab/ci/scripts/apple/check-toolchain.sh
+    - ./scripts/bind.sh "$BIND"
+    - (cd ios && xcodegen generate)
+    - '[ "$PLATFORM-$SUITE" != macOS-UI ] || .gitlab/ci/scripts/apple/enable-developer-mode.sh'
+    - '[ "$PLATFORM" != iOS ] || .gitlab/ci/scripts/apple/boot-simulator.sh'
+    - .gitlab/ci/scripts/apple/run-tests.sh
+  after_script:
+    - .gitlab/ci/scripts/apple/summarise-tests.sh || true
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    name: TestResults-$PLATFORM-$SUITE
+    paths:
+      - ios/TestResults.xcresult
+      - ios/xcodebuild-test.log
+  # The macOS UI suite was soft_fail on GitHub (it needs a display session), so it never
+  # blocks a pipeline here either: see its allow_failure below.
+
+iOS Unit tests:
+  extends: .apple-tests
+  variables: { PLATFORM: iOS, SUITE: Unit, BIND: ios, SCHEME: FerretScan, ONLY_TESTING: FerretScanTests }
+
+macOS Unit tests:
+  extends: .apple-tests
+  variables: { PLATFORM: macOS, SUITE: Unit, BIND: macos, SCHEME: FerretScanMac, ONLY_TESTING: FerretScanMacTests }
+
+# The UI suites drive the app through the accessibility and test-manager services, which
+# need a logged-in desktop session. GitLab's hosted macOS runners are headless and say
+# that UI workloads are not supported, so there set the project variable APPLE_UI_TESTS to
+# "false" and these two jobs are not created.
+.rules-apple-ui:
+  rules:
+    - if: $MACOS_RUNNER_TAG == null || $MACOS_RUNNER_TAG == ""
+      when: never
+    - if: $APPLE_UI_TESTS == "false"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_TAG || $CI_PIPELINE_SOURCE =~ /^(web|api)$/ || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: on_success
+    - when: manual
+      allow_failure: true
+
+iOS UI tests:
+  extends: [.apple-tests, .rules-apple-ui]
+  variables: { PLATFORM: iOS, SUITE: UI, BIND: ios, SCHEME: FerretScan, ONLY_TESTING: FerretScanUITests }
+
+macOS UI tests:
+  extends: [.apple-tests, .rules-apple-ui]
+  allow_failure: true
+  variables: { PLATFORM: macOS, SUITE: UI, BIND: macos, SCHEME: FerretScanMac, ONLY_TESTING: FerretScanMacUITests }
+
+# ── Release builds (release-apple.yml, jobs build-ios and build-macos) ───────────────
+# GitHub: on a v* tag, on a manual run, and on a pull request that changes the workflow
+# itself. Here: a tag or a manual pipeline runs them; any other pipeline offers them as a
+# manual job, which never blocks it.
+.rules-apple-release:
+  rules:
+    - if: $MACOS_RUNNER_TAG == null || $MACOS_RUNNER_TAG == ""
+      when: never
+    - if: $CI_COMMIT_TAG || $CI_PIPELINE_SOURCE =~ /^(web|api)$/
+      when: on_success
+    - when: manual
+      allow_failure: true
+
+.apple-release:
+  extends: [.macos, .rules-apple-release]
+  stage: build
+  # GitHub: `needs: tests`, the whole of tests-apple.yml. The macOS UI suite is left out
+  # because it never failed that workflow (soft_fail). `optional` covers the suites that
+  # APPLE_UI_TESTS=false removes.
+  needs:
+    - job: Go facade tests
+    - job: iOS Unit tests
+      optional: true
+    - job: macOS Unit tests
+      optional: true
+    - job: iOS UI tests
+      optional: true
+  before_script:
+    - '[ -z "$CI_COMMIT_TAG" ] || TAG="$CI_COMMIT_TAG" .gitlab/ci/scripts/apple/check-tag-version.sh'
+    - '[ -n "$CI_COMMIT_TAG" ] || echo "Run reason: $REASON (pipeline started by: $CI_PIPELINE_SOURCE)"'
+
+Build iOS:
+  extends: .apple-release
+  script:
+    - . .gitlab/ci/scripts/apple/setup-toolchain.sh
+    - ./scripts/bind.sh ios
+    - (cd ios && xcodegen generate)
+    - .gitlab/ci/scripts/apple/ios-strip-file-sharing-keys.sh
+    - .gitlab/ci/scripts/apple/ios-configure-telemetry.sh
+    - .gitlab/ci/scripts/apple/ios-build.sh
+    - .gitlab/ci/scripts/apple/ios-verify-injection.sh
+    - .gitlab/ci/scripts/apple/ios-verify-version.sh
+    - .gitlab/ci/scripts/apple/ios-verify-privacy.sh
+    - .gitlab/ci/scripts/apple/ios-package.sh
+  after_script:
+    - rm -f ios/Config/Local.xcconfig
+  artifacts:
+    name: FerretScan-Release-unsigned
+    expire_in: 2 weeks
+    paths:
+      - dist/FerretScan.ipa
+      - dist/README-iOS.txt
+
+Build macOS:
+  extends: .apple-release
+  script:
+    - . .gitlab/ci/scripts/apple/setup-toolchain.sh
+    - ./scripts/bind.sh macos
+    - (cd ios && xcodegen generate)
+    - .gitlab/ci/scripts/apple/macos-configure-telemetry.sh
+    - .gitlab/ci/scripts/apple/macos-build.sh
+    - .gitlab/ci/scripts/apple/macos-verify-injection.sh
+    - .gitlab/ci/scripts/apple/macos-verify-version.sh
+    - .gitlab/ci/scripts/apple/macos-verify-privacy.sh
+    - .gitlab/ci/scripts/apple/macos-verify-icon.sh
+    - .gitlab/ci/scripts/apple/macos-verify-sandbox.sh
+    - .gitlab/ci/scripts/apple/macos-smoke-launch.sh
+    - .gitlab/ci/scripts/apple/macos-package.sh
+  after_script:
+    - rm -f ios/Config/Local.xcconfig
+  artifacts:
+    name: FerretScanMac-Release-unsigned
+    expire_in: 2 weeks
+    paths:
+      - dist/FerretScanMac.zip
+      - dist/README.txt
+    reports:
+      dotenv: sandbox.env
