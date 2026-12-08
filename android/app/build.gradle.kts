@@ -266,7 +266,7 @@ dependencies {
     // Real org.json for JVM unit tests: the android.jar org.json is a non-functional
     // stub under unit tests, so InsightsJson's encode/decode round-trip needs the
     // actual implementation on the test classpath. (Matches the platform's org.json.)
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
