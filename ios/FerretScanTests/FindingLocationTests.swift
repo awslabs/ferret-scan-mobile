@@ -174,6 +174,20 @@ final class FindingLocationTests: XCTestCase {
                        "the list's caption is shown once, not followed by the row's own")
     }
 
+    /// The caption wraps. On one line its middle was cut out, and the middle is where
+    /// the place starts: All Findings drew "word-embedded-j…picture image1.jpg", and a
+    /// large text size drew the place alone as "Embed…age1.jpg" (seen on the iPhone
+    /// simulator, 2026-12-10). How the lines are drawn is the view's. That the caption
+    /// is given more than one line, and more again at an accessibility text size, is
+    /// what this pins.
+    func testTheCaptionIsGivenMoreThanOneLine() {
+        let standard = FindingRow.captionLineLimit(accessibilitySize: false)
+        let accessibility = FindingRow.captionLineLimit(accessibilitySize: true)
+        XCTAssertGreaterThanOrEqual(standard, 2, "one line cuts the place out of the caption")
+        XCTAssertGreaterThan(accessibility, standard,
+                             "a line holds about fourteen characters at an accessibility size")
+    }
+
     func testThePDFLineSaysWhereTheValueIs() {
         XCTAssertEqual(ReportGenerator.findingLine(finding(type: "SSN", validator: "ssn", line: 12,
                                                            masked: "•••-••-••••")),
