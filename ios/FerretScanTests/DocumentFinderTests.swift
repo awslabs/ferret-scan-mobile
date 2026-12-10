@@ -169,4 +169,47 @@ final class DocumentFinderTests: XCTestCase {
                            + "learning it")
         }
     }
+
+    /// HEIC, HEIF and AVIF pictures reach the file list, each with the photo icon.
+    ///
+    /// Engine v2.8.0 (upstream #1158) reads the Exif and XMP in these files. Before it
+    /// they were refused as "Unsupported file type", so a folder of photos copied from an
+    /// iPhone, whose camera writes HEIC, was listed as skipped. The finder takes its
+    /// scannable set from the engine gate, so they arrived with the engine and no code
+    /// change, by the route the ODF templates and SVG took above. `.heic` and `.heif`
+    /// were already in `iconName`; `.avif` was not, and would have drawn the generic
+    /// "doc" icon.
+    ///
+    /// Both halves are asserted, as above: the engine dropping the family fails the
+    /// first, and a missing icon fails the second. Whether the Exif inside is then read
+    /// is pinned where a real file can be committed, in the Go facade's `heif_test.go`.
+    func testHEIFFamilyIsScannableAndIconed() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // The engine admits these by extension, so the content is only the first box
+        // of an ISO base media file. The iPhone names its photos in capitals, so one
+        // name is spelled that way.
+        let names = ["IMG_0001.HEIC", "picture.heif", "render.avif"]
+        for name in names {
+            try write("\u{00}\u{00}\u{00}\u{18}ftypheic\u{00}\u{00}\u{00}\u{00}mif1heic", to: dir, name)
+        }
+
+        let result = DocumentFinder.find(in: dir, recursive: false)
+        XCTAssertNil(result.fatalError, "engine returned fatal error: \(result.fatalError ?? "")")
+
+        let byName = Dictionary(uniqueKeysWithValues: result.documents.map { ($0.name, $0) })
+        for name in names {
+            guard let doc = byName[name] else {
+                XCTFail("\(name) is not in the scannable set. Engine v2.8.0 accepts HEIC, HEIF "
+                        + "and AVIF, so this is an engine regression, not an icon problem. "
+                        + "Skipped: \(result.skippedFiles.map { "\($0.name) (\($0.reason))" })")
+                continue
+            }
+            XCTAssertEqual(doc.iconName, "photo",
+                           "\(name) renders with the '\(doc.iconName)' icon; a newly scannable "
+                           + "picture format reached the list without DocumentFinder.iconName "
+                           + "learning it")
+        }
+    }
 }
