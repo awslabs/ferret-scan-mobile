@@ -40,6 +40,8 @@ struct FindingRow: View {
     /// row's local @State and silently collapse it). nil = self-managed (default).
     var externalExpanded: Binding<Bool>? = nil
     @State private var localExpanded = false
+    /// The text size in use. It decides where the badges go (`badgesGoUnderTheText`).
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The effective expansion binding: the caller's if given, else the local one.
     private var expansion: Binding<Bool> {
@@ -99,6 +101,36 @@ struct FindingRow: View {
     ///
     /// Exposed (not private) for the same reason as `caption`.
     static let captionLineLimit: Int? = nil
+
+    /// Whether the level badge, and the AI's badge with it, goes under the row's text
+    /// and not beside it: at the five accessibility text sizes.
+    ///
+    /// Beside the text, the badge takes its width from the text at every size. At the
+    /// largest text size, on a phone, it left the text about a third of the row. "GPS
+    /// Location" was drawn as "GPS Lo-catio-n" and "Business Contact" as "Busi-ness
+    /// Con-tact". In a list of findings from many files a 67-character file name took
+    /// 20 lines of caption, which made that one row two screens tall. Seen on the
+    /// iPhone simulator (2026-12-10). Under the text the badge costs a line, and the
+    /// text has the row's width.
+    ///
+    /// The standard sizes keep the badge beside the text: at the largest of them
+    /// "Business Contact" still fits on one line there.
+    ///
+    /// Exposed (not private) for the same reason as `caption`.
+    static func badgesGoUnderTheText(at size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
+
+    /// The largest text size the row's icon grows to. The text goes on growing.
+    ///
+    /// The icon has a column 24 points wide and grows with the text. At the largest
+    /// text size it was drawn wider than the column: the card icon reached the row's
+    /// edge on one side and the value's first dot on the other. At this size, the
+    /// second of the five accessibility sizes, it clears both. Seen on the iPhone
+    /// simulator (2026-12-10); the sizes between the two were not looked at.
+    ///
+    /// Exposed (not private) for the same reason as `caption`.
+    static let largestIconSize: DynamicTypeSize = .accessibility2
 
     /// Confidence to display: the AI's adjusted value if present, else the engine's.
     private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
@@ -200,37 +232,61 @@ struct FindingRow: View {
             HStack(spacing: 12) {
                 Image(systemName: finding.icon)
                     .foregroundStyle(finding.confidence.color)
+                    // The icon stops growing where it stops fitting its column
+                    // (`largestIconSize`).
+                    .dynamicTypeSize(...Self.largestIconSize)
                     .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(finding.typeTitle).font(.body)
-                    // Show the value right in the row so toggling Reveal has an
-                    // immediate, visible effect without expanding each row.
-                    Text(showingRaw ? finding.matchText : finding.masked)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(showingRaw ? .primary : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    // Multi-file lists (All Findings) note the source file and where
-                    // in it; a single file's list notes a file stored inside it. It
-                    // wraps: on one line the place was cut out (`captionLineLimit`).
-                    if let caption {
-                        Text(caption)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(Self.captionLineLimit)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                if Self.badgesGoUnderTheText(at: dynamicTypeSize) {
+                    // An accessibility text size: the badges go under the text, and
+                    // the text has the row's width (`badgesGoUnderTheText`).
+                    VStack(alignment: .leading, spacing: 6) {
+                        closedRowText
+                        badges(alignment: .leading)
                     }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    ConfidenceBadge(confidence: effectiveConfidence)
-                    if let v = aiVerdict { AIStatusBadge(verdict: v) }
-                    else if aiUnchecked { AINotCheckedBadge() }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    closedRowText
+                    Spacer()
+                    badges(alignment: .trailing)
                 }
             }
         }
         .onAppear { if startExpanded { expansion.wrappedValue = true } }
+    }
+
+    /// The closed row's text: the title, the value, and the caption when there is one.
+    private var closedRowText: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(finding.typeTitle).font(.body)
+            // Show the value right in the row so toggling Reveal has an
+            // immediate, visible effect without expanding each row.
+            Text(showingRaw ? finding.matchText : finding.masked)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(showingRaw ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            // Multi-file lists (All Findings) note the source file and where
+            // in it; a single file's list notes a file stored inside it. It
+            // wraps: on one line the place was cut out (`captionLineLimit`).
+            if let caption {
+                Text(caption)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(Self.captionLineLimit)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The level badge, and under it the AI's badge when the AI was asked about this
+    /// finding. `alignment` is the side the two line up on.
+    private func badges(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            ConfidenceBadge(confidence: effectiveConfidence)
+            if let v = aiVerdict { AIStatusBadge(verdict: v) }
+            else if aiUnchecked { AINotCheckedBadge() }
+        }
     }
 }
 
