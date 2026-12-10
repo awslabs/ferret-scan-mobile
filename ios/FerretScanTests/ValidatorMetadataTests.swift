@@ -53,12 +53,17 @@ final class ValidatorMetadataTests: XCTestCase {
             "INSURANCE_MEMBER_ID", "MRN", "MEDICARE_MBI", "NPI", "DEA_NUMBER",
             "OTP_SECRET", "OTPAUTH_URI", "RECOVERY_CODES",
             "US_STREET_ADDRESS", "PO_BOX", "US_RURAL_ROUTE", "US_MILITARY_ADDRESS",
-            "BR_CPF", "CL_RUT", "AR_CUIL", "CA_SIN", "MX_CURP",
+            "BR_CPF", "CL_RUT", "AR_CUIL", "CA_SIN", "MX_CURP", "MX_RFC",
             // European national IDs (engine v2.7.0+)
             "ES_DNI", "ES_NIE", "IT_CODICE_FISCALE", "FI_HETU", "CH_AHV",
             "PL_PESEL", "DE_STEUER_ID", "FR_NIR", "SE_PERSONNUMMER", "NL_BSN",
             "HR_OIB", "DK_CPR", "GB_NINO", "BE_NRN", "NO_FNR", "TR_KIMLIK",
             "BG_EGN", "RO_CNP", "EE_ISIKUKOOD",
+            // Asia-Pacific national IDs (engine v2.8.0+)
+            "AU_TFN", "AU_ABN", "AU_ACN", "NZ_IRD", "IN_AADHAAR", "IN_PAN",
+            "IN_GSTIN", "IN_EPIC", "SG_NRIC_FIN", "TW_NATIONAL_ID", "HK_HKID",
+            "JP_MY_NUMBER", "KR_RRN", "CN_RESIDENT_ID", "TH_NATIONAL_ID",
+            "MY_MYKAD", "PK_CNIC", "ID_NIK",
         ]
         for type in newTypes {
             XCTAssertNotNil(FindingTypeNames.map[type],

@@ -512,7 +512,7 @@ enum CheckInfo {
         case "DATE_OF_BIRTH": return "birthday.cake"  // birth date
         case "MEDICAL_ID": return "cross.case"        // medical
         case "PHYSICAL_ADDRESS": return "mappin.and.ellipse" // a location
-        case "NATIONAL_ID": return "globe"               // national IDs, Americas and Europe
+        case "NATIONAL_ID": return "globe"               // national IDs, Americas, Europe and Asia-Pacific
         default: return "shield"
         }
     }
@@ -537,6 +537,6 @@ enum CheckInfo {
         "MEDICAL_ID": ("Medical IDs", "Health insurance & medical record numbers"),
         "OTP": ("One-Time Codes", "Two-factor (2FA) authenticator secrets and backup codes"),
         "PHYSICAL_ADDRESS": ("Physical Addresses", "US street, PO box, rural/military"),
-        "NATIONAL_ID": ("National IDs", "National identity, social-security and tax numbers (Americas and Europe)"),
+        "NATIONAL_ID": ("National IDs", "National identity, social-security and tax numbers (Americas, Europe and Asia-Pacific)"),
     ]
 }

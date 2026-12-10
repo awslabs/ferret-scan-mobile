@@ -59,9 +59,9 @@ is a full page with a native Compose trend chart:
 
 ## What it detects
 
-20 validators as of engine v2.7.0, all running on-device via the Go engine. The app
+20 validators as of engine v2.8.0, all running on-device via the Go engine. The app
 reads the list from the linked engine at run time (`Scanner.availableChecks()`), so
-Settings always shows what the build actually ships; this table is the v2.7.0 list:
+Settings always shows what the build actually ships; this table is the v2.8.0 list:
 
 | Validator | What it finds |
 |---|---|
@@ -75,7 +75,7 @@ Settings always shows what the build actually ships; this table is the v2.7.0 li
 | `IP_ADDRESS` | IPv4 and IPv6 addresses |
 | `MEDICAL_ID` | NPI, DEA, MRN, insurance IDs, Medicare MBI, UK NHS and Scottish CHI numbers |
 | `METADATA` | PII and PHI in file metadata (EXIF, document properties, audio/video tags) |
-| `NATIONAL_ID` | labelled national IDs of the Americas and Europe: BR CPF, CL RUT, AR CUIL, CA SIN, MX CURP and RFC, plus ES DNI/NIE, IT codice fiscale, FI HETU, CH AHV, PL PESEL, DE Steuer-ID, FR NIR, SE personnummer, NL BSN, HR OIB, DK CPR, GB NINO, BE NRN, NO fødselsnummer, TR kimlik, BG EGN, RO CNP and EE isikukood |
+| `NATIONAL_ID` | labelled national IDs of the Americas, Europe and Asia-Pacific: BR CPF, CL RUT, AR CUIL, CA SIN, MX CURP and RFC; ES DNI/NIE, IT codice fiscale, FI HETU, CH AHV, PL PESEL, DE Steuer-ID, FR NIR, SE personnummer, NL BSN, HR OIB, DK CPR, GB NINO, BE NRN, NO fødselsnummer, TR kimlik, BG EGN, RO CNP and EE isikukood; AU TFN/ABN/ACN, NZ IRD, IN Aadhaar/PAN/GSTIN/voter ID, SG NRIC/FIN, TW national ID, HK identity card, JP My Number, KR RRN, CN resident ID, TH national ID, MY MyKad, PK CNIC and ID NIK |
 | `OTP` | two-factor secrets, provisioning URIs and recovery codes |
 | `PASSPORT` | passport numbers from various countries |
 | `PERSON_NAME` | people's names, by pattern and name databases |
@@ -100,10 +100,11 @@ one its CLI uses:
   `.docm` `.xlsm` `.pptm`), OpenDocument (`.odt` `.ods` `.odp` and their templates) and
   **legacy OLE (`.doc` `.xls` `.ppt`)**; document properties are scanned in addition to
   body text, and files embedded in a document are scanned too;
-- image metadata (`.jpg` `.png` `.gif` `.bmp` `.webp` `.tiff`), audio metadata (`.mp3`
-  `.wav` `.m4a` `.flac`) and video metadata (`.mp4` `.m4v` `.mov` `.3gp`).
+- image metadata (`.jpg` `.png` `.gif` `.bmp` `.webp` `.tiff`, and since engine v2.8.0
+  `.heic` `.heif` `.avif`), audio metadata (`.mp3` `.wav` `.m4a` `.flac`) and video
+  metadata (`.mp4` `.m4v` `.mov` `.3gp`).
 
-A file of any other kind (HEIC and RAW images included) is listed as skipped, never
+A file of any other kind (RAW images included) is listed as skipped, never
 reported as clean. **Photos** are a separate path: the app reads them from your photo
 library in whatever format it holds them, extracts the text on-device with Vision OCR,
 and runs that text through the same engine. On iOS a device scan also counts the photos
