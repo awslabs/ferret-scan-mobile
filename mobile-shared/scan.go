@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/awslabs/ferret-scan/v2/pkg/scan"
 )
@@ -43,6 +44,15 @@ type finding struct {
 	// consumer judge the match in context. Empty when showMatch is false.
 	ContextBefore string `json:"contextBefore"`
 	ContextAfter  string `json:"contextAfter"`
+	// EmbeddedPart is the name of the file inside the scanned file that this finding
+	// was found in: a picture stored in a Word file ("image1.jpg"), a document
+	// attached to another ("attachment.docx"). Empty for a finding in the scanned
+	// file itself. See embeddedPartName for where it comes from and what it is not.
+	//
+	// It is a name chosen by whoever wrote the scanned file, so a consumer treats it
+	// as untrusted text, like the file's own name. It is not sensitive in the way
+	// MatchText is, and is present on a masked scan.
+	EmbeddedPart string `json:"embeddedPart"`
 }
 
 // fileResult groups the findings for a single scanned file.
@@ -127,7 +137,7 @@ const (
 // colliding case it happens to emit source order, which sort.SliceStable then preserves — so a
 // scan-level test passes with or without the tiebreak and proves nothing.
 //
-// The last key is the raw text, and that is deliberate. The four visible keys (line, type,
+// The fifth key is the raw text, and that is deliberate. The four visible keys (line, type,
 // validator, masked) COLLIDE for two different values on one line that mask to the same shape —
 // two distinct SSNs, say. Without a further key those two are "equal", sort.SliceStable keeps
 // whatever order the engine emitted, and pkg/scan promises no order: so they can swap between
@@ -138,6 +148,15 @@ const (
 // populated on EVERY scan — so showMatch is this facade's choice about what to FORWARD, not a
 // limit on what it receives. Ordering on Text is therefore identical between a masked scan and
 // a reveal re-scan, while the raw value still never crosses the boundary unless asked for.
+//
+// After the text comes the engine's source label (Finding.Filename), because the text can
+// collide too. A document that stores one picture twice reports each of the picture's values
+// twice, on the same line of each picture's own metadata: the two findings agree on every key
+// above and differ only in the part they were found in (measured: 4 such pairs in a Word file
+// holding the same JPEG as image1.jpg and image2.jpg). The label is forwarded as EmbeddedPart,
+// so without this key the part named on a row could change between the masked scan and the
+// reveal re-scan. The label of a file's own findings is its path, which is the same for all
+// of them, so this key changes the order of nothing that was ordered before it existed.
 func findingLess(a, b scan.Finding) bool {
 	if a.LineNumber != b.LineNumber {
 		return a.LineNumber < b.LineNumber
@@ -151,8 +170,58 @@ func findingLess(a, b scan.Finding) bool {
 	if ma, mb := maskValue(a.Text), maskValue(b.Text); ma != mb {
 		return ma < mb
 	}
-	// Final tiebreak. Never emitted — used only to order.
-	return a.Text < b.Text
+	// The raw text is never emitted by this comparison: it is used only to order.
+	if a.Text != b.Text {
+		return a.Text < b.Text
+	}
+	// Final tiebreak: the engine's source label.
+	return a.Filename < b.Filename
+}
+
+// maxEmbeddedPartRunes bounds the embedded part name forwarded with a finding.
+//
+// The name is the last element of a ZIP entry name, which the author of the scanned file
+// chooses, and a ZIP entry name can be 65,535 bytes long. The name rides on every finding
+// of that part, so without a bound a crafted document decides how large a response the app
+// has to hold in memory. The apps show the name on one line, which needs far less.
+const maxEmbeddedPartRunes = 120
+
+// embeddedPartName returns the name of the embedded part the engine attributes a finding
+// to, or "" when the finding is in the scanned file itself.
+//
+// The engine says where a finding came from in scan.Finding.Filename. For the scanned
+// file's own findings that is the path it was given. For a finding inside a file embedded
+// in it (a picture in an Office document, a document attached to another) it is
+// "<base name of the scanned file> -> <base name of the part>". The preprocessor that read
+// the archive member builds that label; it is not read out of the file's text
+// (ProcessEmbeddedMedia in the engine's internal/preprocessors).
+//
+// The prefix is matched whole, base name and arrow, against the path this facade asked
+// for. A file that merely has " -> " in its own name is therefore not mistaken for a part:
+// its own findings carry its path, which does not start with its base name followed by
+// another arrow.
+//
+// What the result is NOT:
+//   - Not a path. It is the last element of the part's name inside the archive, so two
+//     parts in different folders of one document can share it.
+//   - Not nested. A picture inside an attached document is reported under the attachment's
+//     name: the engine labels one level.
+//   - Not complete. A finding another validator raises from a part's metadata text (a
+//     person's name in a picture's Artist field) carries the scanned file's own path, so
+//     it returns "" here. Measured on engine v2.7.0 and v2.8.0.
+func embeddedPartName(filename, path string) string {
+	part, ok := strings.CutPrefix(filename, baseName(path)+" -> ")
+	if !ok {
+		return ""
+	}
+	runes := 0
+	for i := range part {
+		if runes == maxEmbeddedPartRunes {
+			return part[:i] + "…"
+		}
+		runes++
+	}
+	return part
 }
 
 // ScanDocuments runs ferret-scan's detection engine over each path in the
@@ -256,7 +325,7 @@ func ScanDocuments(reqJSON string) (out string) {
 		// and mis-keying the on-device AI verdict overlay. A total order over every
 		// scan of the same file keeps identities put.
 		//
-		// THE LAST KEY IS THE RAW TEXT, and that is the point. The four visible keys
+		// THE RAW TEXT IS A KEY, and that is the point. The four visible keys
 		// (line, type, validator, masked) COLLIDE for two different values on one line
 		// that mask to the same shape — two distinct SSNs, say. `sort.SliceStable`
 		// preserves input order for equal elements, and pkg/scan promises no order, so
@@ -269,6 +338,8 @@ func ScanDocuments(reqJSON string) (out string) {
 		// own choice about what to FORWARD, not a limit on what it receives. Sorting on
 		// Text is therefore stable between a masked scan and a reveal re-scan, while the
 		// raw value still never crosses the boundary unless the caller asked for it.
+		// The engine's source label breaks the tie that is left, between the same value
+		// in two embedded parts; findingLess says why.
 		//
 		// MUST SURVIVE any future engine migration: pkg/scan makes no ordering promise,
 		// so this sort is the only thing holding finding identity stable.
@@ -290,6 +361,9 @@ func ScanDocuments(reqJSON string) (out string) {
 				// via internal/explain.FromMatch.
 				Rationale: m.Rationale,
 				Verdict:   m.Verdict,
+				// Which file inside this one the finding is in, if any. Sent on a
+				// masked scan too: it names a part of the file, not a value in it.
+				EmbeddedPart: embeddedPartName(m.Filename, path),
 			}
 			if req.ShowMatch {
 				f.MatchText = m.Text
