@@ -9,7 +9,7 @@ module github.com/awslabs/ferret-scan-mobile
 
 go 1.27
 
-require github.com/awslabs/ferret-scan/v2 v2.7.0
+require github.com/awslabs/ferret-scan/v2 v2.8.0
 
 // The gomobile/gobind CLIs generate the shipped XCFramework, and CI pins them to
 // the SAME x/mobile version this module requires (tests-apple.yml reads it via

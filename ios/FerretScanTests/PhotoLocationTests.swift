@@ -10,7 +10,8 @@ import ImageIO
 ///
 /// Found on a real iPhone: a camera roll of geotagged photos, scanned, and no word
 /// about location. The photo pass read the text in a picture and nothing about the
-/// picture, and the engine does not read HEIC, the format the iPhone camera writes.
+/// picture, and the engine did not read HEIC, the format the iPhone camera writes (it
+/// does from v2.8.0, upstream #1158; the app's path is unchanged).
 ///
 /// What these pin is the division of labour (SPEC §7.3). The app reads a position and
 /// hands it to the engine as a one-pixel JPEG. The ENGINE says whether that is a

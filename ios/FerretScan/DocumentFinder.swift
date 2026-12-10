@@ -42,8 +42,11 @@ struct FoundDocument: Identifiable, Hashable {
         case ".ppt", ".pptx", ".odp", ".otp": return "rectangle.on.rectangle"
         // .svg joined the scannable set when engine v2.5.0 learned to extract an
         // SVG's prose (upstream #573) — same silent arrival as the ODF templates.
+        // .heic, .heif and .avif joined it with engine v2.8.0, which reads the Exif and
+        // XMP in them (upstream #1158). The first two were already listed here; .avif
+        // was not.
         case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
-             ".heic", ".heif", ".webp", ".cr2", ".nef", ".arw", ".raw", ".svg":
+             ".heic", ".heif", ".avif", ".webp", ".cr2", ".nef", ".arw", ".raw", ".svg":
             return "photo"
         case ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma":
             return "waveform"

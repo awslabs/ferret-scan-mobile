@@ -129,3 +129,67 @@ func TestFindDocuments_UnderCapNotTruncated(t *testing.T) {
 		t.Errorf("unexpected truncation: %+v", resp)
 	}
 }
+
+// A picture whose Exif block is built to trap the decoder must come back as not fully
+// examined, and must come back.
+//
+// The app scans whatever is in the folder a person picks, so a picture is untrusted
+// input. Engine v2.8.0 checks the structure of the block before decoding it (upstream
+// #1163). Both blocks below were also put through this facade with v2.7.0:
+//
+//   - Two directories that name each other as next. No answer in 20 seconds: the
+//     decoder followed them without end.
+//   - One field that declares 0x20000001 values where the block holds one. The decoder
+//     asked for a single 12 GB allocation. Under a 3 GB memory limit that ended the
+//     process ("fatal error: out of memory"). Under a 20 GB limit the scan returned,
+//     with the file reported as fully examined.
+//
+// No deadline is set here, on purpose. If an engine brings the loop back, this test does
+// not return, and `go test` stops it at its own timeout with this function in the stack.
+// That says more than a wall-clock bound of ours, which a slow runner could trip.
+func TestScanDocuments_MalformedExifBlockIsDisclosed(t *testing.T) {
+	// Each block is a TIFF header and what follows it, wrapped below in the smallest
+	// JPEG that can carry one.
+	blocks := []struct{ name, tiff string }{
+		// Two empty directories. The one at offset 8 names the one at offset 14 as
+		// next, and that one names the one at offset 8.
+		{"directories that name each other", "II*\x00" + "\x08\x00\x00\x00" +
+			"\x00\x00" + "\x0e\x00\x00\x00" +
+			"\x00\x00" + "\x08\x00\x00\x00"},
+		// One directory with one field: XResolution, of type RATIONAL, 0x20000001
+		// values at offset 26. One rational (72/1) is all there is at offset 26.
+		{"more values than the block holds", "II*\x00" + "\x08\x00\x00\x00" +
+			"\x01\x00" + "\x1a\x01" + "\x05\x00" + "\x01\x00\x00\x20" + "\x1a\x00\x00\x00" +
+			"\x00\x00\x00\x00" +
+			"\x48\x00\x00\x00" + "\x01\x00\x00\x00"},
+	}
+	for _, block := range blocks {
+		t.Run(block.name, func(t *testing.T) {
+			app1 := "Exif\x00\x00" + block.tiff
+			jpeg := "\xff\xd8" + "\xff\xe1" + string([]byte{0, byte(len(app1) + 2)}) + app1 + "\xff\xd9"
+			file := filepath.Join(t.TempDir(), "malformed-exif.jpg")
+			mustWrite(t, file, jpeg)
+
+			req, _ := json.Marshal(scanRequest{Paths: []string{file}})
+			resp := decodeScan(t, ScanDocuments(string(req)))
+			if resp.Error != "" {
+				t.Fatalf("unexpected fatal error: %s", resp.Error)
+			}
+			if len(resp.Results) != 1 {
+				t.Fatalf("got %d results, want 1", len(resp.Results))
+			}
+			got := resp.Results[0]
+			if got.Error != "" {
+				t.Fatalf("unexpected file error: %s", got.Error)
+			}
+			// No findings and nothing said would read as a clean picture.
+			if !got.Incomplete {
+				t.Fatalf("a picture whose Exif block was not decoded is reported as fully "+
+					"examined (%d findings), so the app would show it as clean", got.FindingCount)
+			}
+			if got.IncompleteReason == "" && len(got.NotExamined) == 0 {
+				t.Errorf("the scan is marked incomplete with no reason for the app to show")
+			}
+		})
+	}
+}

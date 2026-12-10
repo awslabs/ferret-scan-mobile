@@ -9,9 +9,11 @@ import ImageIO
 //
 // The photo pass reads the text in a picture and scans that text. It never looked at the
 // picture's own details, so a camera roll full of geotagged photos reported no location
-// at all (found on a real iPhone: "I do not see reports of GPS"). The engine cannot be
-// given the photo file instead: it reads image details from JPEG, PNG, GIF, BMP, WebP
-// and TIFF, and the iPhone camera writes HEIC.
+// at all (found on a real iPhone: "I do not see reports of GPS"). At the time the engine
+// could not be given the photo file instead: it read image details from JPEG, PNG, GIF,
+// BMP, WebP and TIFF, and the iPhone camera writes HEIC. Engine v2.8.0 reads HEIC, HEIF
+// and AVIF too (upstream #1158). This path is unchanged: it asks Photos for the place
+// first, which need not be written in the file, and reads the file's tags second.
 //
 // WHO DECIDES (SPEC §7.3: detection is the engine's, never Swift's). The app does two
 // things here, and neither is detection:
