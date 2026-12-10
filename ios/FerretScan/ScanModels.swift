@@ -175,6 +175,22 @@ struct Finding: Identifiable, Hashable {
     /// and the showMatch reveal re-scan; otherwise the row's identity changes when
     /// a reveal lands and it reverts to masked (the historical "tap twice" bug).
     var ordinal: Int = 0
+    /// The file inside the scanned file that this finding is in, as the engine names
+    /// it: "image1.jpg" for a picture stored in a Word file. Empty for a finding in the
+    /// scanned file itself. The name is chosen by whoever wrote the file, so it is
+    /// sanitized at the decode boundary, like `masked`.
+    ///
+    /// NOT part of `id`, on purpose. `id` is what Insights history and the reveal and
+    /// AI-verdict sets are keyed by, and those keys must not move because a newer
+    /// engine names a part it did not name before. Two findings that differ only in
+    /// this field still get distinct ids, from `ordinal`.
+    var embeddedPart: String = ""
+
+    /// Where in the file this finding is, in words: a line of its text, its own
+    /// details, or a file stored inside it. See `FindingLocation`.
+    var location: FindingLocation {
+        FindingLocation(line: line, validator: validator, embeddedPart: embeddedPart)
+    }
 
     /// Stable AND unique identity. Includes `ordinal` so that multiple findings
     /// that share validator/type/line/masked (e.g. six SSNs on the same line,
@@ -590,7 +606,10 @@ enum Scanner {
                     verdict: f["verdict"] as? String ?? "",
                     contextBefore: (f["contextBefore"] as? String ?? "").displaySafe,
                     contextAfter: (f["contextAfter"] as? String ?? "").displaySafe,
-                    ordinal: idx // stable: Go boundary emits deterministic order
+                    ordinal: idx, // stable: Go boundary emits deterministic order
+                    // A name from inside the scanned file, so untrusted like the
+                    // file's own name.
+                    embeddedPart: (f["embeddedPart"] as? String ?? "").displaySafe
                 )
             }
             .sorted { ($0.confidence.sortRank, -$0.confidenceScore) < ($1.confidence.sortRank, -$1.confidenceScore) }

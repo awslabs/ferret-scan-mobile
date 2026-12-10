@@ -229,11 +229,17 @@ Provides an at-a-glance risk summary without opening each file.
 
 **Finding detail: masked value, line, assessment, rationale**
 Tap a finding to see: a shape-preserving masked version of the value (safe to
-show), the line number in the file, the engine's **Assessment** (Likely real /
+show), where the value is, the engine's **Assessment** (Likely real /
 Likely test / Uncertain — unknown tokens collapse to "Uncertain", never a raw
 engine string), and a plain-language rationale explaining why it was flagged.
 The confidence badge shows the band only (High / Medium / Low) — the internal
 numeric score is intentionally not surfaced to users.
+
+"Where the value is" is the line number for a value in the file's text. On iOS and
+macOS a value in the file's own details (document properties, a photo's Exif) reads
+**Found in: File details**, and a value in a picture or other file stored inside a
+document reads **Found in: Embedded picture image1.jpg**, the name the picture has
+inside the document. Android shows a line number for every finding.
 
 **Reveal raw values on demand**
 An eye toggle that re-scans the file with raw-value extraction enabled and
@@ -318,7 +324,9 @@ new in each scan. The live "N active" total sits in the chart header.
 **Export scan report**
 Generate a PDF or CSV summary of the current scan results on-device. Contains
 file names, finding types, confidence levels, and line numbers but never raw
-values. Useful for handing proof to a compliance lead or archiving a scan.
+values. On iOS and macOS a value that is not on a line of text is placed in
+words (the file's details, or the embedded picture it is in). Useful for
+handing proof to a compliance lead or archiving a scan.
 
 ### About: UX & Engagement
 
