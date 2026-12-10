@@ -40,6 +40,8 @@ struct FindingRow: View {
     /// row's local @State and silently collapse it). nil = self-managed (default).
     var externalExpanded: Binding<Bool>? = nil
     @State private var localExpanded = false
+    /// The text size in use, for how many lines the caption may take.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The effective expansion binding: the caller's if given, else the local one.
     private var expansion: Binding<Bool> {
@@ -77,6 +79,24 @@ struct FindingRow: View {
     /// Exposed (not private) for the same reason as `copyPayload`: a unit test cannot
     /// read the body, so the choice has to be readable from outside the view.
     var caption: String? { fileContext ?? finding.location.embeddedPlace }
+
+    /// How many lines the caption may take.
+    ///
+    /// It had one, cut in the middle, and the middle is where the place starts. In a
+    /// list of findings from many files the caption is the file's name and the place.
+    /// With a line number ("contacts.csv · line 3") that fits. With a file stored
+    /// inside the file it does not: "word-embedded-jpeg.docx · embedded picture
+    /// image1.jpg" was drawn as "word-embedded-j…picture image1.jpg", and an attached
+    /// file as "word-attached-do…ile attachment.docx", without the words that say what
+    /// the place is. At an accessibility text size a line holds about fourteen
+    /// characters, so the place alone was drawn as "Embed…age1.jpg". Seen on the
+    /// iPhone simulator (2026-12-10); no test of the caption's text could show it.
+    ///
+    /// Two lines hold both names at the standard sizes. An accessibility size gets
+    /// more. A caption longer than that is still cut, in its last line.
+    ///
+    /// Exposed (not private) for the same reason as `caption`.
+    static func captionLineLimit(accessibilitySize: Bool) -> Int { accessibilitySize ? 6 : 2 }
 
     /// Confidence to display: the AI's adjusted value if present, else the engine's.
     private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
@@ -189,13 +209,17 @@ struct FindingRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     // Multi-file lists (All Findings) note the source file and where
-                    // in it; a single file's list notes a file stored inside it.
+                    // in it; a single file's list notes a file stored inside it. It
+                    // wraps: on one line the place was cut out (`captionLineLimit`).
                     if let caption {
                         Text(caption)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+                            .lineLimit(Self.captionLineLimit(
+                                accessibilitySize: dynamicTypeSize.isAccessibilitySize))
                             .truncationMode(.middle)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer()
