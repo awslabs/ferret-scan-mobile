@@ -9,7 +9,7 @@
   details (document properties, a photo's Exif) reads **Found in: File details**, and a
   value in the file's text still reads "Line N". The All Findings caption and the PDF
   report say the same, and the CSV report gains a last column, "Found In". A caption that
-  does not fit on one line takes a second one. Counts, levels and Insights history do not
+  does not fit on one line wraps and is not cut. Counts, levels and Insights history do not
   change. Measured on a Word test file holding one geotagged JPEG: 7 of its 11 rows come
   from the picture and 4 of those now name it. The other 3 (a person's name, twice, and a
   copyright line, which other checks find in the picture's details) still show a line

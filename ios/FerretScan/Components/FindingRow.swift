@@ -40,8 +40,6 @@ struct FindingRow: View {
     /// row's local @State and silently collapse it). nil = self-managed (default).
     var externalExpanded: Binding<Bool>? = nil
     @State private var localExpanded = false
-    /// The text size in use, for how many lines the caption may take.
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The effective expansion binding: the caller's if given, else the local one.
     private var expansion: Binding<Bool> {
@@ -80,23 +78,27 @@ struct FindingRow: View {
     /// read the body, so the choice has to be readable from outside the view.
     var caption: String? { fileContext ?? finding.location.embeddedPlace }
 
-    /// How many lines the caption may take.
+    /// How many lines the caption may take: as many as it needs (nil is no limit).
     ///
-    /// It had one, cut in the middle, and the middle is where the place starts. In a
-    /// list of findings from many files the caption is the file's name and the place.
+    /// It had one line, cut in the middle, and the middle is where the place starts. In
+    /// a list of findings from many files the caption is the file's name and the place.
     /// With a line number ("contacts.csv · line 3") that fits. With a file stored
     /// inside the file it does not: "word-embedded-jpeg.docx · embedded picture
     /// image1.jpg" was drawn as "word-embedded-j…picture image1.jpg", and an attached
     /// file as "word-attached-do…ile attachment.docx", without the words that say what
-    /// the place is. At an accessibility text size a line holds about fourteen
-    /// characters, so the place alone was drawn as "Embed…age1.jpg". Seen on the
-    /// iPhone simulator (2026-12-10); no test of the caption's text could show it.
+    /// the place is. At an accessibility text size the place alone was drawn as
+    /// "Embed…age1.jpg". Seen on the iPhone simulator (2026-12-10). No test of the
+    /// caption's text could show it: the text was whole and the drawing cut it.
     ///
-    /// Two lines hold both names at the standard sizes. An accessibility size gets
-    /// more. A caption longer than that is still cut, in its last line.
+    /// No limit, because a limit cuts the place again for a longer file name or a
+    /// larger text size. Two lines hold a file name of about forty characters at the
+    /// default size, and at accessibility size L the caption quoted above takes six.
+    /// The length is bounded where the text comes from: the file's name by the file
+    /// system, the embedded file's name by the facade (120 characters). The row's
+    /// title, above it, has no limit either.
     ///
     /// Exposed (not private) for the same reason as `caption`.
-    static func captionLineLimit(accessibilitySize: Bool) -> Int { accessibilitySize ? 6 : 2 }
+    static let captionLineLimit: Int? = nil
 
     /// Confidence to display: the AI's adjusted value if present, else the engine's.
     private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
@@ -215,9 +217,7 @@ struct FindingRow: View {
                         Text(caption)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
-                            .lineLimit(Self.captionLineLimit(
-                                accessibilitySize: dynamicTypeSize.isAccessibilitySize))
-                            .truncationMode(.middle)
+                            .lineLimit(Self.captionLineLimit)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
