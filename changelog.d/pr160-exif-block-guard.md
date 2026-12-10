@@ -1,10 +1,11 @@
 ### Security
 
-- **A crafted picture can no longer hang a scan or end it by exhausting memory.** Engine
-  v2.8.0 checks the structure of a picture's Exif block before decoding it
+- **A crafted picture can no longer hang a scan.** Engine v2.8.0 checks the structure of a
+  picture's Exif block before decoding it
   ([ferret-scan#1163](https://github.com/awslabs/ferret-scan/issues/1163)). Measured
-  through the app's Go facade: with v2.7.0 a 34-byte JPEG whose two Exif directories point
-  at each other had not answered after 20 seconds, and a 48-byte JPEG that declares more
-  values than it holds asked for one 12 GB block and stopped the process with "out of
-  memory". With v2.8.0 both answer in 0.02 seconds and the file is listed as not fully
-  examined, with the reason.
+  through the app's Go facade: with v2.7.0 a 34-byte JPEG whose two Exif directories name
+  each other had not answered after 20 seconds. A 48-byte JPEG that declares more values
+  than it holds made v2.7.0 ask for one 12 GB block: under a 3 GB memory limit that ended
+  the process with "out of memory", and under a 20 GB limit the picture came back as fully
+  examined. With v2.8.0 both pictures answer at once and are listed as not fully examined,
+  with the reason.
