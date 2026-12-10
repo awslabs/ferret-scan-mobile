@@ -13,6 +13,11 @@ struct FlatFinding: Identifiable, Hashable {
 
     var id: String { finding.qualifiedID(inFileAt: filePath) }
     var category: FileCategory { FileCategory.from(path: filePath, ext: fileExt) }
+
+    /// The line under a row in a list that spans files: which file, and where in it.
+    /// "contacts.csv · line 3", "IMG_0042.jpg · file details",
+    /// "report.docx · embedded picture image1.jpg".
+    var fileCaption: String { "\(fileName) · \(finding.location.caption)" }
 }
 
 /// How many findings of one type a scan holds: a row of the dashboard's "Findings by

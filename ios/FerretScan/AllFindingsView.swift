@@ -413,8 +413,9 @@ struct AllFindingsView: View {
             // Reveal asked but the file's async materialize hasn't landed yet.
             isRevealing: canReveal && isShown && item.finding.matchText.isEmpty,
             // In the by-file grouping the section header already names the file, so
-            // don't repeat it on every row; otherwise show file + line.
-            fileContext: group == .file ? nil : "\(item.fileName) · line \(item.finding.line)",
+            // don't repeat it on every row; otherwise show the file and where in it
+            // (a line, the file's details, or a picture stored inside it).
+            fileContext: group == .file ? nil : item.fileCaption,
             externalExpanded: Binding(
                 get: { expandedIDs.contains(item.id) },
                 set: { if $0 { expandedIDs.insert(item.id) } else { expandedIDs.remove(item.id) } }))

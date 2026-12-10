@@ -1245,10 +1245,13 @@ final class ScanViewModel: ObservableObject {
         guard let current = findingsByPath[path],
               current.findings.contains(where: { !$0.matchText.isEmpty }) else { return }
         let remasked = current.findings.map { f in
+            // Everything but the raw value and its context is kept. `embeddedPart`
+            // names a file inside this one, not a value: dropping it here would make
+            // a row stop saying which picture it is from once the user hid it.
             Finding(type: f.type, validator: f.validator, confidence: f.confidence,
                     confidenceScore: f.confidenceScore, line: f.line, masked: f.masked,
                     matchText: "", rationale: f.rationale, verdict: f.verdict,
-                    ordinal: f.ordinal)
+                    ordinal: f.ordinal, embeddedPart: f.embeddedPart)
         }
         // `withFindings` rather than a hand-rolled rebuild: this site used to drop both
         // incompleteReason and notExamined, and re-masking runs on the most common exits

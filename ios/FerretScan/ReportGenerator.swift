@@ -114,18 +114,24 @@ enum ReportGenerator {
 
     static func generateCSV(folderName: String, findingsByPath: [String: FileFindings],
                             in directory: URL = ReportGenerator.reportsDirectory()) throws -> URL {
-        var lines = ["File,Finding Type,Confidence,Score,Line,Masked Value,Detector,Assessment"]
+        // "Found In" is the LAST column, added after the others, so a sheet or script
+        // that reads the first eight by position keeps working. It is empty for a value
+        // on a line of the file's text, and says "File details" or names the embedded
+        // file otherwise. "Line" keeps the engine's number for every row, as before.
+        var lines = ["File,Finding Type,Confidence,Score,Line,Masked Value,Detector,Assessment,Found In"]
         for (_, file) in findingsByPath.sorted(by: { $0.value.name < $1.value.name }) {
             for f in file.findings {
                 let assessment = f.verdictLabel.isEmpty ? "Uncertain" : f.verdictLabel
                 // Every free-text cell goes through csvCell(), which neutralizes
                 // spreadsheet formula injection (CWE-1236) — a scanned file name
-                // reaches the report verbatim and could start with =/+/-/@.
+                // reaches the report verbatim and could start with =/+/-/@. The name
+                // of an embedded file is the same kind of text, from inside the file.
                 // numeric columns (score, line) are safe as-is.
                 lines.append([
                     csvCell(file.name), csvCell(f.typeTitle), csvCell(f.confidence.label),
                     "\(f.confidenceScore)", "\(f.line)", csvCell(f.masked),
                     csvCell(f.validator), csvCell(assessment),
+                    csvCell(f.location.place ?? ""),
                 ].joined(separator: ","))
             }
         }
@@ -324,8 +330,7 @@ enum ReportGenerator {
             spacer(2)
             for finding in file.findings {
                 checkPageBreak(20)
-                let line = "  \(finding.typeTitle)  ·  \(finding.confidence.label)  ·  Line \(finding.line)  ·  \(finding.masked)"
-                _ = drawBody(line, 10, .secondary)
+                _ = drawBody(findingLine(finding), 10, .secondary)
             }
             spacer(10)
         }
@@ -367,6 +372,18 @@ enum ReportGenerator {
     /// something it is not — is neutralized upstream by `.displaySafe` at the
     /// decode boundary, so it is already gone by the time a value gets here. Do not
     /// re-add character filtering to this function; keep the two concerns separate.
+    /// One finding's line in the PDF report: type, level, where it is, masked value.
+    ///
+    /// "Where" is a line number for a value in the file's text, and the place in words
+    /// for a value in the file's details or in a file stored inside it, as on the row
+    /// (`FindingLocation`). Masked-only, like everything a report prints.
+    ///
+    /// Not private: the PDF is drawn through closures a unit test cannot read back, so
+    /// the text has to be reachable on its own.
+    static func findingLine(_ finding: Finding) -> String {
+        "  \(finding.typeTitle)  ·  \(finding.confidence.label)  ·  \(finding.location.text)  ·  \(finding.masked)"
+    }
+
     private static func csvCell(_ value: String) -> String {
         let triggers: Set<Character> = ["=", "+", "-", "@", "\t", "\r"]
         let guarded = (value.first.map { triggers.contains($0) } ?? false) ? "'" + value : value

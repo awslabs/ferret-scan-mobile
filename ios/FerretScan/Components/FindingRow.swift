@@ -65,6 +65,19 @@ struct FindingRow: View {
     var copyPayload: String { showingRaw ? finding.matchText : finding.masked }
     var copyLabel: String { showingRaw ? "Copy Value" : "Copy Masked Value" }
 
+    /// The small line under the value on a closed row, or nil for none.
+    ///
+    /// A list of findings from many files passes `fileContext`, which names the file
+    /// and where in it. A single file's list passes nothing, and the row then shows a
+    /// caption only for a value found in a file stored inside this one ("Embedded
+    /// picture image1.jpg"). A document that holds one picture twice lists each of the
+    /// picture's values twice, with the same title, value and level, and this is all a
+    /// closed row has to tell the two apart.
+    ///
+    /// Exposed (not private) for the same reason as `copyPayload`: a unit test cannot
+    /// read the body, so the choice has to be readable from outside the view.
+    var caption: String? { fileContext ?? finding.location.embeddedPlace }
+
     /// Confidence to display: the AI's adjusted value if present, else the engine's.
     private var effectiveConfidence: Confidence { aiVerdict?.suggestedConfidence ?? finding.confidence }
 
@@ -129,7 +142,13 @@ struct FindingRow: View {
                     Text(showingRaw ? "Value" : "Hidden")
                 }
 
-                LabeledContent("Line", value: "\(finding.line)")
+                // Where the value is: "Line 12" for a value in the file's text. For a
+                // value in the file's details, or in a picture or other file stored
+                // inside it, "Found in" and the place, because the engine's line there
+                // is no line of anything the user can open (FindingLocation). Both
+                // arguments are plain strings, so a part name is shown as written and
+                // never read as markup.
+                LabeledContent(finding.location.label, value: finding.location.value)
 
                 if !finding.verdictLabel.isEmpty {
                     // Label this as the SCANNER's assessment so it never reads as
@@ -169,9 +188,10 @@ struct FindingRow: View {
                         .foregroundStyle(showingRaw ? .primary : .secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    // Multi-file lists (All Findings) note the source file + line.
-                    if let fileContext {
-                        Text(fileContext)
+                    // Multi-file lists (All Findings) note the source file and where
+                    // in it; a single file's list notes a file stored inside it.
+                    if let caption {
+                        Text(caption)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
