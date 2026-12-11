@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+
+  values/themes.xml plus the one attribute that needs API 27: drawing into the
+  display cutout. Android 8.0 (API 26, the minSdk) has no cutout API and would
+  ignore the attribute, which lint reports as NewApi; keeping it here makes the
+  API boundary explicit. Keep the other items identical to values/themes.xml.
+-->
+<resources>
+    <style name="Theme.FerretScan" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>
