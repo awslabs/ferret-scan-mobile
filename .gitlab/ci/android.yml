@@ -85,6 +85,7 @@ Android Release Build:
     - when: manual
       allow_failure: true
   variables:
+    GIT_DEPTH: "0"   # versionCode counts main's first-parent commits; needs full history
     ORG_GRADLE_PROJECT_telemetryDeckAppId: $TELEMETRY_DECK_APP_ID_ANDROID
   script:
     - 'if [ -n "${CI_COMMIT_TAG:-}" ]; then echo "Run reason: release tag $CI_COMMIT_TAG"; else echo "Run reason: $REASON"; fi'
@@ -122,6 +123,7 @@ Android Test Build:
     - when: manual
       allow_failure: true
   variables:
+    GIT_DEPTH: "0"   # versionCode counts main's first-parent commits; needs full history
     ORG_GRADLE_PROJECT_telemetryDeckAppId: $TELEMETRY_DECK_APP_ID_ANDROID
     ORG_GRADLE_PROJECT_telemetryInDebug: $TELEMETRY
   script:
