@@ -116,6 +116,10 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: versionCode is the count of commits on main's first-parent
+          # history (one per merged PR), and a shallow clone would count only one.
+          fetch-depth: 0
 
       # All four ABIs, not the CodeQL job's arm64: this APK has to run on whatever
       # hardware or emulator you point it at, and an x86_64 emulator cannot load an
