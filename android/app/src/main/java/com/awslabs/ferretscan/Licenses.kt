@@ -59,8 +59,8 @@ data class LicensedComponent(
  * the entry credits "the <project> authors" rather than guessing at a name.
  */
 object Licenses {
+    /** The project root: THIRD-PARTY (the full license texts), LICENSE and the docs. */
     const val REPO_URL = "https://github.com/awslabs/ferret-scan-mobile"
-    const val THIRD_PARTY_URL = "$REPO_URL/blob/main/THIRD-PARTY"
 
     private const val AMAZON = "Amazon.com, Inc. or its affiliates"
 
@@ -128,7 +128,7 @@ object Licenses {
 /**
  * Settings → Licenses: every product and license the app ships, briefly, on one page
  * (the iOS page lists only the app and engine; SPEC §5). The full texts are in
- * THIRD-PARTY, linked at the bottom; the link opens the browser, as the iOS About
+ * THIRD-PARTY; the project on GitHub is linked at the bottom; the link opens the browser, as the iOS About
  * page's GitHub link does. It is the only outbound link on the page, and it carries
  * nothing from the app.
  */
@@ -173,16 +173,17 @@ fun LicensesScreen(onBack: () -> Unit) {
             item {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text(
-                        "The full license texts are in the THIRD-PARTY file of the project on GitHub:",
+                        "The full license texts are in the THIRD-PARTY file, alongside the " +
+                            "project's documentation, on GitHub:",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(Licenses.THIRD_PARTY_URL, style = MaterialTheme.typography.bodySmall,
+                    Text(Licenses.REPO_URL, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = {
                         try {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(Licenses.THIRD_PARTY_URL))
+                                Intent(Intent.ACTION_VIEW, Uri.parse(Licenses.REPO_URL))
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         } catch (_: ActivityNotFoundException) {
