@@ -608,10 +608,9 @@ private fun PhotoResultCard(
                 Modifier.fillMaxWidth().padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // A photo glyph tile (not the image itself): the thumbnail is purely
-                // decorative and rendering the picked image would hold decoded photo
-                // content in memory for no functional gain — the label + findings
-                // carry everything. Keeps the on-device footprint minimal.
+                // A photo glyph tile, not a thumbnail: a thumbnail would show the
+                // sensitive text while the values are masked. The picture itself is
+                // drawn below, and only while revealed.
                 Box(
                     Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
@@ -644,6 +643,13 @@ private fun PhotoResultCard(
                 }
             }
             HorizontalDivider()
+            // The photo itself, once its values are revealed (iOS PhotoBehindFindings): a
+            // library photo's label names nothing the user can look up, so the picture is
+            // how they tell which photo this is. Decoded only while revealed and released
+            // on hide, so the glyph above stays the masked state's only image.
+            photo.uri?.let { uri ->
+                RowSourceHeader(RowSource(place = photo.place, pictures = listOf(uri)), revealed = revealing)
+            }
             // AI second opinion banner — only once raw values are on screen and the
             // device supports it (the model never sees masked values).
             if (aiAvailable && revealing) {
