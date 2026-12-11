@@ -415,9 +415,9 @@ private fun RiskCard(
             Text(level.label, style = MaterialTheme.typography.titleSmall,
                 color = levelColor, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CountDot("H", high, Confidence.HIGH.color)
-                CountDot("M", medium, Confidence.MEDIUM.color)
-                CountDot("L", low, Confidence.LOW.color)
+                CountDot("H", high, Confidence.HIGH.fillColor)
+                CountDot("M", medium, Confidence.MEDIUM.fillColor)
+                CountDot("L", low, Confidence.LOW.fillColor)
             }
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -453,7 +453,7 @@ private fun RiskDonut(
     // Resolve theme-aware colors in composable context; the Canvas lambda only
     // consumes the values (same pattern as the Dashboard gauge).
     val segments = HomeLandingData.donutSegments(high, medium, low)
-        .map { it to it.band.color }
+        .map { it to it.band.fillColor }
     val track = MaterialTheme.colorScheme.surfaceVariant
     val levelColor = level.color
 
@@ -480,11 +480,14 @@ private fun RiskDonut(
                 // Scale start AND sweep by the animation progress so the segments
                 // stay contiguous while the ring grows.
                 val p = progress.value
+                // A small gap between arcs, so where one band ends and the next begins
+                // does not depend on telling two colors apart.
+                val gap = if (segments.size > 1) 3f else 0f
                 for ((seg, color) in segments) {
                     drawArc(
                         color = color,
-                        startAngle = -90f + seg.start * 360f * p,
-                        sweepAngle = seg.sweep * 360f * p,
+                        startAngle = -90f + seg.start * 360f * p + gap / 2,
+                        sweepAngle = (seg.sweep * 360f * p - gap).coerceAtLeast(0.5f),
                         useCenter = false, topLeft = topLeft, size = arcSize,
                         style = Stroke(width = stroke, cap = StrokeCap.Butt),
                     )

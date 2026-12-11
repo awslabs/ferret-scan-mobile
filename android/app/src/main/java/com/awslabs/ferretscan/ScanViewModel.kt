@@ -640,6 +640,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * Persist the theme mode on [viewModelScope] (retained across configuration
      * changes) so the write outlives the composition that triggered it.
      */
+    /** Color theme, persisted; see [AppPalette]. */
+    val palette: StateFlow<AppPalette> =
+        store.palette.stateIn(viewModelScope, SharingStarted.Eagerly, AppPalette.DEFAULT)
+
+    fun setPalette(palette: AppPalette) {
+        viewModelScope.launch { store.setPalette(palette) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { store.setThemeMode(mode) }
     }

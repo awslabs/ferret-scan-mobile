@@ -378,8 +378,9 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
     // counting them twice would break the bar's partition.
     val notExamined = state.filesNotExaminedWithoutFindings + state.filesWithNoResult
     // Theme colors resolved in composable scope for the Canvas-free segments.
-    val highColor = Confidence.HIGH.color
-    val findingsColor = Confidence.MEDIUM.color
+    val highColor = Confidence.HIGH.fillColor
+    val findingsColor = Confidence.MEDIUM.fillColor
+    val cleanColor = BrandSuccessFill
     // Distinct from findingsColor (also amber) so the two tiers are tellable apart, and
     // deliberately not green: "we don't know" must not read as a pass.
     val unknownColor = MaterialTheme.colorScheme.tertiary
@@ -404,9 +405,12 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                 val unknownPart = if (notExamined > 0) "$notExamined not fully examined, " else ""
                 val barDescription = "File health: $highPart$otherFindings with other " +
                     "findings, ${unknownPart}$clean clean, $skipped skipped."
+                // A 2dp gap between segments, so the boundary does not depend on telling
+                // two colors apart.
                 Row(
                     Modifier.fillMaxWidth().height(14.dp).clip(CircleShapeCapsule())
                         .semantics { contentDescription = barDescription },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (high > 0) Box(Modifier.weight(high.toFloat()).fillMaxHeight()
                         .background(highColor))
@@ -415,7 +419,7 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                     if (notExamined > 0) Box(Modifier.weight(notExamined.toFloat()).fillMaxHeight()
                         .background(unknownColor))
                     if (clean > 0) Box(Modifier.weight(clean.toFloat()).fillMaxHeight()
-                        .background(BrandSuccess))
+                        .background(cleanColor))
                     if (skipped > 0) Box(Modifier.weight(skipped.toFloat()).fillMaxHeight()
                         .background(skippedColor))
                     // Guard: if everything is zero, show a neutral track.
@@ -434,7 +438,7 @@ private fun FileHealth(state: ScanUiState, onOpenResults: (ResultsFilter) -> Uni
                     // No deep-link: there is no "not examined" filter, and inventing one
                     // that silently returned the wrong set would be worse than none.
                     if (notExamined > 0) LegendDot(unknownColor, "$notExamined not fully examined")
-                    LegendDot(BrandSuccess, "$clean clean",
+                    LegendDot(cleanColor, "$clean clean",
                         onClickLabel = "Show clean files", onClick = openClean)
                     // Skipped isn't a "result"; it has its own screen, so no deep-link.
                     LegendDot(skippedColor, "$skipped skipped")
