@@ -49,8 +49,8 @@ object FindingSource {
     /**
      * A document read from a real path (Deep scan's direct roots): the folder that holds
      * it, under "Internal storage" when it is in shared storage. Null for a path outside
-     * shared storage, which on a phone means the app's own sample data: naming the app's
-     * private directory would be noise, and the row's name already says what it is.
+     * shared storage (another volume, or a private directory): naming it would be noise,
+     * and the row's name already says what it is.
      */
     fun directPathBreadcrumb(path: String): String? {
         val root = STORAGE_ROOTS.firstOrNull { path.startsWith(it) } ?: return null

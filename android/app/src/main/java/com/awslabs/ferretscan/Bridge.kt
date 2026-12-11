@@ -118,7 +118,7 @@ object Scanner {
 
     /** [scanOrNull] with a decode failure flattened to an empty list, for callers
      *  that don't distinguish "engine failed" from "found nothing" (e.g. a reveal
-     *  re-scan of an already-classified file, or the app-owned sample data). */
+     *  re-scan of an already-classified file). */
     fun scan(paths: List<String>, checks: List<String> = emptyList(), showMatch: Boolean = false): List<FileFindings> =
         scanOrNull(paths, checks, showMatch).orEmpty()
 

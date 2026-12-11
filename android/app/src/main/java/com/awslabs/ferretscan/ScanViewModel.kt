@@ -138,7 +138,7 @@ data class ScanUiState(
     val folderName: String = "No folder selected",
     val hasFolder: Boolean = false,
     // True when the current source is a re-readable SAF folder (so pull-to-refresh /
-    // rescan can re-enumerate it). False for the debug sample-data source.
+    // rescan can re-enumerate it). False for a direct-path (Deep scan) source.
     val canRefresh: Boolean = false,
     // What changed vs. the previous enumeration of this folder — set after a
     // refresh/rescan, null on the first find. Drives the dismissible delta banner.
@@ -419,10 +419,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     val checks: StateFlow<ChecksState> = _checks.asStateFlow()
 
     // The enumerated SAF entries for the current folder (metadata only, no bytes),
-    // and where sample data (a real cache dir) is scanned from directly.
+    // and the real directory a direct-path (Deep scan) source is scanned from in place.
     private var entries: List<SafImporter.Entry> = emptyList()
     private var entryByCachePath: Map<String, SafImporter.Entry> = emptyMap()
-    private var sampleRoot: String? = null
+    private var directRoot: String? = null
     // Remember the source so a delete-triggered rescan can re-enumerate.
     private var sourceTreeUri: Uri? = null
     private var folderLabel: String = ""
@@ -747,9 +747,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             }
             record.folderPath == PhotoScanner.INSIGHTS_FOLDER_PATH -> HistoryTarget.Unavailable(
                 "Scan your photos again to see this one.")
-            File(record.folderPath).isDirectory &&
-                (DeepScanAccess.isGranted() || record.folderPath == sampleRoot ||
-                    record.folderPath.startsWith(getApplication<Application>().cacheDir.path)) ->
+            // A direct path is a Deep-scan folder (sample data, the other kind, is gone).
+            File(record.folderPath).isDirectory && DeepScanAccess.isGranted() ->
                 HistoryTarget.NeedsRescan(name, folder)
             else -> HistoryTarget.Unavailable(
                 "$folder can't be read right now. Turn on All-files access for Deep scan, then try again.")
@@ -808,19 +807,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Dev-only: scan a real filesystem directory directly, with no SAF import.
-     * Used by the debug "Load sample data" hook — the path already belongs to the
-     * process (the app cache), so the finder can walk it as-is and the real
-     * filenames are the display names.
-     */
-    fun selectSampleFolder(rootPath: String, label: String) =
-        selectDirectPath(rootPath, label, thenScanContents = false)
-
-    /**
      * Scan a real filesystem directory IN PLACE — no SAF import, no byte ever copied
-     * or deleted. Used by (a) the debug sample-data hook (an app-owned cache dir) and
-     * (b) Deep-scan Quick-Scan presets (a public folder the user granted All-files
-     * access to). The engine walks the path directly and the real filenames are the
+     * or deleted. Used by the Deep-scan Quick-Scan presets (a public folder the user
+     * granted All-files access to). The engine walks the path directly and the real filenames are the
      * display names.
      *
      * SAFETY: this reads the user's real files. It sets [sourceTreeUri]=null so the
@@ -835,7 +824,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun selectDirectPath(rootPath: String, label: String, thenScanContents: Boolean = false) {
         deviceSession = false
         sourceTreeUri = null
-        sampleRoot = rootPath
+        directRoot = rootPath
         folderLabel = label
 
         _state.update {
@@ -843,7 +832,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 isScanning = true, errorMessage = null, accessErrors = emptyList(),
                 folderName = label, hasFolder = true,
                 // Direct-path sources aren't pull-to-refreshed (refresh() re-enumerates
-                // only a SAF tree); the user re-taps the preset/sample to rescan. Reset
+                // only a SAF tree); the user re-taps the preset to rescan. Reset
                 // any prior scan state as a fresh source begins so stale findings from a
                 // previous folder can't bleed into this one.
                 canRefresh = false, contentScanCompleted = false, findingsByPath = emptyMap(),
@@ -984,7 +973,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun reload(thenScanContents: Boolean = false, computeDelta: Boolean = false) {
         val tree = sourceTreeUri ?: return
-        sampleRoot = null
+        directRoot = null
 
         // Snapshot the current document paths so a refresh can report what changed.
         // Empty on a first find (selectTree) — computeDelta is only set by refresh().
@@ -1207,7 +1196,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Pull-to-refresh / "Refresh file list": re-enumerate the current SAF folder to
      * pick up added/removed/renamed files, re-scanning contents if results are
-     * already shown. No-op for the sample-data source (nothing to re-read). The
+     * already shown. No-op for a direct-path source (no tree to re-read). The
      * delta vs. the prior enumeration is surfaced as a banner (see [ScanUiState.delta]).
      */
     fun refresh() {
@@ -1221,8 +1210,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Run the detection engine over every found document. Delegates to [reload]'s
      * per-file materialize→scan→delete loop when scanning a SAF source, so a scan
-     * never holds more than one file's plaintext on disk. Sample data (a real cache
-     * dir the process owns) is scanned in place.
+     * never holds more than one file's plaintext on disk. A direct-path (Deep scan)
+     * source is scanned in place.
      */
     fun scanContents() {
         // Captured HERE, not at completion: the whole point is to notice a reset that
@@ -1237,7 +1226,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             reload(thenScanContents = true)
             return
         }
-        sampleRoot ?: return   // a direct/sample source must be selected
+        directRoot ?: return   // a direct-path source must be selected
         val docs = _state.value.documents
 
         _state.update {
@@ -1299,7 +1288,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Report the completed content scan. Called from both scan paths (the SAF
-     * per-file pipeline in [reload] and the direct/sample path in [scanContents]),
+     * per-file pipeline in [reload] and the direct-path pipeline in [scanContents]),
      * after the state update, so the counts it reads are final.
      */
     private fun reportScanCompleted(startedAtMillis: Long) {
@@ -1442,7 +1431,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * deduplicating against prior scans of the same folder (only genuinely new
      * findings count as "new"). Records only masked shapes + counts — never raw
      * values — so nothing sensitive is persisted. A no-op if nothing has been
-     * scanned. The folder identity is the SAF tree URI (or the sample-data root);
+     * scanned. The folder identity is the SAF tree URI (or the direct-path root);
      * [folderLabel] supplies the display name, matching iOS's folderPath/folderName.
      */
     private fun recordCompletedScan(sessionId: String? = null) {
@@ -1463,7 +1452,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // History was cleared while this scan was running. The user asked for these
         // records to be gone; completing a scan is not consent to bring them back.
         if (insights.resetGeneration != scanStartResetGeneration) return
-        val folderPath = sourceTreeUri?.toString() ?: sampleRoot ?: return
+        val folderPath = sourceTreeUri?.toString() ?: directRoot ?: return
         val folderName = folderLabel.ifBlank { s.folderName }
         val json = insights.recordScan(
             id = UUID.randomUUID().toString(),
@@ -1585,7 +1574,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val remembered = _rememberedFolders.value.map { it.uri }
         sourceTreeUri?.takeIf { it.toString() !in remembered }?.let { releasePersistedGrant(it) }
         sourceTreeUri = null
-        sampleRoot = null
+        directRoot = null
         folderLabel = ""
         entries = emptyList()
         entryByCachePath = emptyMap()
@@ -1649,7 +1638,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         importer.deleteMirror(local)
                     }
                 } else {
-                    // Sample data lives at a real path already.
+                    // A direct-path source is already a real path.
                     Scanner.scan(listOf(path), checks, showMatch = true).firstOrNull()
                 }
             }
@@ -1802,7 +1791,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun syncEffectiveToInsights() {
         if (!settings.value.saveScanHistory) return
-        val folderPath = sourceTreeUri?.toString() ?: sampleRoot ?: return
+        val folderPath = sourceTreeUri?.toString() ?: directRoot ?: return
         val s = _state.value
         val effective = s.findingsByPath.values.flatMap { s.effectiveConfidenceOf(it.path, it.findings) }
         val high = effective.count { it == Confidence.HIGH }
@@ -1891,7 +1880,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // The session is the device, not one folder: Refresh (which re-reads sourceTreeUri) is
         // off, and Rescan re-runs this (see deviceSession).
         sourceTreeUri = null
-        sampleRoot = null
+        directRoot = null
         folderLabel = sessionLabel
         _state.update {
             it.copy(
@@ -2408,7 +2397,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- find-result -> UI-state mapping ---
 
-    /** Fold a whole-directory [FindResult] (sample data) into UI state, name-sorted. */
+    /** Fold a whole-directory [FindResult] (a direct-path source) into UI state, name-sorted. */
     private fun FindResult.toDocState(): ScanUiState = ScanUiState(
         documents = documents.sortedByNameInsensitive { it.name },
         skippedFiles = skippedFiles.sortedByNameInsensitive { it.name },

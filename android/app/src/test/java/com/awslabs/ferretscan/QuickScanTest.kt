@@ -41,7 +41,7 @@ class QuickScanTest {
     @Test
     fun directPathSourceIsNeverDeletable() {
         // The single most important property in this feature: a source that points at
-        // the user's REAL files (Deep scan / sample data) must report itself as
+        // the user's REAL files (Deep scan) must report itself as
         // read-only, so no cleanup/delete path can ever be routed through it.
         val direct = ScanSource.DirectPath("/storage/emulated/0/Download", "Downloads")
         assertFalse("real user files are read-only to the app", direct.deletable)
