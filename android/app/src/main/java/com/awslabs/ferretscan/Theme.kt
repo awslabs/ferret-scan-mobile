@@ -44,6 +44,14 @@ data class FerretStatusColors(
     val medium: Color,
     val low: Color,
     val success: Color,
+    // Fills for shapes (the risk donut, count dots, the File Health bar, row stripes).
+    // Text has to be dark on a light page, and a dark amber drawn as a block next to red
+    // reads as brown; shapes only need 3:1 (WCAG 1.4.11), so a theme can give them
+    // brighter tones. Default: the text color.
+    val highFill: Color = high,
+    val mediumFill: Color = medium,
+    val lowFill: Color = low,
+    val successFill: Color = success,
 )
 
 private val LightStatusColors = FerretStatusColors(
@@ -67,6 +75,18 @@ val LocalFerretStatusColors = staticCompositionLocalOf { LightStatusColors }
 val BrandSuccess: Color
     @Composable get() = LocalFerretStatusColors.current.success
 
+/** [BrandSuccess] for a shape rather than text (see [FerretStatusColors.successFill]). */
+val BrandSuccessFill: Color
+    @Composable get() = LocalFerretStatusColors.current.successFill
+
+/** [Confidence.color] for a shape rather than text: brighter where the theme allows. */
+val Confidence.fillColor: Color
+    @Composable get() = when (this) {
+        Confidence.HIGH -> LocalFerretStatusColors.current.highFill
+        Confidence.MEDIUM -> LocalFerretStatusColors.current.mediumFill
+        Confidence.LOW -> LocalFerretStatusColors.current.lowFill
+    }
+
 /**
  * Traffic-light color for a confidence band, adapted to the active theme:
  * red = act now, orange = review, gray = probably noise. (Color is never the only
@@ -89,13 +109,44 @@ private val DarkBrand = darkColorScheme(
     secondary = BrandPrimaryDark,
 )
 
+/** A Material color scheme from a theme's [PaletteTones]. */
+internal fun PaletteTones.toColorScheme(): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = primary, onPrimary = onPrimary,
+        primaryContainer = primaryContainer, onPrimaryContainer = onPrimaryContainer,
+        inversePrimary = primaryContainer,
+        secondary = secondary, onSecondary = onSecondary,
+        secondaryContainer = container(0.9f), onSecondaryContainer = onSurface,
+        tertiary = tertiary, onTertiary = onPrimary,
+        tertiaryContainer = container(0.9f), onTertiaryContainer = onSurface,
+        background = background, onBackground = onSurface,
+        surface = background, onSurface = onSurface,
+        surfaceVariant = surface, onSurfaceVariant = onSurfaceVariant,
+        surfaceTint = primary,
+        surfaceDim = background, surfaceBright = surface,
+        surfaceContainerLowest = background,
+        surfaceContainerLow = container(0.35f),
+        surfaceContainer = container(0.55f),
+        surfaceContainerHigh = container(0.8f),
+        surfaceContainerHighest = surface,
+        outline = outline, outlineVariant = container(1f),
+        error = status.high, onError = onPrimary,
+        errorContainer = container(0.9f), onErrorContainer = status.high,
+    )
+}
+
 /**
- * The app theme. On Android 12+ it uses Material You dynamic color (tinted from
- * the user's wallpaper); on older devices it falls back to the Ferret Scan brand
- * palette. [mode] forces light/dark or follows the system.
+ * The app theme: [palette] (Settings → Appearance → Theme) in [mode]'s light or dark
+ * variant. Wallpaper is Material You on Android 12+ (Classic below that, which has no
+ * dynamic color); Classic is the original teal brand palette.
  */
 @Composable
-fun FerretScanTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun FerretScanTheme(
+    mode: ThemeMode,
+    palette: AppPalette = AppPalette.DEFAULT,
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -103,15 +154,18 @@ fun FerretScanTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     }
 
     val context = LocalContext.current
+    val tones = Palettes.tones(palette, dark)
     val colors: ColorScheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        tones != null -> tones.toColorScheme()
+        palette == AppPalette.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> DarkBrand
         else -> LightBrand
     }
+    val status = tones?.status ?: if (dark) DarkStatusColors else LightStatusColors
 
     CompositionLocalProvider(
-        LocalFerretStatusColors provides if (dark) DarkStatusColors else LightStatusColors,
+        LocalFerretStatusColors provides status,
     ) {
         MaterialTheme(
             colorScheme = colors,
@@ -131,3 +185,26 @@ val FerretTypography = base.copy(
     bodyMedium = base.bodyMedium.copy(lineHeight = 22.sp, lineBreak = LineBreak.Paragraph),
     titleMedium = base.titleMedium.copy(lineHeight = 26.sp),
 )
+
+/** What a theme's picker card shows: its background, accent and three status colors. */
+internal data class PaletteSwatch(
+    val background: Color, val surface: Color, val onSurface: Color, val primary: Color,
+    val high: Color, val medium: Color, val low: Color,
+)
+
+/** The swatch for [palette] as it would render in [dark] mode on this device. */
+internal fun paletteSwatch(palette: AppPalette, dark: Boolean, context: android.content.Context): PaletteSwatch {
+    Palettes.tones(palette, dark)?.let { t ->
+        return PaletteSwatch(t.background, t.surface, t.onSurface, t.primary,
+            t.status.high, t.status.medium, t.status.low)
+    }
+    val scheme = when {
+        palette == AppPalette.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> DarkBrand
+        else -> LightBrand
+    }
+    val status = if (dark) DarkStatusColors else LightStatusColors
+    return PaletteSwatch(scheme.background, scheme.surfaceVariant, scheme.onSurface, scheme.primary,
+        status.high, status.medium, status.low)
+}

@@ -391,8 +391,11 @@ final class ScanSettings: ObservableObject {
     /// Photos is not a folder and is not listed here: the iOS UI composes its row
     /// from PhotoLibraryAccess. When "remember folders" is off nothing is kept, so
     /// every folder place reads as not set up.
+    ///
+    /// `sharesAppFolder`: whether the app's own folder is a place in this build (iOS).
     func places(probe: Bool = true,
-                iCloudAvailable: Bool = PlaceAvailability.isICloudAvailable) -> [ScanPlace] {
+                iCloudAvailable: Bool = PlaceAvailability.isICloudAvailable,
+                sharesAppFolder: Bool = PlaceAvailability.sharesAppFolder) -> [ScanPlace] {
         let records = rememberLastFolder ? placeRecords : []
         var result: [ScanPlace] = []
         for kind in PlaceKind.offered where kind.isFolder {
@@ -409,9 +412,13 @@ final class ScanSettings: ObservableObject {
             // that cannot exist opens a picker somewhere else entirely.
         }
         #if os(iOS)
-        // The app's own folder needs no grant, so it has no record: always present,
-        // always covered, shown so the user knows "On My iPhone > Ferret Scan" counts.
-        result.append(ScanSettings.appFolderPlace(probe: probe))
+        // The app's own folder needs no grant, so it has no record: present and covered
+        // in every build that shares it, shown so the user knows "On My iPhone > Ferret
+        // Scan" counts. A build that does not share it (a released one) has no such
+        // folder to show, so it lists none (PlaceAvailability.sharesAppFolder).
+        if sharesAppFolder {
+            result.append(ScanSettings.appFolderPlace(probe: probe))
+        }
         #endif
         for record in records where !PlaceKind.offered.contains(record.kind) {
             result.append(PlaceStatusEngine.place(for: record, probe: probe))
@@ -419,11 +426,19 @@ final class ScanSettings: ObservableObject {
         return result
     }
 
-    /// The app's own Documents folder — "On My iPhone > Ferret Scan" in the Files app.
-    /// Readable without any grant, so the device scan always has at least this source.
+    /// The app's own Documents folder — "On My iPhone > Ferret Scan" in the Files app of
+    /// a build that shares it. Readable without any grant, so in such a build the device
+    /// scan always has at least this source.
     /// Defined on both platforms (shared tests reach it); only iOS lists and scans it.
     static var appFolderURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    /// The app's own folder as the device scan reads it: the folder in a build that
+    /// shares it with the user, and nothing in a build that does not, whose user can
+    /// neither open that folder nor put a file in it (PlaceAvailability.sharesAppFolder).
+    static func appFolderRoots(shared: Bool = PlaceAvailability.sharesAppFolder) -> [URL] {
+        shared ? [appFolderURL] : []
     }
 
     static func appFolderPlace(probe: Bool) -> ScanPlace {

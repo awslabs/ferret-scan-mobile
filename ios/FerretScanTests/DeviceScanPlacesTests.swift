@@ -68,6 +68,9 @@ final class DeviceScanPlacesTests: XCTestCase {
     /// stopped. Fresh settings hold no folder grant, so the scan is short: the test
     /// host's own Documents folder on iOS, nothing on the Mac.
     func testAFinishedScanKeepsWhatTheDetailsScreenSaysAboutIt() async throws {
+        // A build that shares the app's own folder, whatever build hosts this suite.
+        PlaceAvailability.appFolderOverrideForTesting = true
+        defer { PlaceAvailability.appFolderOverrideForTesting = nil }
         let settings = ScanSettings(
             defaults: UserDefaults(suiteName: "device-scan-places-\(UUID().uuidString)")!)
         settings.saveScanHistory = false
@@ -92,5 +95,28 @@ final class DeviceScanPlacesTests: XCTestCase {
         #else
         XCTAssertEqual(coordinator.scannedPlaces, [], "no folder is read without a grant")
         #endif
+    }
+
+    /// A released build does not share the app's own folder with the user, who can put
+    /// nothing in it, and the list has no row for it. The device scan read it all the
+    /// same and named it among the places it had scanned. With no grant it now reads no
+    /// folder.
+    func testADeviceScanReadsNoFolderOfItsOwnInABuildThatDoesNotShareOne() async throws {
+        PlaceAvailability.appFolderOverrideForTesting = false
+        defer { PlaceAvailability.appFolderOverrideForTesting = nil }
+        let settings = ScanSettings(
+            defaults: UserDefaults(suiteName: "device-scan-places-\(UUID().uuidString)")!)
+        settings.saveScanHistory = false
+        let history = FileManager.default.temporaryDirectory
+            .appendingPathComponent("device-scan-places-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+        let coordinator = DeviceScanCoordinator()
+
+        await coordinator.runDeviceScan(vm: ScanViewModel(), photos: PhotoOCRScanner(),
+                                        settings: settings,
+                                        insightsStore: InsightsStore(directory: history))
+
+        XCTAssertEqual(coordinator.phase, .finished)
+        XCTAssertEqual(coordinator.scannedPlaces, [], "no folder is read without a grant")
     }
 }

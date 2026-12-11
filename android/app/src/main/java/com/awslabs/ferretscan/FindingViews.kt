@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -109,6 +110,9 @@ fun FileFindingsScreen(
     verifyingAi: Boolean = false,
     onVerifyAi: (Set<String>) -> Unit = {},
     onUndoAiVerdict: (String) -> Unit = {},
+    // Where the file is, and what can be drawn of it (FindingPreview). The picture is
+    // drawn only while this screen's values are revealed. Null draws nothing.
+    source: RowSource? = null,
 ) {
     var reveal by remember { mutableStateOf(false) }
     val hasRawValues = file.findings.any { it.matchText.isNotEmpty() }
@@ -182,7 +186,8 @@ fun FileFindingsScreen(
                 // Header items before the findings block (reveal banner is absent at
                 // arrival since reveal starts false): error notice, incomplete notice,
                 // then the count header.
-                val headerOffset = (if (file.error.isNotEmpty()) 1 else 0) +
+                val headerOffset = (if (source != null) 1 else 0) +
+                    (if (file.error.isNotEmpty()) 1 else 0) +
                     (if (file.incomplete) 1 else 0) + 1
                 listState.animateScrollToItem((headerOffset + focusIndex).coerceAtLeast(0))
             }
@@ -232,6 +237,11 @@ fun FileFindingsScreen(
                         onVerify = { onVerifyAi(revealedIds) },
                     )
                 }
+            }
+            // Where the file is, then the file itself while revealed: what a user needs to
+            // find it again and to see what the masked values are part of.
+            if (source != null) {
+                item(key = "source") { RowSourceHeader(source, revealed = reveal && hasRawValues) }
             }
             if (file.error.isNotEmpty()) {
                 item { Notice(file.error, Icons.Default.Warning, Confidence.MEDIUM.color) }
@@ -418,6 +428,8 @@ fun FindingRow(
         targetValue = if (expanded) 180f else 0f, label = "findingChevron",
     )
 
+    val stripeColor = finding.confidence.color
+    val stripeFill = finding.confidence.fillColor
     Column(
         Modifier
             .fillMaxWidth()
@@ -430,11 +442,21 @@ fun FindingRow(
             // Smoothly grow/shrink as the detail block appears (iOS animates the
             // DisclosureGroup) instead of popping.
             .animateContentSize()
+            // A stripe in the band's color down the leading edge, so a long list can be
+            // scanned for red by eye. Decorative: the badge carries the band in words.
+            .drawBehind {
+                drawRect(stripeFill, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+            }
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(iconFor(finding.type), contentDescription = null, tint = finding.confidence.color,
-                modifier = Modifier.size(24.dp))
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(stripeColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(iconFor(finding.type), contentDescription = null, tint = stripeColor,
+                    modifier = Modifier.size(20.dp))
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(finding.typeTitle, style = MaterialTheme.typography.bodyLarge)

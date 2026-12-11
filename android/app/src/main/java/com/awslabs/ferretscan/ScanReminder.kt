@@ -4,6 +4,7 @@
 package com.awslabs.ferretscan
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -103,6 +104,9 @@ object ScanReminder {
      * user has since revoked notification permission — WorkManager may still run the
      * job even after a revoke.
      */
+    // MissingPermission: the check is canPostNotifications() on the first line, which lint
+    // cannot see through, and a revoke racing the post is caught by runCatching below.
+    @SuppressLint("MissingPermission")
     fun postNotification(context: Context) {
         if (!canPostNotifications(context)) return
         ensureChannel(context)

@@ -73,6 +73,8 @@ fun SettingsScreen(
     onAddFolder: () -> Unit = {},
     onForgetFolder: (RememberedFolder) -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
+    palette: AppPalette = AppPalette.DEFAULT,
+    onPaletteChange: (AppPalette) -> Unit = {},
     onChange: (ScanSettings) -> Unit,
     onShare: () -> Unit,
     onBack: () -> Unit,
@@ -107,6 +109,7 @@ fun SettingsScreen(
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            item { PalettePicker(palette, themeMode, onPaletteChange) }
 
             item { SectionHeader("Scan options") }
             item {

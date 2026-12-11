@@ -36,6 +36,40 @@ val engineVersion: String = run {
 // BELOW the prefix). Displaying it raw would put an unreleased version number on the
 // About screen. So a pseudo-version becomes "<base release>+<short sha>"
 // (v2.3.0+aed0678 — "after v2.3.0, at this commit") and a real tag is shown verbatim.
+// The build number (versionCode): one more for every pull request merged into main,
+// counted from git so no PR ever edits it. `versionName` stays put until a release
+// changes it by hand; the build number is what moves.
+//
+// The count is main's first-parent history: each merge adds one commit to it, and so
+// does a commit pushed straight to main (a changelog promotion), which only ever moves
+// the number up, as Google Play requires. A PR's own CI build runs on the PR's merge
+// commit, so it shows the number it will get if it merges next.
+//
+// It needs the whole history. A shallow clone would count a handful of commits and
+// silently go BACKWARDS, so a shallow clone, a tarball with no .git, or a machine with
+// no git falls back to FALLBACK_VERSION_CODE with a warning, rather than a wrong
+// number. The release and test-build CI jobs fetch full history for that reason. An
+// explicit `-PversionCode=N` wins over both.
+val fallbackVersionCode = 2
+val appVersionCode: Int = run {
+    providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.let { return@run it }
+    val repo = rootProject.projectDir.parentFile
+    fun git(vararg args: String): String? = runCatching {
+        providers.exec {
+            workingDir = repo
+            commandLine("git", *args)
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    }.getOrNull()
+    val counted = if (git("rev-parse", "--is-shallow-repository") == "false") {
+        git("rev-list", "--count", "--first-parent", "HEAD")?.toIntOrNull()
+    } else null
+    counted ?: fallbackVersionCode.also {
+        logger.warn("versionCode: no full git history here (shallow clone or no .git); " +
+            "using $it. Fetch full history, or pass -PversionCode=N.")
+    }
+}
+
 val engineSha: String = Regex("""[0-9a-f]{12}$""").find(engineVersion)?.value ?: engineVersion
 val engineShaShort: String = run {
     val isPseudo = engineSha != engineVersion && engineSha.length >= 7
@@ -126,7 +160,8 @@ android {
         targetSdk = 36
         // Android versioning is independent of iOS (the two apps are developed
         // separately; feature parity is a goal, not a shared version line).
-        versionCode = 2
+        // versionCode counts merged PRs (see appVersionCode); never edit it by hand.
+        versionCode = appVersionCode
         versionName = "0.2.0"
         // Engine provenance for the About screen: the pinned engine commit this
         // binary was built against (short + full SHA from engine.lock).

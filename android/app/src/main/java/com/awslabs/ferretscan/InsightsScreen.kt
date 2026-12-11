@@ -601,6 +601,9 @@ fun ScanRecordDetailScreen(
     val byFile = remember(record) {
         record.findings.map { it.signature }.groupBy { it.filePath }.toSortedMap()
     }
+    // A photo's path is its content identity, `photo:<hash>`; drawing it as the name put
+    // the hash on screen. Numbered "Photo N" instead, as iOS does.
+    val names = remember(byFile) { FindingSource.insightsNames(byFile.keys) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -649,9 +652,10 @@ fun ScanRecordDetailScreen(
             }
             byFile.forEach { (path, sigs) ->
                 item(key = "loc:$path") {
-                    // displaySafeFileName, not a bare substringAfterLast: this name
-                    // comes from a path, so it never passed through Bridge's decode.
-                    FileLocationGroup(path.displaySafeFileName, sigs)
+                    // displaySafeFileName (inside insightsNames), not a bare
+                    // substringAfterLast: this name comes from a path, so it never
+                    // passed through Bridge's decode.
+                    FileLocationGroup(names[path] ?: path.displaySafeFileName, sigs)
                 }
             }
         }
