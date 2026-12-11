@@ -164,7 +164,7 @@ object DeepScanAccess {
  * an explicit type (rather than an implicit "is sourceTreeUri null?" check) keeps
  * one safety-critical property obvious and enforceable: only a [Mirror] source ever
  * copies bytes into — and deletes them from — the scratch cache. A [DirectPath]
- * source (Deep scan, sample data) reads the user's real files IN PLACE and must
+ * source (Deep scan) reads the user's real files IN PLACE and must
  * NEVER be routed through the mirror's delete path, or we could delete a real user
  * file. [None] is the initial/reset state.
  */
@@ -176,8 +176,8 @@ sealed interface ScanSource {
     data class Mirror(val treeUri: Uri, val label: String) : ScanSource
 
     /**
-     * A real filesystem directory the process can already read (Deep-scan target or
-     * debug sample data). Walked in place by the engine; NO byte is ever copied or
+     * A real filesystem directory the process can already read (a Deep-scan
+     * target). Walked in place by the engine; NO byte is ever copied or
      * deleted. [deletable] is always false for a real user location — it exists to
      * make "this is a read-only source" impossible to miss at the call sites that
      * decide whether cleanup runs.

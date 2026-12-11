@@ -234,7 +234,6 @@ fun HomeLandingScreen(
     onOpenSettings: () -> Unit,
     onOpenScanDetail: (ScanRecord) -> Unit,
     onOpenInsights: () -> Unit,
-    onLoadSample: (() -> Unit)? = null,   // debug-only sample data; null in release
 ) {
     val hasHistory = HomeLandingData.hasHistory(records)
     val activeBands = remember(records, sensitivity) {
@@ -360,16 +359,6 @@ fun HomeLandingScreen(
                 deepScanActive = deepScanActive,
                 onScanPhotos = onScanPhotos,
             )
-
-            // Debug-only: seed a demo folder so the scanner can be exercised without
-            // picking files. Never present in a release build (onLoadSample is null).
-            if (onLoadSample != null) {
-                TextButton(onClick = onLoadSample, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    Icon(Icons.Default.Science, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Load sample data")
-                }
-            }
         }
     }
 }

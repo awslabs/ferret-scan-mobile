@@ -82,13 +82,11 @@ class MainActivity : ComponentActivity() {
         // Purge any scratch copies left by a prior process that was killed before
         // it could clean up (crash / low-memory kill), so no scanned plaintext is
         // present at launch before the user starts a new scan. Must match where
-        // SafImporter writes (noBackupFilesDir). SampleDocs is the debug
-        // sample-data dir (compiled out of release at its write site).
+        // SafImporter writes (noBackupFilesDir).
         runCatching { File(noBackupFilesDir, "scan-import").deleteRecursively() }
         // Same for any photo-OCR scratch dir orphaned by a mid-scan kill (its own
         // finally normally deletes it) — no scanned plaintext text present at launch.
         PhotoScanner.reapScratch(this)
-        if (BuildConfig.DEBUG) runCatching { File(cacheDir, "SampleDocs").deleteRecursively() }
         // Anonymous usage telemetry (SPEC §2.14) — dormant unless this build injected
         // an App ID, in which case configure() is the ONLY thing that starts the SDK
         // (the AAR's auto-start provider is removed in the manifest). Must run before
@@ -537,9 +535,6 @@ fun FerretScanApp(
                     // destination the Insights history uses).
                     onOpenScanDetail = { push(Routes.insightsDetail(it.id)) },
                     onOpenInsights = { navigateTopLevel(Routes.INSIGHTS) },
-                    onLoadSample = if (BuildConfig.DEBUG) {
-                        { vm.selectSampleFolder(SampleData.write(ctx), "Sample data"); openFiles() }
-                    } else null,
                 )
             }
 
@@ -548,9 +543,6 @@ fun FerretScanApp(
                     state = state,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onChooseFolder = { treePicker.launch(null) },
-                    onLoadSample = if (BuildConfig.DEBUG) {
-                        { vm.selectSampleFolder(SampleData.write(ctx), "Sample data") }
-                    } else null,
                     coverage = coverage,
                     onScan = { vm.scanContents() },
                     onCancel = { vm.cancelScan() },
@@ -988,7 +980,6 @@ private fun HomeScreen(
     coverage: CoverageInfo,
     onOpenDrawer: () -> Unit,
     onChooseFolder: () -> Unit,
-    onLoadSample: (() -> Unit)?,
     onScan: () -> Unit,
     onCancel: () -> Unit,
     onRefresh: () -> Unit,
@@ -1041,10 +1032,7 @@ private fun HomeScreen(
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when {
-                !state.hasFolder -> EmptyState(
-                    onChoose = onChooseFolder,
-                    onLoadSample = onLoadSample,
-                )
+                !state.hasFolder -> EmptyState(onChoose = onChooseFolder)
                 else -> DocumentList(
                     state = state,
                     group = docGroup,
@@ -1354,8 +1342,8 @@ private fun DocumentList(
                     NoMatches(search)
                 } else {
                     // Pull-to-refresh re-enumerates the folder (and re-scans if
-                    // results are already shown). Only for SAF folders — sample data
-                    // has no source to re-read (canRefresh=false → plain list).
+                    // results are already shown). Only for SAF folders — a direct
+                    // path has no tree to re-read (canRefresh=false → plain list).
                     val listContent: @Composable () -> Unit = {
                         LazyColumn(Modifier.fillMaxSize()) {
                             sections.forEach { section ->
@@ -1921,7 +1909,7 @@ private fun ResultsSummaryBar(
 // MARK: - Empty states
 
 @Composable
-private fun EmptyState(onChoose: () -> Unit, onLoadSample: (() -> Unit)? = null) {
+private fun EmptyState(onChoose: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -1956,16 +1944,6 @@ private fun EmptyState(onChoose: () -> Unit, onLoadSample: (() -> Unit)? = null)
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        // Debug builds only: seed a demo folder so the scanner can be exercised
-        // without picking files. Never present in a release build.
-        if (onLoadSample != null) {
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onLoadSample) {
-                Icon(Icons.Default.Science, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Load sample data")
-            }
         }
     }
 }
