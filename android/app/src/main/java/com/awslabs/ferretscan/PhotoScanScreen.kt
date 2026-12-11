@@ -62,7 +62,7 @@ fun PhotoScanScreen(
     aiSecondOpinionEnabled: Boolean,
     // Record a completed photo scan (findings keyed by photo:<hash> identity) into
     // Insights, so it appears in history/Home exactly like a folder scan.
-    onScanRecorded: (findingsByPath: Map<String, FileFindings>, scanned: Int) -> Unit,
+    onScanRecorded: (findingsByPath: Map<String, FileFindings>, scanned: Int, refs: Map<String, PhotoRef>) -> Unit,
     /** Called when a photo scan BEGINS, so a history reset during it can be honoured. */
     onScanStarted: () -> Unit = {},
     onBack: () -> Unit,
@@ -143,6 +143,7 @@ fun PhotoScanScreen(
                 onScanRecorded(
                     outcome.results.associate { it.findings.path to it.findings },
                     outcome.scanned,
+                    PhotoScanner.refsOf(outcome.results),
                 )
             } catch (cancelled: CancellationException) {
                 // Keep every photo already scanned — the user asked to stop, not to throw

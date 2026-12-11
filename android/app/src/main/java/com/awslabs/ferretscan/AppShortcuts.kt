@@ -30,6 +30,25 @@ object AppShortcuts {
     const val ROUTE_DASHBOARD = Routes.DASHBOARD
     const val ROUTE_INSIGHTS = Routes.INSIGHTS
 
+    // The home-screen widget's targets: the latest scan's detail, optionally narrowed to
+    // one band. Tokens, not record ids: the widget never carries anything about a scan,
+    // and MainActivity resolves "latest" from history when it arrives.
+    const val ROUTE_LATEST_SCAN = "latest_scan"
+    const val ROUTE_LATEST_HIGH = "latest_scan:HIGH"
+    const val ROUTE_LATEST_MEDIUM = "latest_scan:MEDIUM"
+
+    /** The band a latest-scan token asks for, or null for the whole scan. */
+    fun bandOf(route: String): Confidence? =
+        route.substringAfter("latest_scan:", "").takeIf { it.isNotEmpty() }
+            ?.let { runCatching { Confidence.valueOf(it) }.getOrNull() }
+
+    /** An Intent that opens the app at [route] (an allowlisted token). */
+    fun routeIntent(context: Context, route: String): Intent =
+        Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_ROUTE, route)
+
     private const val ID_SCAN = "shortcut_scan"
     private const val ID_DASHBOARD = "shortcut_dashboard"
     private const val ID_INSIGHTS = "shortcut_insights"
@@ -83,7 +102,10 @@ object AppShortcuts {
     }
 
     /** The only route tokens a launch intent is allowed to carry. */
-    private val KNOWN_ROUTES = setOf(ROUTE_SCAN, ROUTE_DASHBOARD, ROUTE_INSIGHTS)
+    private val KNOWN_ROUTES = setOf(
+        ROUTE_SCAN, ROUTE_DASHBOARD, ROUTE_INSIGHTS,
+        ROUTE_LATEST_SCAN, ROUTE_LATEST_HIGH, ROUTE_LATEST_MEDIUM,
+    )
 
     /**
      * Allowlist an untrusted route token: return it only if it is one we publish,

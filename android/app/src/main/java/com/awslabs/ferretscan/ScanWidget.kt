@@ -98,8 +98,11 @@ private fun WidgetContent(data: WidgetSnapshot) {
     // Tapping anywhere opens the app; its start destination IS the Home landing.
     // Explicit Intent (FLAG_ACTIVITY_NEW_TASK for launching from the widget host).
     val ctx = LocalContext.current
+    // Opens the latest scan's detail rather than Home: the widget shows that scan, so a tap
+    // should land on it. A route token only (AppShortcuts allowlist), never a record id.
     val openApp = actionStartActivity(
-        android.content.Intent(ctx, MainActivity::class.java)
+        if (data.hasScanned) AppShortcuts.routeIntent(ctx, AppShortcuts.ROUTE_LATEST_SCAN)
+        else android.content.Intent(ctx, MainActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     )
 
@@ -190,8 +193,9 @@ private fun LargeContent(data: WidgetSnapshot, level: ThreatLevel, accent: Color
     }
     Spacer(GlanceModifier.height(10.dp))
     Row(modifier = GlanceModifier.fillMaxWidth()) {
-        MiniStat(data.high, "High", Confidence.HIGH.widgetColor())
-        MiniStat(data.medium, "Medium", Confidence.MEDIUM.widgetColor())
+        // Each count opens the latest scan narrowed to that band.
+        MiniStat(data.high, "High", Confidence.HIGH.widgetColor(), AppShortcuts.ROUTE_LATEST_HIGH)
+        MiniStat(data.medium, "Medium", Confidence.MEDIUM.widgetColor(), AppShortcuts.ROUTE_LATEST_MEDIUM)
         MiniStat(data.locationCount, "Locations", WidgetPalette.locations)
     }
     Spacer(GlanceModifier.height(8.dp))
@@ -231,9 +235,13 @@ private fun ThreatBadge(level: ThreatLevel, accent: Color, diameter: androidx.co
 }
 
 @Composable
-private fun RowScope.MiniStat(value: Int, label: String, color: Color) {
+private fun RowScope.MiniStat(value: Int, label: String, color: Color, route: String? = null) {
+    val ctx = LocalContext.current
     Column(
-        modifier = GlanceModifier.defaultWeight(),
+        modifier = GlanceModifier.defaultWeight().let {
+            if (route != null && value > 0) it.clickable(actionStartActivity(AppShortcuts.routeIntent(ctx, route)))
+            else it
+        },
         horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
     ) {
         Text("$value", style = TextStyle(
