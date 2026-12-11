@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -418,6 +419,8 @@ fun FindingRow(
         targetValue = if (expanded) 180f else 0f, label = "findingChevron",
     )
 
+    val stripeColor = finding.confidence.color
+    val stripeFill = finding.confidence.fillColor
     Column(
         Modifier
             .fillMaxWidth()
@@ -430,11 +433,21 @@ fun FindingRow(
             // Smoothly grow/shrink as the detail block appears (iOS animates the
             // DisclosureGroup) instead of popping.
             .animateContentSize()
+            // A stripe in the band's color down the leading edge, so a long list can be
+            // scanned for red by eye. Decorative: the badge carries the band in words.
+            .drawBehind {
+                drawRect(stripeFill, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+            }
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(iconFor(finding.type), contentDescription = null, tint = finding.confidence.color,
-                modifier = Modifier.size(24.dp))
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(stripeColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(iconFor(finding.type), contentDescription = null, tint = stripeColor,
+                    modifier = Modifier.size(20.dp))
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(finding.typeTitle, style = MaterialTheme.typography.bodyLarge)

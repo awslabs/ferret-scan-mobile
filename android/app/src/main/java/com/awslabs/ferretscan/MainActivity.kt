@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.AnimatedContent
@@ -113,7 +114,8 @@ class MainActivity : ComponentActivity() {
             // writes on viewModelScope rather than the composition scope.
             val vm: ScanViewModel = viewModel()
             val themeMode by vm.themeMode.collectAsStateWithLifecycle()
-            FerretScanTheme(mode = themeMode) {
+            val palette by vm.palette.collectAsStateWithLifecycle()
+            FerretScanTheme(mode = themeMode, palette = palette) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     FerretScanApp(
                         vm = vm,
@@ -689,6 +691,8 @@ fun FerretScanApp(
                         }
                     },
                     onThemeModeChange = vm::setThemeMode,
+                    palette = vm.palette.collectAsStateWithLifecycle().value,
+                    onPaletteChange = vm::setPalette,
                     onChange = { next -> vm.updateSettings { next } },
                     onShare = { shareApp(ctx) },
                     onBack = { leave() },
@@ -1680,14 +1684,26 @@ private fun DocumentRow(
             }
         },
         leadingContent = {
-            Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            // The file's kind (photo, sheet, code…) on a circle tinted by its worst band, so
+            // the list reads at a glance: what it is, and how bad.
+            val worst = findings?.takeIf { it.findingCount > 0 }?.topConfidence
+            val tint = worst?.color ?: MaterialTheme.colorScheme.primary
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (doc.ext == "photo") Icons.Default.Image else FileCategory.from(doc.ext).icon,
+                    contentDescription = null, tint = tint, modifier = Modifier.size(22.dp),
+                )
+            }
         },
         trailingContent = {
             if (findings != null && findings.findingCount > 0) {
                 CountBadge(findings.findingCount, findings.topConfidence)
             }
         },
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.clickable(onClick = onClick).heightIn(min = 64.dp),
     )
 }
 

@@ -116,6 +116,7 @@ private val Context.dataStore by preferencesDataStore(
 class SettingsStore(private val context: Context) {
 
     private val themeKey = stringPreferencesKey("theme_mode")
+    private val paletteKey = stringPreferencesKey("theme_palette")
     private val recursiveKey = booleanPreferencesKey("scan_recursive")
     private val includeHiddenKey = booleanPreferencesKey("scan_include_hidden")
     private val rememberFolderKey = booleanPreferencesKey("scan_remember_last_folder")
@@ -139,6 +140,9 @@ class SettingsStore(private val context: Context) {
         runCatching { ThemeMode.valueOf(prefs[themeKey] ?: ThemeMode.SYSTEM.name) }
             .getOrDefault(ThemeMode.SYSTEM)
     }
+
+    /** The persisted color theme, defaulting to [AppPalette.DEFAULT]. */
+    val palette: Flow<AppPalette> = context.dataStore.data.map { AppPalette.from(it[paletteKey]) }
 
     /** The persisted scan settings, defaulting to [ScanSettings]. */
     val scanSettings: Flow<ScanSettings> = context.dataStore.data.map { it.toScanSettings() }
@@ -168,6 +172,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[themeKey] = mode.name }
+    }
+
+    suspend fun setPalette(palette: AppPalette) {
+        context.dataStore.edit { it[paletteKey] = palette.name }
     }
 
     suspend fun setScanSettings(settings: ScanSettings) {
