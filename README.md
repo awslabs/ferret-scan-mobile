@@ -59,9 +59,9 @@ is a full page with a native Compose trend chart:
 
 ## What it detects
 
-20 validators as of engine v2.8.0, all running on-device via the Go engine. The app
+20 validators as of engine v2.9.0, all running on-device via the Go engine. The app
 reads the list from the linked engine at run time (`Scanner.availableChecks()`), so
-Settings always shows what the build actually ships; this table is the v2.8.0 list:
+Settings always shows what the build actually ships; this table is the v2.9.0 list:
 
 | Validator | What it finds |
 |---|---|
@@ -99,7 +99,9 @@ one its CLI uses:
 - Office documents: modern OOXML (`.docx` `.xlsx` `.pptx`, including the macro-enabled
   `.docm` `.xlsm` `.pptm`), OpenDocument (`.odt` `.ods` `.odp` and their templates) and
   **legacy OLE (`.doc` `.xls` `.ppt`)**; document properties are scanned in addition to
-  body text, and files embedded in a document are scanned too;
+  body text, and files embedded in a document are scanned too: the pictures in Word,
+  PowerPoint and Excel files, and, since engine v2.9.0, the pictures in OpenDocument files
+  and the JPEG pictures a PDF stores. A picture in an RTF file is not read;
 - image metadata (`.jpg` `.png` `.gif` `.bmp` `.webp` `.tiff`, and since engine v2.8.0
   `.heic` `.heif` `.avif`), audio metadata (`.mp3` `.wav` `.m4a` `.flac`) and video
   metadata (`.mp4` `.m4v` `.mov` `.3gp`).

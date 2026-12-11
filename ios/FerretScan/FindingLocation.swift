@@ -13,7 +13,8 @@ import Foundation
 ///     and video tags), which the engine's METADATA check reports. "Line 1" beside a
 ///     photo's GPS position is the first line of the details read out of the photo;
 ///   • a value in a file stored inside the scanned one: a picture placed in a Word,
-///     PowerPoint or Excel file, a document attached to another. The engine reads
+///     PowerPoint or Excel file (and, from engine v2.9.0, in an OpenDocument file, or the
+///     JPEG a PDF stores), a document attached to another. The engine reads
 ///     those too and reports what it finds as findings of the outer file. A Word file
 ///     holding one geotagged picture listed "GPS Location, Line 1" beside its own rows,
 ///     and nothing said the position came from the picture (measured on a test file:
@@ -27,7 +28,8 @@ import Foundation
 ///   • The engine names the embedded file for the findings of its METADATA check only.
 ///     A person's name that the name check finds in a picture's Artist field arrives
 ///     with a line number and no embedded file, so it still reads "Line N" (engine
-///     v2.7.0 and v2.8.0). The same holds for such a finding in the file's own details.
+///     v2.7.0, v2.8.0 and v2.9.0). The same holds for such a finding in the file's own
+///     details.
 ///   • The name is the one the file has INSIDE the document ("image1.jpg"), which a
 ///     person never sees in Word. It says the value is in a picture. With several
 ///     pictures it does not say which one.
