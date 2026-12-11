@@ -53,6 +53,17 @@ class PhotoScanner(private val context: Context) {
         // transient scratch) so Reveal can re-scan the exact same text — re-running
         // OCR would drift and break finding-id matching.
         val ocrText: String,
+        // Where the picture can be read again, so its findings screen can show it once
+        // the user reveals. A HANDLE, not the image: the decoded picture exists only
+        // while it is on screen (FindingPreview), so holding this costs no photo content.
+        // Null when the photo did not come from a content URI (tests, synthetic rows).
+        val uri: Uri? = null,
+        // Its album in words ("Internal storage › DCIM › Camera"), when the media store
+        // says. Live-session only: never written into an Insights record.
+        val place: String? = null,
+        // The photo's own file name ("IMG_2041.jpg"), sanitized, when the provider says.
+        // Live-session only, like [place].
+        val fileName: String? = null,
     )
 
     /**
@@ -167,7 +178,8 @@ class PhotoScanner(private val context: Context) {
         uris.forEachIndexed { idx, uri ->
             // Before the work, not after: stopping must not pay for one more photo's OCR.
             currentCoroutineContext().ensureActive()
-            val label = "Photo ${idx + 1}"
+            val info = photoInfo(uri)
+            val label = FindingSource.photoLabel(idx, info.takenAtMillis)
             // NOT runCatching. It catches Throwable, which includes CancellationException —
             // so a stop landing inside the OCR was swallowed and the photo was then counted
             // as one we had read and found empty, attributing a coverage hole to a read
@@ -202,7 +214,7 @@ class PhotoScanner(private val context: Context) {
                             // A per-RESULT unique id (scan generation + position), so a stale
                             // in-flight reveal from a previous scan can never match a row in a
                             // fresh scan (index-only ids repeat across scans and would collide).
-                            produced = PhotoResult("g$gen-$idx", label, ff, outcome.text)
+                            produced = PhotoResult("g$gen-$idx", label, ff, outcome.text, uri, info.place, info.fileName)
                             results += produced
                         }
                         else -> {
@@ -243,6 +255,40 @@ class PhotoScanner(private val context: Context) {
         if (photo.ocrText.isBlank()) return@withContext null
         scanExtractedText(photo.ocrText, photo.findings.path, photo.label, checks, showMatch = true)
             ?.findings
+    }
+
+    /** When a photo was taken and which album holds it, as far as the media store says. */
+    private data class PhotoInfo(val takenAtMillis: Long?, val place: String?, val fileName: String? = null)
+
+    /**
+     * Read [uri]'s date and album. Best-effort and never fatal: a provider that answers
+     * none of these columns (the photo picker answers no RELATIVE_PATH) gives a photo
+     * labelled by number alone, which is what every photo was before.
+     *
+     * DATE_TAKEN (milliseconds) first, DATE_MODIFIED (seconds) second: a screenshot or a
+     * downloaded image has no DATE_TAKEN, and its file date is still a date the user can
+     * match against their gallery.
+     */
+    private fun photoInfo(uri: Uri): PhotoInfo {
+        if (uri.scheme != "content") return PhotoInfo(null, null)
+        return runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) return@use null
+                fun long(col: String): Long? = c.getColumnIndex(col).takeIf { it >= 0 }
+                    ?.takeUnless { c.isNull(it) }?.let { c.getLong(it) }?.takeIf { it > 0 }
+                fun string(col: String): String? = c.getColumnIndex(col).takeIf { it >= 0 }
+                    ?.takeUnless { c.isNull(it) }?.let { c.getString(it) }
+                val taken = long(android.provider.MediaStore.MediaColumns.DATE_TAKEN)
+                    ?: long(android.provider.MediaStore.MediaColumns.DATE_MODIFIED)?.times(1000)
+                PhotoInfo(
+                    taken,
+                    FindingSource.photoBreadcrumb(string(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)),
+                    // DISPLAY_NAME is answered by the media store AND the photo picker, so
+                    // a picked photo, which has no album, still has a name.
+                    FindingSource.photoFileName(string(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)),
+                )
+            }
+        }.getOrNull() ?: PhotoInfo(null, null)
     }
 
     /** Drop the session OCR cache (call when leaving the screen / on background). */

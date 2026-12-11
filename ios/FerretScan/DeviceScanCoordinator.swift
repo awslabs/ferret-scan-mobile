@@ -326,11 +326,15 @@ final class DeviceScanCoordinator: ObservableObject {
         // (developer.apple.com/documentation/uikit/providing-access-to-directories).
         // `resolveBookmarks()` first: it refreshes stale bookmarks, which the probe then
         // reads.
-        // The app's own folder first: covered without any grant, so a device scan always
-        // has at least one folder source. `resolveBookmarks()` stays user-grants-only
-        // (the quick action and macOS restore mean "folders the user allowed").
+        // The app's own folder first, in a build that shares it with the user: covered
+        // without any grant, so a device scan there always has at least one folder
+        // source. A build that does not share it (a released one) reads only what the
+        // user allowed: that folder is no place there, and its user can put nothing in
+        // it (PlaceAvailability.sharesAppFolder). `resolveBookmarks()` stays
+        // user-grants-only (the quick action and macOS restore mean "folders the user
+        // allowed").
         #if os(iOS)
-        let roots = [ScanSettings.appFolderURL] + settings.resolveBookmarks()
+        let roots = ScanSettings.appFolderRoots() + settings.resolveBookmarks()
         #else
         let roots = settings.resolveBookmarks()
         #endif

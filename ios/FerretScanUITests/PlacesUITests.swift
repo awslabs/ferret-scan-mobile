@@ -67,6 +67,9 @@ final class PlacesUITests: XCTestCase {
         XCTAssertEqual(app.buttons["PlaceAction-iCloudDrive"].label, "Allow")
     }
 
+    /// The Debug build this suite runs shares the app's own folder with the user
+    /// (`UIFileSharingEnabled`, ios/project.yml), so the folder is a place here. No hook:
+    /// this is the build's own answer, read from its Info.plist.
     func testSettingsListsThePlacesIncludingTheAppsOwnFolder() {
         // Home no longer carries the "Scanning N places" card; Settings owns the list.
         let app = Self.makeAppUnderTest()
@@ -92,5 +95,30 @@ final class PlacesUITests: XCTestCase {
                       "Settings should list the auto-covered app folder")
         XCTAssertFalse(app.staticTexts["iCloud Drive"].exists,
                        "iCloud Drive listed in Settings on a device with no iCloud account")
+    }
+
+    /// A released build does not share that folder: it is not in the Files app and its
+    /// user can put no file in it, so the list has no row for it. `-appFolderShared 0`
+    /// gives this Debug build the released build's answer.
+    func testSettingsHasNoRowForTheAppsOwnFolderInABuildThatDoesNotShareIt() {
+        let app = Self.makeAppUnderTest()
+        app.launchArguments = ["-icloudAvailable", "0", "-appFolderShared", "0"]
+        app.launch()
+
+        XCTAssertTrue(app.tabBars.buttons["Home"].waitForHittable(timeout: 20), "no tab bar")
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["PlacesCardTitle"].waitForExistence(timeout: 10),
+                      "Settings has no places section")
+
+        // The row would sit between the last offered place and "Another folder…". A Form
+        // renders rows lazily, so scroll until both of those exist, then look between.
+        let last = app.buttons["PlaceAction-downloads"]
+        let another = app.buttons["AddFolder"]
+        for _ in 0..<4 where !(last.exists && another.exists) { app.swipeUp() }
+        XCTAssertTrue(last.exists, "nothing is allowed, so nothing holds Downloads: it keeps its row")
+        XCTAssertEqual(last.label, "Allow")
+        XCTAssertTrue(another.exists, "no way to choose another folder")
+        XCTAssertFalse(app.staticTexts["Ferret Scan's folder"].exists,
+                       "a folder this build does not share is not a place")
     }
 }

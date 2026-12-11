@@ -131,6 +131,12 @@ enum LaunchOptions {
     /// machine's real iCloud state. Read by PlaceAvailability; nil runs the real check.
     static var icloudAvailable: Bool? { value(after: "-icloudAvailable").map { $0 == "1" } }
 
+    /// -appFolderShared <0|1> pins what `PlaceAvailability.sharesAppFolder` reports, so a
+    /// UI test can see the places list of a released build (0: the app's own folder is no
+    /// place) in the Debug build the suites run, which shares that folder. Read by
+    /// PlaceAvailability; nil reads the build's own Info.plist.
+    static var appFolderShared: Bool? { value(after: "-appFolderShared").map { $0 == "1" } }
+
     /// This launch must NOT open on the first-launch places screen.
     ///
     /// Every UI suite launches through `makeAppUnderTest()`, which sets FERRET_UI_TESTING,

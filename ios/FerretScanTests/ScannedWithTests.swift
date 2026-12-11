@@ -343,6 +343,10 @@ final class ScannedWithTests: XCTestCase {
         let settings = freshSettings()
         settings.saveScanHistory = false
         #if os(iOS)
+        // That folder is read only in a build that shares it with the user, so the test
+        // says which build it is, whatever build hosts the suite.
+        PlaceAvailability.appFolderOverrideForTesting = true
+        defer { PlaceAvailability.appFolderOverrideForTesting = nil }
         let sample = ScanSettings.appFolderURL
             .appendingPathComponent("scanned-with-\(UUID().uuidString).txt")
         try FileManager.default.createDirectory(at: ScanSettings.appFolderURL,
