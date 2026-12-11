@@ -16,6 +16,74 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.7.0] - 2026-12-11
+
+### Changed
+
+- **Ferret Scan engine v2.8.0.** The app and the pre-commit gate move from v2.7.0 to
+  v2.8.0, with both `EngineVersion.swift` files updated. `THIRD-PARTY` does not change,
+  because the engine's dependencies did not. The engine adds 18 Asia-Pacific `NATIONAL_ID`
+  types (Australia TFN/ABN/ACN, New Zealand IRD, India Aadhaar/PAN/GSTIN/voter ID,
+  Singapore NRIC/FIN, Taiwan national ID, Hong Kong identity card, Japan My Number, South
+  Korea RRN, China resident ID, Thailand national ID, Malaysia MyKad, Pakistan CNIC and
+  Indonesia NIK), all with curated names in the app, and Mexico RFC gets the name it
+  lacked. Detection on the golden docx is unchanged: 75 findings (63 HIGH / 3 MEDIUM / 9
+  LOW), identical to v2.7.0 finding for finding.
+- **HEIC, HEIF and AVIF pictures in a folder are scanned.** Engine v2.8.0 reads the Exif
+  and XMP in them ([ferret-scan#1158](https://github.com/awslabs/ferret-scan/issues/1158)).
+  Until now the app listed them as skipped ("Unsupported file type"), so a folder of
+  photos copied from an iPhone reported nothing. A HEIC that stores where it was taken now
+  reports a GPS finding, as the same picture saved as a JPEG does, and `.avif` files get
+  the photo icon. Photos scanned from the photo library are read by the app as before.
+- **Four engine fixes change what a scan reports**, each measured through the app's Go
+  facade on v2.7.0 and on v2.8.0. A PDF that stores its author as UTF-16 hex reports the
+  author: 0 findings before, 2 now
+  ([ferret-scan#1157](https://github.com/awslabs/ferret-scan/issues/1157)). A video reports
+  its location once: in 4 of 8 QuickTime layouts the text "Apple QuickTime Location" was
+  reported as a second GPS finding
+  ([ferret-scan#1159](https://github.com/awslabs/ferret-scan/issues/1159)). A date inside
+  a four-part dotted number is no longer reported as a date of birth
+  ([ferret-scan#1093](https://github.com/awslabs/ferret-scan/issues/1093)). A copyright
+  line in a picture's Software field is LOW (55), down from MEDIUM (83)
+  ([ferret-scan#1087](https://github.com/awslabs/ferret-scan/issues/1087)).
+- **A finding row says where its value is, not always a line number (iOS and macOS).** A
+  Word, PowerPoint or Excel file that holds a geotagged picture listed the picture's GPS
+  position, author and copyright beside the document's own rows as "Line 1", "Line 2" and
+  "Line 3": lines of the picture's details, not of the document. Those rows now read
+  **Found in: Embedded picture image1.jpg**, with the name under the value on the closed
+  row, so two pictures with the same details are told apart. A value in a file's own
+  details (document properties, a photo's Exif) reads **Found in: File details**, and a
+  value in the file's text still reads "Line N". The All Findings caption and the PDF
+  report say the same, and the CSV report gains a last column, "Found In". A caption that
+  does not fit on one line wraps and is not cut. Counts, levels and Insights history do not
+  change. Measured on a Word test file holding one geotagged JPEG: 7 of its 11 rows come
+  from the picture and 4 of those now name it. The other 3 (a person's name, twice, and a
+  copyright line, which other checks find in the picture's details) still show a line
+  number, because the engine does not say they come from the picture. Android shows a line
+  number for every finding (SPEC §5).
+
+### Fixed
+
+- **A finding row at an accessibility text size (iOS).** The level badge ("High") stayed beside
+  a finding's text at every text size. At the largest size, on a phone, it left the text about
+  a third of the row: "GPS Location" was drawn as "GPS Lo-catio-n", and in All Findings a
+  67-character file name took 20 lines under the value. At the five accessibility text sizes
+  the badge is now under the text, which has the row's width. The row's icon stops growing at
+  the second of those sizes: at the largest it was wider than its column and touched the value.
+  The standard text sizes are as they were.
+
+### Security
+
+- **A crafted picture can no longer hang a scan.** Engine v2.8.0 checks the structure of a
+  picture's Exif block before decoding it
+  ([ferret-scan#1163](https://github.com/awslabs/ferret-scan/issues/1163)). Measured
+  through the app's Go facade: with v2.7.0 a 34-byte JPEG whose two Exif directories name
+  each other had not answered after 20 seconds. A 48-byte JPEG that declares more values
+  than it holds made v2.7.0 ask for one 12 GB block: under a 3 GB memory limit that ended
+  the process with "out of memory", and under a 20 GB limit the picture came back as fully
+  examined. With v2.8.0 both pictures answer at once and are listed as not fully examined,
+  with the reason.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
@@ -1261,7 +1329,8 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.7.0
 [0.6.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.6.0
 [0.5.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.5.0
 [0.4.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.4.0
