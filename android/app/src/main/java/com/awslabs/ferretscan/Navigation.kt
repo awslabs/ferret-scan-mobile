@@ -35,12 +35,13 @@ object Routes {
     const val PHOTOS = "photos"
 
     // Patterns (registered with the NavHost).
-    const val INSIGHTS_DETAIL_PATTERN = "insights/{recordId}"
+    const val INSIGHTS_DETAIL_PATTERN = "insights/{recordId}?band={band}"
     const val RESULTS_PATTERN = "results?mode={mode}&type={type}&conf={conf}&verdict={verdict}&health={health}"
     const val FILE_PATTERN = "file?path={path}&focus={focus}"
 
     /** Route to the per-scan Insights detail for [recordId]. */
-    fun insightsDetail(recordId: String) = "insights/${Uri.encode(recordId)}"
+    fun insightsDetail(recordId: String, band: Confidence? = null): String =
+        "insights/${Uri.encode(recordId)}" + (band?.let { "?band=${it.name}" } ?: "")
 
     /** Route to All Results opened with [filter] pre-applied (Dashboard deep-links). */
     fun results(filter: ResultsFilter = ResultsFilter.none): String {
@@ -81,7 +82,10 @@ object Routes {
     )
 
     /** The nav arguments for [INSIGHTS_DETAIL_PATTERN]. */
-    val insightsDetailArgs = listOf(navArgument("recordId") { type = NavType.StringType })
+    val insightsDetailArgs = listOf(
+        navArgument("recordId") { type = NavType.StringType },
+        navArgument("band") { type = NavType.StringType; nullable = true; defaultValue = null },
+    )
 
     /** Decode a [ResultsFilter] from a results back-stack entry's arguments. */
     fun filterFrom(entry: NavBackStackEntry): ResultsFilter {

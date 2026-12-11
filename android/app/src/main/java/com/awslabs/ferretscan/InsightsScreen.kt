@@ -9,6 +9,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
@@ -597,13 +600,22 @@ fun ScanRecordDetailScreen(
     // reading "74" must not open a detail reading "128".
     sensitivity: FindingSensitivity,
     onBack: () -> Unit,
+    // Open a location's file or photo (MainActivity resolves it: in session, rescan, or
+    // why not). Null hides the open affordance.
+    onOpenLocation: ((filePath: String) -> Unit)? = null,
+    // A band to start filtered to (the widget's High/Med/Low counts land here).
+    initialBand: Confidence? = null,
 ) {
-    val byFile = remember(record) {
-        record.findings.map { it.signature }.groupBy { it.filePath }.toSortedMap()
+    // Tapping a count narrows "Finding Locations" to that band; tapping it again clears it.
+    var band by rememberSaveable { mutableStateOf(initialBand) }
+    val byFile = remember(record, sensitivity, band) {
+        HistoryLocations.group(record.findings, sensitivity, band)
     }
     // A photo's path is its content identity, `photo:<hash>`; drawing it as the name put
     // the hash on screen. Numbered "Photo N" instead, as iOS does.
-    val names = remember(byFile) { FindingSource.insightsNames(byFile.keys) }
+    val names = remember(byFile, record.photoRefs) {
+        FindingSource.insightsNames(byFile.keys, record.photoRefs.mapValues { it.value.name })
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -640,22 +652,41 @@ fun ScanRecordDetailScreen(
                 DetailCard("Confidence Breakdown") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val bands = HomeLandingData.bandsOf(record, sensitivity)
-                        ConfidencePill("High", bands.high, Confidence.HIGH.color, Modifier.weight(1f))
-                        ConfidencePill("Med", bands.medium, Confidence.MEDIUM.color, Modifier.weight(1f))
-                        ConfidencePill("Low", bands.low, Confidence.LOW.color, Modifier.weight(1f))
+                        for ((c, label, n) in listOf(
+                            Triple(Confidence.HIGH, "High", bands.high),
+                            Triple(Confidence.MEDIUM, "Med", bands.medium),
+                            Triple(Confidence.LOW, "Low", bands.low),
+                        )) {
+                            ConfidencePill(
+                                label, n, c.color, Modifier.weight(1f),
+                                selected = band == c,
+                                onClick = if (n > 0) ({ band = if (band == c) null else c }) else null,
+                            )
+                        }
                     }
                 }
             }
             item {
-                Text("Finding Locations", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        band?.let { "Finding Locations · ${it.label} only" } ?: "Finding Locations",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 4.dp).weight(1f),
+                    )
+                    if (band != null) TextButton(onClick = { band = null }) { Text("Show all") }
+                }
             }
             byFile.forEach { (path, sigs) ->
                 item(key = "loc:$path") {
                     // displaySafeFileName (inside insightsNames), not a bare
                     // substringAfterLast: this name comes from a path, so it never
                     // passed through Bridge's decode.
-                    FileLocationGroup(names[path] ?: path.displaySafeFileName, sigs)
+                    FileLocationGroup(
+                        names[path] ?: path.displaySafeFileName,
+                        sigs,
+                        onOpen = onOpenLocation?.let { open -> { open(path) } },
+                    )
                 }
             }
         }
@@ -663,8 +694,11 @@ fun ScanRecordDetailScreen(
 }
 
 @Composable
-private fun FileLocationGroup(name: String, sigs: List<FindingSignature>) {
+private fun FileLocationGroup(name: String, findings: List<SignedFinding>, onOpen: (() -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
+    val sigs = findings.map { it.signature }
+    // The worst band in this file, as a colored bar on the card's edge.
+    val worst = findings.minByOrNull { it.confidence.sortRank }?.confidence
     Card {
         Column {
             Row(
@@ -672,10 +706,22 @@ private fun FileLocationGroup(name: String, sigs: List<FindingSignature>) {
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                worst?.let {
+                    Box(Modifier.size(width = 4.dp, height = 28.dp).clip(RoundedCornerShape(2.dp))
+                        .background(it.color))
+                    Spacer(Modifier.width(10.dp))
+                }
                 Text("$name (${sigs.size})", modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (onOpen != null) {
+                    IconButton(onClick = onOpen) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open $name",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (expanded) {
                 sigs.sortedBy { it.line }.forEach { sig ->
@@ -716,12 +762,25 @@ private fun DetailRow(label: String, value: String) {
 }
 
 @Composable
-private fun ConfidencePill(label: String, count: Int, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+private fun ConfidencePill(
+    label: String,
+    count: Int,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     Column(
         modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(color.copy(alpha = if (count > 0) 0.12f else 0.05f))
-            .padding(vertical = 8.dp),
+            .background(color.copy(alpha = if (selected) 0.30f else if (count > 0) 0.12f else 0.05f))
+            .then(if (selected) Modifier.border(2.dp, color, RoundedCornerShape(8.dp)) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(
+                onClickLabel = if (selected) "Show all findings" else "Show only $label findings",
+                onClick = onClick,
+            ) else Modifier)
+            .padding(vertical = 8.dp)
+            .semantics { if (onClick != null) this.selected = selected },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

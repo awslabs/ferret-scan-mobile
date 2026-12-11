@@ -84,6 +84,13 @@ class SafImporter(private val context: Context) {
             return root.absolutePath + File.separator + cachePath.removePrefix(prefix)
         }
 
+        /** The inverse of [singleTreePath]: where a device scan mirrors [singlePath]. */
+        internal fun deviceTreePath(root: File, singlePath: String, subdir: String): String {
+            val prefix = root.absolutePath + File.separator
+            if (!singlePath.startsWith(prefix)) return singlePath
+            return File(root, safe(subdir)).absolutePath + File.separator + singlePath.removePrefix(prefix)
+        }
+
         internal fun contains(root: File, f: File): Boolean = runCatching {
             val prefix = root.canonicalFile.path + File.separator
             (f.canonicalPath + File.separator).startsWith(prefix)
@@ -166,6 +173,10 @@ class SafImporter(private val context: Context) {
      */
     fun singleTreePath(cachePath: String, subdir: String): String =
         singleTreePath(mirrorRoot, cachePath, subdir)
+
+    /** [cachePath] as a device scan over several folders names it; see [deviceTreePath]. */
+    fun deviceTreePath(singlePath: String, subdir: String): String =
+        deviceTreePath(mirrorRoot, singlePath, subdir)
 
     /**
      * Materialize a single [entry]'s bytes into its cache path so the engine can

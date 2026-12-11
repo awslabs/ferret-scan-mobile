@@ -101,17 +101,42 @@ object FindingSource {
      * photo says "Photo". This is iOS's `InsightsDetailView.displayName`, ported: before
      * it, Android drew the hash itself as the photo's name.
      */
-    fun insightsNames(paths: Collection<String>): Map<String, String> {
+    fun insightsNames(
+        paths: Collection<String>,
+        // A photo's saved file name ([PhotoRef.name]), when the record kept one: then the
+        // photo is named "IMG_2041.jpg", the name the user's gallery shows.
+        photoNames: Map<String, String?> = emptyMap(),
+    ): Map<String, String> {
         val photos = paths.filter { it.startsWith(PHOTO_PREFIX) }.distinct().sorted()
         val ordinal = photos.withIndex().associate { (i, p) -> p to i + 1 }
         return paths.distinct().associateWith { path ->
             when {
                 !path.startsWith(PHOTO_PREFIX) -> path.displaySafeFileName
+                photoFileName(photoNames[path]) != null -> photoFileName(photoNames[path])!!
                 photos.size > 1 -> "Photo ${ordinal.getValue(path)}"
                 else -> "Photo"
             }
         }
     }
+}
+
+/**
+ * A history record's findings grouped by file, for Scan Detail's "Finding Locations".
+ *
+ * Narrowed to the bands the app reports ([sensitivity]), as the record's totals already
+ * are: the list under "Total Findings: 74" must add up to 74. [band], when set, narrows
+ * to one band, which is what tapping a High/Med/Low count does.
+ */
+object HistoryLocations {
+    fun group(
+        findings: List<SignedFinding>,
+        sensitivity: FindingSensitivity,
+        band: Confidence? = null,
+    ): Map<String, List<SignedFinding>> =
+        findings
+            .filter { sensitivity.includes(it.confidence) && (band == null || it.confidence == band) }
+            .groupBy { it.signature.filePath }
+            .toSortedMap()
 }
 
 /**

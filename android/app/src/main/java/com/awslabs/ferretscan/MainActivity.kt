@@ -426,6 +426,17 @@ fun FerretScanApp(
                 onShortcutRouteHandled()
                 treePicker.launch(null)
             }
+            AppShortcuts.ROUTE_LATEST_SCAN, AppShortcuts.ROUTE_LATEST_HIGH, AppShortcuts.ROUTE_LATEST_MEDIUM -> {
+                onShortcutRouteHandled()
+                // "Latest" is resolved here, from history, so the widget carries no id.
+                // No history (reset since the widget drew): Insights says so itself.
+                val latest = InsightsMath.latestSession(insightsRecords).firstOrNull()
+                if (latest == null) navigateTopLevel(Routes.INSIGHTS)
+                else {
+                    navigateTopLevel(Routes.INSIGHTS)
+                    push(Routes.insightsDetail(latest.id, AppShortcuts.bandOf(route)))
+                }
+            }
             else -> {
                 onShortcutRouteHandled()
                 navigateTopLevel(route)
@@ -741,8 +752,8 @@ fun FerretScanApp(
                     allDetectorsDisabled = settings.allDetectorsDisabled(checks.checks),
                     aiSecondOpinionEnabled = settings.aiSecondOpinionEnabled,
                     onScanStarted = { vm.notePhotoScanStarted() },
-                    onScanRecorded = { findingsByPath, scanned ->
-                        vm.recordPhotoScan(findingsByPath, scanned)
+                    onScanRecorded = { findingsByPath, scanned, refs ->
+                        vm.recordPhotoScan(findingsByPath, scanned, refs)
                     },
                     onBack = { navController.popBackStack() },
                 )
@@ -750,12 +761,49 @@ fun FerretScanApp(
 
             composable(Routes.INSIGHTS_DETAIL_PATTERN, Routes.insightsDetailArgs) { entry ->
                 val recordId = entry.arguments?.getString("recordId")
+                val band = entry.arguments?.getString("band")
+                    ?.let { runCatching { Confidence.valueOf(it) }.getOrNull() }
                 val record = insightsRecords.firstOrNull { it.id == recordId }
                 if (record == null) {
                     // History was reset (or a stale restored route): nothing to show.
                     LaunchedEffect(Unit) { navController.popBackStack() }
                 } else {
-                    ScanRecordDetailScreen(record, state.sensitivity) { navController.popBackStack() }
+                    // Opening a location: straight to its file when it is in this session,
+                    // else ask before rescanning (a rescan replaces the session on screen).
+                    var rescan by remember { mutableStateOf<Pair<String, HistoryTarget.NeedsRescan>?>(null) }
+                    ScanRecordDetailScreen(
+                        record, state.sensitivity,
+                        onBack = { navController.popBackStack() },
+                        initialBand = band,
+                        onOpenLocation = { filePath ->
+                            when (val t = vm.historyTarget(record, filePath)) {
+                                is HistoryTarget.Open -> push(Routes.file(t.path))
+                                is HistoryTarget.NeedsRescan -> rescan = filePath to t
+                                is HistoryTarget.Unavailable ->
+                                    scope.launch { snackbarHostState.showSnackbar(t.message) }
+                            }
+                        },
+                    )
+                    rescan?.let { (filePath, t) ->
+                        AlertDialog(
+                            onDismissRequest = { rescan = null },
+                            title = { Text("Scan again to open?") },
+                            text = {
+                                Text("${t.name} isn't in the results on screen. Ferret Scan can " +
+                                    "scan ${t.where} again and open it. This replaces the " +
+                                    "current results.")
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    rescan = null
+                                    vm.rescanForHistory(record, filePath) { found ->
+                                        if (found != null) push(Routes.file(found))
+                                    }
+                                }) { Text("Scan and open") }
+                            },
+                            dismissButton = { TextButton(onClick = { rescan = null }) { Text("Cancel") } },
+                        )
+                    }
                 }
             }
 
