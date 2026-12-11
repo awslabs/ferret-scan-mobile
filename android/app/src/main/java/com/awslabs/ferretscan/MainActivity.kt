@@ -755,7 +755,7 @@ fun FerretScanApp(
                 val recordId = entry.arguments?.getString("recordId")
                 val band = entry.arguments?.getString("band")
                     ?.let { runCatching { Confidence.valueOf(it) }.getOrNull() }
-                val wholeSession = entry.arguments?.getBoolean("session") ?: false
+                val openWholeScan = entry.arguments?.getBoolean("session") == true
                 val record = insightsRecords.firstOrNull { it.id == recordId }
                 if (record == null) {
                     // History was reset (or a stale restored route): nothing to show.
@@ -764,8 +764,8 @@ fun FerretScanApp(
                     // Opening a location: straight to its file when it is in this session,
                     // else ask before rescanning (a rescan replaces the session on screen).
                     var rescan by remember { mutableStateOf<Triple<ScanRecord, String, HistoryTarget.NeedsRescan>?>(null) }
-                    val shown = remember(insightsRecords, record, wholeSession) {
-                        if (wholeSession) HistoryLocations.sessionOf(insightsRecords, record) else listOf(record)
+                    val shown = remember(insightsRecords, record, openWholeScan) {
+                        if (openWholeScan) HistoryLocations.sessionOf(insightsRecords, record) else listOf(record)
                     }
                     ScanRecordDetailScreen(
                         shown, state.sensitivity,
