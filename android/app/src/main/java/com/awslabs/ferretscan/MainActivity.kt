@@ -432,7 +432,7 @@ fun FerretScanApp(
                 if (latest == null) navigateTopLevel(Routes.INSIGHTS)
                 else {
                     navigateTopLevel(Routes.INSIGHTS)
-                    push(Routes.insightsDetail(latest.id, AppShortcuts.bandOf(route)))
+                    push(Routes.insightsDetail(latest.id, AppShortcuts.bandOf(route), session = true))
                 }
             }
             else -> {
@@ -544,7 +544,7 @@ fun FerretScanApp(
                     onOpenSettings = { navigateTopLevel(Routes.SETTINGS) },
                     // A recent-scan card opens that scan's persisted detail (same
                     // destination the Insights history uses).
-                    onOpenScanDetail = { push(Routes.insightsDetail(it.id)) },
+                    onOpenScanDetail = { push(Routes.insightsDetail(it.id, session = true)) },
                     onOpenInsights = { navigateTopLevel(Routes.INSIGHTS) },
                     onLoadSample = if (BuildConfig.DEBUG) {
                         { vm.selectSampleFolder(SampleData.write(ctx), "Sample data"); openFiles() }
@@ -759,6 +759,7 @@ fun FerretScanApp(
                 val recordId = entry.arguments?.getString("recordId")
                 val band = entry.arguments?.getString("band")
                     ?.let { runCatching { Confidence.valueOf(it) }.getOrNull() }
+                val wholeSession = entry.arguments?.getBoolean("session") ?: false
                 val record = insightsRecords.firstOrNull { it.id == recordId }
                 if (record == null) {
                     // History was reset (or a stale restored route): nothing to show.
@@ -766,21 +767,24 @@ fun FerretScanApp(
                 } else {
                     // Opening a location: straight to its file when it is in this session,
                     // else ask before rescanning (a rescan replaces the session on screen).
-                    var rescan by remember { mutableStateOf<Pair<String, HistoryTarget.NeedsRescan>?>(null) }
+                    var rescan by remember { mutableStateOf<Triple<ScanRecord, String, HistoryTarget.NeedsRescan>?>(null) }
+                    val shown = remember(insightsRecords, record, wholeSession) {
+                        if (wholeSession) HistoryLocations.sessionOf(insightsRecords, record) else listOf(record)
+                    }
                     ScanRecordDetailScreen(
-                        record, state.sensitivity,
+                        shown, state.sensitivity,
                         onBack = { navController.popBackStack() },
                         initialBand = band,
-                        onOpenLocation = { filePath ->
-                            when (val t = vm.historyTarget(record, filePath)) {
+                        onOpenLocation = { at, filePath ->
+                            when (val t = vm.historyTarget(at, filePath)) {
                                 is HistoryTarget.Open -> push(Routes.file(t.path))
-                                is HistoryTarget.NeedsRescan -> rescan = filePath to t
+                                is HistoryTarget.NeedsRescan -> rescan = Triple(at, filePath, t)
                                 is HistoryTarget.Unavailable ->
                                     scope.launch { snackbarHostState.showSnackbar(t.message) }
                             }
                         },
                     )
-                    rescan?.let { (filePath, t) ->
+                    rescan?.let { (at, filePath, t) ->
                         AlertDialog(
                             onDismissRequest = { rescan = null },
                             title = { Text("Scan again to open?") },
@@ -792,7 +796,7 @@ fun FerretScanApp(
                             confirmButton = {
                                 TextButton(onClick = {
                                     rescan = null
-                                    vm.rescanForHistory(record, filePath) { found ->
+                                    vm.rescanForHistory(at, filePath) { found ->
                                         if (found != null) push(Routes.file(found))
                                     }
                                 }) { Text("Scan and open") }

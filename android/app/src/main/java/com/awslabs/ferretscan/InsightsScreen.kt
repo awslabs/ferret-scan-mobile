@@ -595,27 +595,30 @@ private fun HistoryRows(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanRecordDetailScreen(
-    record: ScanRecord,
+    // One location's record, or every record of one scan session (a device scan writes one
+    // per location). Shown as one scan: totals add up, and Finding Locations is grouped by
+    // location, worst first. The Home "Latest scan" card and the widget open the session,
+    // because they show its totals; opening one location from them read 6 under a card
+    // reading 84.
+    records: List<ScanRecord>,
     // The level this detail is DISPLAYED at, not the level the scan ran at: a history row
     // reading "74" must not open a detail reading "128".
     sensitivity: FindingSensitivity,
     onBack: () -> Unit,
     // Open a location's file or photo (MainActivity resolves it: in session, rescan, or
     // why not). Null hides the open affordance.
-    onOpenLocation: ((filePath: String) -> Unit)? = null,
+    onOpenLocation: ((record: ScanRecord, filePath: String) -> Unit)? = null,
     // A band to start filtered to (the widget's High/Med/Low counts land here).
     initialBand: Confidence? = null,
 ) {
     // Tapping a count narrows "Finding Locations" to that band; tapping it again clears it.
     var band by rememberSaveable { mutableStateOf(initialBand) }
-    val byFile = remember(record, sensitivity, band) {
-        HistoryLocations.group(record.findings, sensitivity, band)
+    val sections = remember(records, sensitivity, band) {
+        HistoryLocations.sections(records, sensitivity, band)
     }
-    // A photo's path is its content identity, `photo:<hash>`; drawing it as the name put
-    // the hash on screen. Numbered "Photo N" instead, as iOS does.
-    val names = remember(byFile, record.photoRefs) {
-        FindingSource.insightsNames(byFile.keys, record.photoRefs.mapValues { it.value.name })
-    }
+    val bands = remember(records, sensitivity) { HistoryLocations.totals(records, sensitivity) }
+    val newest = records.maxByOrNull { it.dateMillis } ?: return
+    val several = records.size > 1
     Scaffold(
         topBar = {
             TopAppBar(
@@ -635,23 +638,23 @@ fun ScanRecordDetailScreen(
         ) {
             item {
                 DetailCard("Overview") {
-                    DetailRow("Folder", record.folderName)
+                    if (several) {
+                        DetailRow("Locations", "${records.size}")
+                    } else {
+                        DetailRow("Folder", newest.folderName)
+                    }
                     DetailRow("Date", DateFormat.getDateTimeInstance(
-                        DateFormat.MEDIUM, DateFormat.SHORT).format(Date(record.dateMillis)))
-                    DetailRow("Files Scanned", "${record.totalFiles}")
+                        DateFormat.MEDIUM, DateFormat.SHORT).format(Date(newest.dateMillis)))
+                    DetailRow("Files Scanned", "${records.sumOf { it.totalFiles }}")
                     // Narrowed too: a history row reading "74" must not open a detail
                     // reading "128". The record keeps every band; this is the display.
-                    DetailRow(
-                        "Total Findings",
-                        "${HomeLandingData.bandsOf(record, sensitivity).total}",
-                    )
-                    DetailRow("New Findings", "${record.newFindingsCount}")
+                    DetailRow("Total Findings", "${bands.total}")
+                    DetailRow("New Findings", "${records.sumOf { it.newFindingsCount }}")
                 }
             }
             item {
                 DetailCard("Confidence Breakdown") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val bands = HomeLandingData.bandsOf(record, sensitivity)
                         for ((c, label, n) in listOf(
                             Triple(Confidence.HIGH, "High", bands.high),
                             Triple(Confidence.MEDIUM, "Med", bands.medium),
@@ -677,16 +680,28 @@ fun ScanRecordDetailScreen(
                     if (band != null) TextButton(onClick = { band = null }) { Text("Show all") }
                 }
             }
-            byFile.forEach { (path, sigs) ->
-                item(key = "loc:$path") {
-                    // displaySafeFileName (inside insightsNames), not a bare
-                    // substringAfterLast: this name comes from a path, so it never
-                    // passed through Bridge's decode.
-                    FileLocationGroup(
-                        names[path] ?: path.displaySafeFileName,
-                        sigs,
-                        onOpen = onOpenLocation?.let { open -> { open(path) } },
-                    )
+            for (section in sections) {
+                if (several) {
+                    item(key = "hdr:${section.record.id}") {
+                        Text(
+                            "${section.record.folderName.displaySafe} · ${pluralize(section.count, "finding")}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                section.files.forEach { (path, sigs) ->
+                    item(key = "loc:${section.record.id}:$path") {
+                        // displaySafeFileName (inside insightsNames), not a bare
+                        // substringAfterLast: this name comes from a path, so it never
+                        // passed through Bridge's decode.
+                        FileLocationGroup(
+                            section.names[path] ?: path.displaySafeFileName,
+                            sigs,
+                            onOpen = onOpenLocation?.let { open -> { open(section.record, path) } },
+                        )
+                    }
                 }
             }
         }
