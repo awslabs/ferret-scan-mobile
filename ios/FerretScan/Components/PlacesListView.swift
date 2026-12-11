@@ -287,6 +287,50 @@ struct PlacesListView: View {
     var showsAutoMapped = true
     @Environment(\.openURL) private var openURL
 
+    // MARK: - A row at an accessibility text size
+
+    /// Whether a row's button (Allow, Allow again, Remove, Choose, Open Settings) goes
+    /// under the row's text and not beside it: at the five accessibility text sizes.
+    ///
+    /// Beside the text, the button and the text share the row's width at every size. At
+    /// the second accessibility size, on a phone, neither had enough: "iCloud Drive" was
+    /// drawn as "iCloud Dr…" and "On My iPhone" as "On My iP…", and the button's own word
+    /// was split over two lines ("Re-" and "move", "Choos" and "e"). Seen on the iPhone
+    /// simulator (2026-12-11). Under the text the button costs a line, and the text and
+    /// the button each have the row's width.
+    ///
+    /// The standard sizes keep the button beside the text: the row is as it was.
+    ///
+    /// The same rule as a finding row's badges (`FindingRow.badgesGoUnderTheText`).
+    /// Exposed (not private) for the same reason: a unit test cannot read a view's body,
+    /// so the choice has to be readable from outside the view (PlaceRowTextSizeTests).
+    static func buttonGoesUnderTheText(at size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
+
+    /// How many lines a row's name may take: one at a standard size, as it was, and as
+    /// many as it needs at an accessibility size (nil is no limit).
+    ///
+    /// A folder the user chose is named by the folder's own name, which can be any
+    /// length, and at an accessibility size a line holds few letters. One line there
+    /// cuts the name, which is all that tells two chosen folders apart.
+    ///
+    /// Exposed (not private) for the same reason as `buttonGoesUnderTheText`.
+    static func titleLineLimit(at size: DynamicTypeSize) -> Int? {
+        size.isAccessibilitySize ? nil : 1
+    }
+
+    /// The largest text size a row's icon grows to: the largest of the standard sizes.
+    /// The text goes on growing.
+    ///
+    /// The icon has a column 28 points wide and grows with the text. At the second
+    /// accessibility size the Photos icon was drawn wider than its column, as far as the
+    /// row's text. Seen on the iPhone simulator (2026-12-11). It stops at the last size
+    /// at which the row is drawn as it was.
+    ///
+    /// Exposed (not private) for the same reason as `buttonGoesUnderTheText`.
+    static let largestIconSize: DynamicTypeSize = .xxxLarge
+
     var body: some View {
         photosRow
         ForEach(model.listedPlaces.filter { showsAutoMapped || $0.kind != .appFolder }) { place in
@@ -503,38 +547,61 @@ private struct PlaceRow<Action: View>: View {
         self.action = action
     }
 
+    /// The text size in use. It decides where the button goes and how many lines the
+    /// name may take (`PlacesListView.buttonGoesUnderTheText`, `titleLineLimit`).
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title3)
                 .foregroundStyle(.tint)
+                // The icon stops growing where it stops fitting its column
+                // (`PlacesListView.largestIconSize`).
+                .dynamicTypeSize(...PlacesListView.largestIconSize)
                 .frame(width: 28)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .lineLimit(1)
-                Text(detail)
+            // A non-default button style on purpose, in both places: with the default
+            // style a List row turns its whole width into the button.
+            if PlacesListView.buttonGoesUnderTheText(at: dynamicTypeSize) {
+                // An accessibility text size: the button goes under the text, and each
+                // has the row's width (`PlacesListView.buttonGoesUnderTheText`).
+                VStack(alignment: .leading, spacing: 8) {
+                    rowText
+                    action()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                rowText
+                Spacer(minLength: 8)
+                action()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// The row's text: the name, the line under it, the status chip, and the note about
+    /// a place that already covers this one.
+    private var rowText: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .lineLimit(PlacesListView.titleLineLimit(at: dynamicTypeSize))
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let status = status {
+                StatusChip(text: status, tone: tone)
+                    .accessibilityIdentifier("PlaceStatus-\(statusID)")
+            }
+            if let overlapNote {
+                Label(overlapNote, systemImage: "square.on.square")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let status = status {
-                    StatusChip(text: status, tone: tone)
-                        .accessibilityIdentifier("PlaceStatus-\(statusID)")
-                }
-                if let overlapNote {
-                    Label(overlapNote, systemImage: "square.on.square")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("PlaceOverlap-\(statusID)")
-                }
+                    .accessibilityIdentifier("PlaceOverlap-\(statusID)")
             }
-            Spacer(minLength: 8)
-            // A non-default button style on purpose: with the default style a List row
-            // turns its whole width into the button.
-            action()
         }
-        .padding(.vertical, 2)
     }
 }
 
