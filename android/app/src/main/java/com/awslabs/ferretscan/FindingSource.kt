@@ -128,6 +128,43 @@ object FindingSource {
  * to one band, which is what tapping a High/Med/Low count does.
  */
 object HistoryLocations {
+    /** One location of a scan in Scan Detail: its record, files, and display names. */
+    data class Section(
+        val record: ScanRecord,
+        val files: Map<String, List<SignedFinding>>,
+        val names: Map<String, String>,
+    ) {
+        val count: Int get() = files.values.sumOf { it.size }
+    }
+
+    /**
+     * [records] as Scan Detail sections: locations with nothing at this level dropped, and
+     * the rest worst first (most High, then Medium, then Low), so the location to look at
+     * is at the top.
+     */
+    fun sections(
+        records: List<ScanRecord>,
+        sensitivity: FindingSensitivity,
+        band: Confidence? = null,
+    ): List<Section> = records.map { r ->
+        val files = group(r.findings, sensitivity, band)
+        Section(r, files, FindingSource.insightsNames(files.keys, r.photoRefs.mapValues { it.value.name }))
+    }.filter { it.files.isNotEmpty() }
+        .sortedWith(compareByDescending<Section> { s -> s.files.values.sumOf { l -> l.count { it.confidence == Confidence.HIGH } } }
+            .thenByDescending { s -> s.files.values.sumOf { l -> l.count { it.confidence == Confidence.MEDIUM } } }
+            .thenByDescending { it.count })
+
+    /** The scan's band totals at [sensitivity]: the sum over its locations. */
+    fun totals(records: List<ScanRecord>, sensitivity: FindingSensitivity): HomeLandingData.Bands {
+        val b = records.map { HomeLandingData.bandsOf(it, sensitivity) }
+        return HomeLandingData.Bands(b.sumOf { it.high }, b.sumOf { it.medium }, b.sumOf { it.low })
+    }
+
+    /** Every record of [record]'s scan session, newest first; just [record] when it has none. */
+    fun sessionOf(records: List<ScanRecord>, record: ScanRecord): List<ScanRecord> =
+        if (record.sessionId.isEmpty()) listOf(record)
+        else records.filter { it.sessionId == record.sessionId }.sortedByDescending { it.dateMillis }
+
     fun group(
         findings: List<SignedFinding>,
         sensitivity: FindingSensitivity,

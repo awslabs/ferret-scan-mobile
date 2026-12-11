@@ -113,4 +113,49 @@ class HistoryLinksTest {
         assertEquals(Confidence.HIGH, AppShortcuts.bandOf(AppShortcuts.ROUTE_LATEST_HIGH))
         assertEquals(Confidence.MEDIUM, AppShortcuts.bandOf(AppShortcuts.ROUTE_LATEST_MEDIUM))
     }
+
+    // MARK: a whole session in Scan Detail
+
+    private fun loc(id: String, session: String, date: Long, vararg f: SignedFinding) = ScanRecord(
+        id = id, dateMillis = date, folderPath = "/$id", folderName = id,
+        totalFiles = 1, totalFindings = f.size,
+        highCount = f.count { it.confidence == Confidence.HIGH },
+        mediumCount = f.count { it.confidence == Confidence.MEDIUM },
+        lowCount = f.count { it.confidence == Confidence.LOW },
+        findings = f.toList(), newFindingsCount = 0, sessionId = session,
+    )
+
+    @Test
+    fun theLatestScanDetailAddsUpToTheCardThatOpenedIt() {
+        // The Home card and the widget read a session's totals; opening only its newest
+        // record showed 6 Low under a card reading 14 High.
+        val downloads = loc("Downloads", "s1", 1, sf("/d/a.pdf", Confidence.HIGH), sf("/d/b.txt", Confidence.LOW))
+        val pictures = loc("Pictures", "s1", 2, sf("/p/c.jpg", Confidence.LOW))
+        val older = loc("Old", "s0", 0, sf("/o/x.txt", Confidence.HIGH))
+        val all = listOf(pictures, downloads, older)
+        val session = HistoryLocations.sessionOf(all, pictures)
+        assertEquals(listOf("Pictures", "Downloads"), session.map { it.id })
+        val totals = HistoryLocations.totals(session, FindingSensitivity.EVERYTHING)
+        assertEquals(HomeLandingData.Bands(1, 0, 2), totals)
+        val listed = HistoryLocations.sections(session, FindingSensitivity.EVERYTHING).sumOf { it.count }
+        assertEquals(totals.total, listed)
+    }
+
+    @Test
+    fun sessionSectionsAreWorstFirstAndDropEmptyLocations() {
+        val low = loc("Pictures", "s1", 2, sf("/p/c.jpg", Confidence.LOW))
+        val high = loc("Downloads", "s1", 1, sf("/d/a.pdf", Confidence.HIGH))
+        val empty = loc("Documents", "s1", 3)
+        val sections = HistoryLocations.sections(listOf(low, high, empty), FindingSensitivity.EVERYTHING)
+        assertEquals(listOf("Downloads", "Pictures"), sections.map { it.record.id })
+        val highOnly = HistoryLocations.sections(listOf(low, high, empty), FindingSensitivity.EVERYTHING, Confidence.HIGH)
+        assertEquals(listOf("Downloads"), highOnly.map { it.record.id })
+    }
+
+    @Test
+    fun aRecordWithNoSessionIsItsOwnScan() {
+        val a = loc("A", "", 1, sf("/a", Confidence.LOW))
+        val b = loc("B", "", 2, sf("/b", Confidence.LOW))
+        assertEquals(listOf("A"), HistoryLocations.sessionOf(listOf(a, b), a).map { it.id })
+    }
 }
