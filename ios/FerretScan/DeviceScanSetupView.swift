@@ -75,7 +75,7 @@ struct DeviceScanSetupView: View {
     /// anything is allowed; otherwise it is Allow everything while there is something
     /// left to ask. The way out is always there, so the screen never traps anyone.
     private var bottomBar: some View {
-        VStack(spacing: 10) {
+        PlacesSetupBar {
             if let onStart = onStart, model.hasAnySource {
                 Button {
                     dismiss()
@@ -102,8 +102,6 @@ struct DeviceScanSetupView: View {
             .font(.subheadline)
             .accessibilityIdentifier("PlacesSetupDismiss")
         }
-        .padding()
-        .background(.bar)
     }
 
     private var allowEverythingButton: some View {
@@ -126,6 +124,35 @@ struct DeviceScanSetupView: View {
         (onStart == nil && PlacesFlow.userAllowedCount(photos: model.photos,
                                                        places: model.places) > 0)
             ? "Done" : "Skip for now"
+    }
+}
+
+/// The bar at the bottom of the places screen: its buttons, one under the other, on the
+/// bar's material from one edge of the screen to the other.
+///
+/// The width is the bar's own. It used to come from the widest button in it, and Start
+/// Scan and Allow everything are as wide as the screen. With only the way out left
+/// (nothing more to allow, on a screen opened to look at the places) the bar was as wide
+/// as the word "Done", a pale box around that word with the screen showing on both
+/// sides of it. Seen on the iPhone simulator (2026-12-11).
+///
+/// A view of its own, and not private, so that a test can measure it: the width is drawn
+/// by the layout, and no test of the screen's text or buttons sees it
+/// (PlacesSetupBarTests).
+struct PlacesSetupBar<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            content
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(.bar)
     }
 }
 #endif
