@@ -193,7 +193,7 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true   // exposes BuildConfig.DEBUG for the dev-only sample-data hook
+        buildConfig = true   // VERSION_NAME / ENGINE_SHA_SHORT for About, DEBUG for telemetry test mode
     }
     // The Compose compiler is supplied by the org.jetbrains.kotlin.plugin.compose
     // plugin (applied above), matched to the Kotlin version. No composeOptions

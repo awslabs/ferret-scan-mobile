@@ -230,7 +230,6 @@ validators:
 #   ios/FerretScan/FerretScanApp.swift    demo-mode sample files
 #   ios/FerretScan/PhotoOCRScanner.swift  canned OCR text for the sim
 #   ios/FerretScan{Tests,UITests}/        assertions on seeded values
-#   android/.../SampleData.kt             Compose preview data
 #
 # Suppress those individually rather than adding them to exclude_patterns —
 # excluding whole source files would blind the scan to a real leak landing in
