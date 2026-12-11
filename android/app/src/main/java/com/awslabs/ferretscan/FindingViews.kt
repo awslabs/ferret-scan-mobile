@@ -109,6 +109,9 @@ fun FileFindingsScreen(
     verifyingAi: Boolean = false,
     onVerifyAi: (Set<String>) -> Unit = {},
     onUndoAiVerdict: (String) -> Unit = {},
+    // Where the file is, and what can be drawn of it (FindingPreview). The picture is
+    // drawn only while this screen's values are revealed. Null draws nothing.
+    source: RowSource? = null,
 ) {
     var reveal by remember { mutableStateOf(false) }
     val hasRawValues = file.findings.any { it.matchText.isNotEmpty() }
@@ -182,7 +185,8 @@ fun FileFindingsScreen(
                 // Header items before the findings block (reveal banner is absent at
                 // arrival since reveal starts false): error notice, incomplete notice,
                 // then the count header.
-                val headerOffset = (if (file.error.isNotEmpty()) 1 else 0) +
+                val headerOffset = (if (source != null) 1 else 0) +
+                    (if (file.error.isNotEmpty()) 1 else 0) +
                     (if (file.incomplete) 1 else 0) + 1
                 listState.animateScrollToItem((headerOffset + focusIndex).coerceAtLeast(0))
             }
@@ -232,6 +236,11 @@ fun FileFindingsScreen(
                         onVerify = { onVerifyAi(revealedIds) },
                     )
                 }
+            }
+            // Where the file is, then the file itself while revealed: what a user needs to
+            // find it again and to see what the masked values are part of.
+            if (source != null) {
+                item(key = "source") { RowSourceHeader(source, revealed = reveal && hasRawValues) }
             }
             if (file.error.isNotEmpty()) {
                 item { Notice(file.error, Icons.Default.Warning, Confidence.MEDIUM.color) }

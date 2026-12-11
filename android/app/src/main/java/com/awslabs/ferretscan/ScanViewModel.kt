@@ -456,6 +456,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val photoResults = ConcurrentHashMap<String, PhotoScanner.PhotoResult>()
 
     /**
+     * Every photo behind each `photo:<hash>` row, and the album of the first one. A LIST,
+     * because the row is keyed by the photo's text: two photos holding the same text are
+     * one row, and its screen shows both (iOS `PhotoBehindFindings`). Handles only, never
+     * the image, so unlike [photoResults] this is not dropped on background: it holds no
+     * scan content, and a picture is drawn only while a value is revealed, which needs
+     * [photoResults] back first.
+     */
+    private val photoSources = ConcurrentHashMap<String, PhotoSources>()
+
+    /** What [photoSources] holds per row: handles, the first known album, and file names. */
+    private data class PhotoSources(val uris: List<Uri>, val place: String?, val names: List<String>)
+
+    /**
+     * The folder each device-scan entry came from, by cache path. A device scan walks
+     * several remembered folders into one session, so [folderLabel] names the session,
+     * not the file's folder. Unused (empty) for a single-folder scan.
+     */
+    private var treeLabelByCachePath: Map<String, String> = emptyMap()
+
+    /**
      * True while the session on screen came from [scanDevice]. Rescan then re-runs the device
      * scan: the session spans several sources, and [scanContents] alone re-reads at most one
      * folder (and nothing at all for a direct-path or photo session, which left Rescan a
@@ -904,6 +924,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 entries = discovered
                 entryByCachePath = discovered.associateBy { it.cachePath }
+                treeLabelByCachePath = emptyMap()
 
                 if (scanNow) {
                     // Reset the completion flag as the new scan begins so a rescan
@@ -1444,6 +1465,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanJob?.cancel()
         reloadJob?.cancel()
         photoResults.clear()
+        photoSources.clear()
+        treeLabelByCachePath = emptyMap()
         // Releases the session's folder only if it is not a remembered one. Reset clears the
         // results on screen; the remembered folders are managed in Settings, and dropping
         // them here would quietly empty the list Scan My Device covers.
@@ -1456,6 +1479,31 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         entryByCachePath = emptyMap()
         importer.clearMirror()
         _state.value = ScanUiState()
+    }
+
+    /**
+     * Where the row at [path] came from and what can be drawn of it: the place in words,
+     * and handles to the photo(s) or the document. Null for a path this session does not
+     * know. Handles only; nothing here reads a byte (FindingPreview does, while revealed).
+     */
+    fun sourceOf(path: String): RowSource? {
+        if (isPhotoPath(path)) {
+            val src = photoSources[path] ?: return null
+            return RowSource(place = src.place, pictures = src.uris, fileNames = src.names)
+        }
+        val name = _state.value.findingsByPath[path]?.name ?: path.displaySafeFileName
+        entryByCachePath[path]?.let { entry ->
+            val root = treeLabelByCachePath[path] ?: folderLabel
+            return RowSource(
+                place = FindingSource.folderBreadcrumb(root, entry.folders),
+                document = DocumentRef(name = entry.displayName, uri = entry.uri),
+            )
+        }
+        // A real path: Deep scan's direct roots, or sample data in the app's own cache.
+        return RowSource(
+            place = FindingSource.directPathBreadcrumb(path),
+            document = DocumentRef(name = name, file = java.io.File(path)),
+        )
     }
 
     /**
@@ -1717,6 +1765,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // "Clear History" that happens while this is running.
         scanStartResetGeneration = insights.resetGeneration
         photoResults.clear()
+        photoSources.clear()
+        treeLabelByCachePath = emptyMap()
         deviceSession = true
         val withPhotos = plan.sources.any { it.isPhotoLibrary }
         val roots = plan.sources.filter { it.directPath != null }
@@ -1819,6 +1869,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     // Kept for Reveal, which re-materializes one file by its cache path.
                     entries = allEntries
                     entryByCachePath = allEntries.associateBy { it.cachePath }
+                    treeLabelByCachePath = treeOfPath.mapValues { it.value.label }
                     allEntries.forEachIndexed { i, entry ->
                         val perFile = withContext(Dispatchers.IO) {
                             materializeAndScan(entry, scanNow = true, checks)
@@ -1953,6 +2004,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val (path, label, findings) = when {
             p.result != null -> {
                 photoResults[p.result.findings.path] = p.result
+                p.result.uri?.let { uri ->
+                    val add = PhotoSources(listOf(uri), p.result.place, listOfNotNull(p.result.fileName))
+                    photoSources.merge(p.result.findings.path, add) { old, new ->
+                        if (uri in old.uris) old
+                        else PhotoSources(old.uris + new.uris, old.place ?: new.place, old.names + new.names)
+                    }
+                }
                 Triple(p.result.findings.path, p.result.label, p.result.findings)
             }
             // A clean photo is a real row, the way a clean file is: it counts as scanned, and
