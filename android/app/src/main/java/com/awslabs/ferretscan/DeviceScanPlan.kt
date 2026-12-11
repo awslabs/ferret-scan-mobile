@@ -193,10 +193,21 @@ object DeviceScanPlanner {
         // Every remembered folder, with or without All-files access: a folder the user picked
         // for a reason is part of "my device" either way. Skipped only when its files are
         // already read — inside a Deep-scan root, or inside another remembered folder.
-        val coveringPaths = sources.mapNotNull { it.directPath } + rememberedTrees.mapNotNull { it.path }
+        // A folder EQUAL to a Deep-scan root counts as read too: remembering Pictures and
+        // holding All-files access once scanned Pictures twice and doubled its findings in
+        // the session totals. Against other remembered folders it is strictly inside (a
+        // folder is not covered by itself), and two grants on one path are scanned once.
+        val directRoots = sources.mapNotNull { it.directPath }
+        val treePaths = rememberedTrees.mapNotNull { it.path }
+        val scannedPaths = mutableSetOf<String>()
         for (tree in rememberedTrees.distinctBy { it.uri }) {
-            val inside = tree.path != null && coveringPaths.any { isInside(tree.path, it) }
-            if (!inside) sources += DeviceScanSource(tree.label, null, treeUri = tree.uri)
+            val path = tree.path?.trimEnd('/')
+            val covered = path != null && (
+                directRoots.any { it.trimEnd('/') == path || isInside(path, it) } ||
+                    treePaths.any { isInside(path, it) } ||
+                    !scannedPaths.add(path)
+                )
+            if (!covered) sources += DeviceScanSource(tree.label, null, treeUri = tree.uri)
         }
 
         when (photoAccess) {

@@ -336,6 +336,26 @@ class DeviceScanPlanTest {
     }
 
     @Test
+    fun aRememberedFolderThatIsADeepScanRootIsNotReadTwice() {
+        // Remembering Pictures and then turning on All-files access read Pictures twice: once
+        // as the Deep-scan root and once through the grant, doubling its findings in the
+        // session totals the Home card and the widget show.
+        val pictures = folder("Pictures", "/storage/emulated/0/Pictures/")
+        val p = plan(deepScan = true, trees = listOf(pictures))
+        assertEquals(listOf("Downloads", "Camera", "Pictures"), p.sources.map { it.label })
+        assertTrue(p.sources.none { it.treeUri != null })
+        assertTrue(plan(deepScan = false, trees = listOf(pictures)).sources.any { it.treeUri != null })
+    }
+
+    @Test
+    fun twoGrantsOnOneFolderAreReadOnce() {
+        val a = RememberedFolder("content://tree/a", "Docs", "/storage/emulated/0/Documents")
+        val b = RememberedFolder("content://tree/b", "Docs", "/storage/emulated/0/Documents")
+        assertEquals(listOf("content://tree/a"),
+            plan(deepScan = false, trees = listOf(a, b)).sources.mapNotNull { it.treeUri })
+    }
+
+    @Test
     fun aRememberedFolderInsideAnotherIsNotReadTwice() {
         val outer = folder("Documents", "/storage/emulated/0/Documents")
         val inner = folder("Taxes", "/storage/emulated/0/Documents/Taxes")
