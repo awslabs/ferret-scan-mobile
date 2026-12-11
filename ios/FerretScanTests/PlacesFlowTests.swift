@@ -127,6 +127,13 @@ final class PlacesFlowTests: XCTestCase {
                      "the row whose Allow was pressed is allowed now")
     }
 
+    /// The Photos line says where iOS keeps that permission, and an allowed Photos row
+    /// has no button that would. It is not about a folder's Allow, so it stays.
+    func testThePhotosLineStaysAfterItsAllowWhateverTheFolderRowsOffer() {
+        XCTAssertEqual(PlacesFlow.hint(focus: .photos, foldersToAllow: false), PlaceKind.photos.hint)
+        XCTAssertEqual(PlacesFlow.hint(focus: .photos, foldersToAllow: true), PlaceKind.photos.hint)
+    }
+
     // MARK: - A row with nothing to add
 
     /// On My iPhone allowed as the whole place: its top folder, which iOS names "File

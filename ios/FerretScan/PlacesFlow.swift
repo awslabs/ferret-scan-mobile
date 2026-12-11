@@ -182,7 +182,12 @@ enum PlacesFlow {
     /// Only while a folder row offers Allow or Allow again (`foldersToAllow`). The line
     /// is about that button, and under a list where every folder is allowed it
     /// explained a button the screen no longer had.
+    ///
+    /// The Photos line is not about a folder. It says where iOS keeps the permission
+    /// that row just asked for, which an allowed Photos row has no button to say, so it
+    /// stays after that row's Allow was pressed, whatever the folder rows offer.
     static func hint(focus: PlaceKind?, foldersToAllow: Bool) -> String? {
+        if focus == .photos { return PlaceKind.photos.hint }
         guard foldersToAllow else { return nil }
         return focus?.hint ?? generalHint
     }

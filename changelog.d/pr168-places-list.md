@@ -9,6 +9,7 @@
   "Scanning 3 places" where it read 4; the files scanned are the same. Downloads has its row
   again whenever a scan would not reach it: when one of the two is not allowed as a whole, or
   Include subfolders is off. Allow everything asks for iCloud Drive and On My iPhone before
-  Downloads, and no longer asks for Downloads once they hold it. The line under the list shows
-  only while a row offers Allow. With nothing allowed, Scan My Device opens the places screen
-  instead of starting a scan of the app's own folder. The Mac's list does not change.
+  Downloads, and no longer asks for Downloads once they hold it. The line under the list about
+  the Files screen shows only while a folder row offers Allow. With nothing allowed, Scan My
+  Device opens the places screen instead of starting a scan of the app's own folder. The Mac's
+  list does not change.
