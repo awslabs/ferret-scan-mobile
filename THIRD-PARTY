@@ -593,14 +593,19 @@ by TelemetryDeck and contributors.
 Design attributions
 ==============================================================================
 
+Artwork
+
+    Original logo artwork by Olivia Myers McMullin
+
 Android color themes (android/app/src/main/java/com/awslabs/ferretscan/Palettes.kt)
 
   MIT:
     ** Noctis VS Code themes (Noctis, Azureus, Viola, Bordo, Minimus, Lux,
        Hibernus, Lilac) - https://github.com/liviuschera/noctis
        The Tidewater, Harbor, Twilight, Merlot and Slate themes take their colors
-       from these palettes, some adjusted for WCAG AA contrast. No code is copied;
-       the themes have their own names.
+       from these palettes, with the status and accent colors adapted (more
+       saturated, and held to WCAG AA contrast). No code is copied; the themes have
+       their own names.
 
 MIT License
 

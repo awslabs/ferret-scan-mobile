@@ -81,22 +81,14 @@ The short version: nothing a scan touches ever leaves your device.
 
 Beyond those anonymous statistics, there is no personal data for us to access, sell, or share."""
 
-    const val licenses = """This app
-
-Ferret Scan
-© Amazon.com, Inc. or its affiliates.
-Licensed under the Apache License, Version 2.0.
-
-Engine
-
-The detection engine (ferret-scan) is Apache-2.0, © Amazon.com, Inc."""
 }
 
 /** Which full-screen About page is currently showing (null = the settings list). */
 enum class AboutPage(val title: String, val body: String) {
     TERMS("Terms & Conditions", AboutContent.terms),
     PRIVACY("Privacy Policy", AboutContent.privacy),
-    LICENSES("Licenses", AboutContent.licenses),
+    // Rendered by LicensesScreen (Licenses.kt), not as a text body.
+    LICENSES("Licenses", ""),
 }
 
 /**
@@ -108,6 +100,10 @@ enum class AboutPage(val title: String, val body: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutPageScreen(page: AboutPage, onBack: () -> Unit) {
+    if (page == AboutPage.LICENSES) {
+        LicensesScreen(onBack)
+        return
+    }
     BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
