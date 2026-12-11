@@ -174,11 +174,81 @@ enum PlacesFlow {
     /// at the moment of doing — the row details and per-place hints carry what to do.
     static let generalHint = "Allow opens the Files screen on that folder; tap Open once."
 
-    /// Where to look, for the row whose Allow was pressed last, so a Files screen that
-    /// opened somewhere else (the starting folder is only a hint) still leaves the user one
-    /// step away.
-    static func hint(focus: PlaceKind?) -> String {
-        focus?.hint ?? generalHint
+    /// The line under the list, or nil for none: where to look, for the row whose Allow
+    /// was pressed last, so a Files screen that opened somewhere else (the starting
+    /// folder is only a hint) still leaves the user one step away; before any was
+    /// pressed, what Allow does.
+    ///
+    /// Only while a folder row offers Allow or Allow again (`foldersToAllow`). The line
+    /// is about that button, and under a list where every folder is allowed it
+    /// explained a button the screen no longer had.
+    ///
+    /// The Photos line is not about a folder. It says where iOS keeps the permission
+    /// that row just asked for, which an allowed Photos row has no button to say, so it
+    /// stays after that row's Allow was pressed, whatever the folder rows offer.
+    static func hint(focus: PlaceKind?, foldersToAllow: Bool) -> String? {
+        if focus == .photos { return PlaceKind.photos.hint }
+        guard foldersToAllow else { return nil }
+        return focus?.hint ?? generalHint
+    }
+
+    // MARK: - A row with nothing to add
+
+    /// The places the Downloads folder can be in on this platform: iCloud Drive while an
+    /// iCloud account is signed in, and On My iPhone. Apple's iPhone User Guide, "Choose
+    /// where to save downloads", gives Safari those two: "the Downloads folder in iCloud
+    /// Drive" and "the Downloads folder on your iPhone"
+    /// (support.apple.com/guide/iphone/iphb3100d149/ios). Its third choice, Other, is "a
+    /// location other than a Downloads folder", which the Downloads row never opened;
+    /// that folder is allowed as another folder. None on the Mac, whose Downloads folder
+    /// is in neither of its other places.
+    static func downloadsHomes(iCloudAvailable: Bool) -> [PlaceKind] {
+        #if os(macOS)
+        return []
+        #else
+        return iCloudAvailable ? [.iCloudDrive, .onMyDevice] : [.onMyDevice]
+        #endif
+    }
+
+    /// Whether an allowed place's grant is the place itself and not a folder inside it.
+    ///
+    /// iCloud Drive is recorded only for its own top folder (`PlaceKind.infer`). On My
+    /// iPhone is recorded for whatever folder the user opened under it, so it is the
+    /// whole place only when that folder is the provider's top one.
+    static func isWholePlace(_ place: ScanPlace) -> Bool {
+        guard place.kind == .onMyDevice else { return true }
+        return place.url?.lastPathComponent == fileProviderRootName
+    }
+
+    /// Whether `place` is a Downloads row with nothing to add: it was never set up, and
+    /// a scan reads the folder anyway, because every place it can be in (`homes`) is
+    /// allowed whole and the scan walks subfolders.
+    ///
+    /// Seen on an iPhone with iCloud Drive and On My iPhone both allowed: Downloads
+    /// still read "Not set up" with an Allow button, as if its files were not scanned,
+    /// and it alone kept "Allow everything" on the screen. Allowing it changed nothing a
+    /// scan reads and added a second row for files the first two already hold.
+    ///
+    /// Never true while a home is missing from the list, was allowed as a folder inside
+    /// it, is not allowed, or lost its access; never when subfolders are not walked
+    /// (`RootOverlap.covers`); never for a Downloads folder the user allowed, which
+    /// keeps its row and its Remove button; and never with no homes at all (the Mac).
+    static func isCoveredDownloads(_ place: ScanPlace, in places: [ScanPlace],
+                                   homes: [PlaceKind], recursive: Bool) -> Bool {
+        guard place.kind == .downloads, place.status == .notSetUp, recursive, !homes.isEmpty else {
+            return false
+        }
+        return homes.allSatisfy { home in
+            places.contains { $0.kind == home && $0.status == .allowed && isWholePlace($0) }
+        }
+    }
+
+    /// The folder places a list has a row for: every place, without a Downloads row that
+    /// has nothing to add. "Allow everything" walks these, so it never asks for a folder
+    /// the list does not show.
+    static func listed(_ places: [ScanPlace], downloadsHomes homes: [PlaceKind],
+                       recursive: Bool) -> [ScanPlace] {
+        places.filter { !isCoveredDownloads($0, in: places, homes: homes, recursive: recursive) }
     }
 
     /// Shown while Keep access between launches is off: a folder allowed then would be
@@ -194,6 +264,9 @@ enum PlacesFlow {
     /// A refused Photos permission is not a prompt: iOS does not ask twice, so its fix is
     /// Open Settings, which leaves the app and cannot be one step of a walk. Folders are
     /// left out while Ferret Scan may not keep them (Keep access between launches is off).
+    ///
+    /// `places` are the rows the list shows (`listed`), so a Downloads folder that needs
+    /// no row is not asked for either.
     static func allowEverythingSteps(photos: PhotosPlaceState?, places: [ScanPlace],
                                      canKeepFolders: Bool) -> [PlaceStep] {
         var steps: [PlaceStep] = []

@@ -67,10 +67,20 @@ final class PlacesModel: ObservableObject {
     private var walk: [PlaceStep] = []
     private var walking = false
 
+    /// Keeps the list current when a setting changes (see `init`).
+    private var settingsChange: AnyCancellable?
+
     init(settings: ScanSettings) {
         self.settings = settings
         self.photos = PlacesModel.currentPhotos()
         self.places = settings.places(probe: true)
+        // Which rows the list has depends on Include subfolders (`listedPlaces`), and so
+        // do the notes under them. That switch is on the same Settings screen as the
+        // list, and this model publishes nothing when it is flipped, so the settings'
+        // own change is passed on.
+        settingsChange = settings.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     static func currentPhotos() -> PhotosPlaceState {
@@ -91,9 +101,20 @@ final class PlacesModel: ObservableObject {
         PlacesFlow.hasAnySource(photosAllowed: photos == .allowed, places: places)
     }
 
+    /// The folder places the list has a row for: every place, without a Downloads row
+    /// that has nothing to add because a scan already reads that folder
+    /// (`PlacesFlow.isCoveredDownloads`). Worked out when it is read, from the settings
+    /// as they are, so the row is back as soon as it has something to add.
+    var listedPlaces: [ScanPlace] {
+        PlacesFlow.listed(
+            places,
+            downloadsHomes: PlacesFlow.downloadsHomes(iCloudAvailable: PlaceAvailability.isICloudAvailable),
+            recursive: settings.recursive)
+    }
+
     /// Whether "Allow everything" has anything to ask.
     var canAllowMore: Bool {
-        !PlacesFlow.allowEverythingSteps(photos: photos, places: places,
+        !PlacesFlow.allowEverythingSteps(photos: photos, places: listedPlaces,
                                          canKeepFolders: canKeepFolders).isEmpty
     }
 
@@ -106,7 +127,11 @@ final class PlacesModel: ObservableObject {
                                includeHidden: settings.includeHidden)
     }
 
-    var hint: String { PlacesFlow.hint(focus: focus) }
+    /// The line under the list; nil while no folder row offers Allow or Allow again.
+    var hint: String? {
+        PlacesFlow.hint(focus: focus,
+                        foldersToAllow: listedPlaces.contains { PlacesFlow.actionTitle(for: $0.status) != nil })
+    }
 
     /// Re-read every status. Probing reads each granted folder's top level once, which is
     /// the only way to tell "allowed" from "access lost" (PlaceStatusEngine).
@@ -213,7 +238,7 @@ final class PlacesModel: ObservableObject {
     /// is not allowed. A cancelled Files screen just moves on to the next one. Kept
     /// deliberately simple: a queue, consumed one prompt at a time.
     func allowEverything() {
-        walk = PlacesFlow.allowEverythingSteps(photos: photos, places: places,
+        walk = PlacesFlow.allowEverythingSteps(photos: photos, places: listedPlaces,
                                                canKeepFolders: canKeepFolders)
         walking = !walk.isEmpty
         continueWalk()
@@ -234,13 +259,15 @@ final class PlacesModel: ObservableObject {
             }
         case .folder(let planned):
             // Re-read the row: an earlier pick in this walk can have allowed it already
-            // (opening iCloud Drive from the Downloads prompt, for instance).
-            let current = places.first { $0.id == planned.id } ?? planned
-            if current.status == .allowed || !canKeepFolders {
+            // (opening iCloud Drive from the Downloads prompt, for instance), or have
+            // left it with nothing to add, so that it has no row any more (Downloads,
+            // once iCloud Drive and On My iPhone were both allowed).
+            guard let current = listedPlaces.first(where: { $0.id == planned.id }),
+                  current.status != .allowed, canKeepFolders else {
                 continueWalk()
-            } else {
-                allow(current)
+                return
             }
+            allow(current)
         }
     }
 }
@@ -262,7 +289,7 @@ struct PlacesListView: View {
 
     var body: some View {
         photosRow
-        ForEach(model.places.filter { showsAutoMapped || $0.kind != .appFolder }) { place in
+        ForEach(model.listedPlaces.filter { showsAutoMapped || $0.kind != .appFolder }) { place in
             folderRow(place)
         }
         anotherFolderRow
@@ -387,8 +414,10 @@ struct PlacesFootnote: View {
             if !model.canKeepFolders {
                 Text(PlacesFlow.keepAccessOffNote)
             }
-            Text(model.hint)
-                .accessibilityIdentifier("PlacesHint")
+            if let hint = model.hint {
+                Text(hint)
+                    .accessibilityIdentifier("PlacesHint")
+            }
         }
     }
 }

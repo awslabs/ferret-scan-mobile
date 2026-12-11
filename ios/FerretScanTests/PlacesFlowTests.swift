@@ -114,9 +114,147 @@ final class PlacesFlowTests: XCTestCase {
     }
 
     func testTheHintFollowsTheRowWhoseAllowWasPressed() {
-        XCTAssertEqual(PlacesFlow.hint(focus: nil), PlacesFlow.generalHint)
-        XCTAssertEqual(PlacesFlow.hint(focus: .downloads), PlaceKind.downloads.hint)
-        XCTAssertEqual(PlacesFlow.hint(focus: .custom), PlaceKind.custom.hint)
+        XCTAssertEqual(PlacesFlow.hint(focus: nil, foldersToAllow: true), PlacesFlow.generalHint)
+        XCTAssertEqual(PlacesFlow.hint(focus: .downloads, foldersToAllow: true), PlaceKind.downloads.hint)
+        XCTAssertEqual(PlacesFlow.hint(focus: .custom, foldersToAllow: true), PlaceKind.custom.hint)
+    }
+
+    /// The line says what Allow does. Under a list where every folder was allowed it
+    /// explained a button the screen did not have.
+    func testThereIsNoHintWhileNoFolderRowOffersAllow() {
+        XCTAssertNil(PlacesFlow.hint(focus: nil, foldersToAllow: false))
+        XCTAssertNil(PlacesFlow.hint(focus: .iCloudDrive, foldersToAllow: false),
+                     "the row whose Allow was pressed is allowed now")
+    }
+
+    /// The Photos line says where iOS keeps that permission, and an allowed Photos row
+    /// has no button that would. It is not about a folder's Allow, so it stays.
+    func testThePhotosLineStaysAfterItsAllowWhateverTheFolderRowsOffer() {
+        XCTAssertEqual(PlacesFlow.hint(focus: .photos, foldersToAllow: false), PlaceKind.photos.hint)
+        XCTAssertEqual(PlacesFlow.hint(focus: .photos, foldersToAllow: true), PlaceKind.photos.hint)
+    }
+
+    // MARK: - A row with nothing to add
+
+    /// On My iPhone allowed as the whole place: its top folder, which iOS names "File
+    /// Provider Storage".
+    private var wholeDevice: ScanPlace {
+        place(.onMyDevice, .allowed, name: PlacesFlow.fileProviderRootName)
+    }
+
+    private let bothHomes: [PlaceKind] = [.iCloudDrive, .onMyDevice]
+
+    private func covered(_ downloads: ScanPlace, with others: [ScanPlace],
+                         homes: [PlaceKind] = [.iCloudDrive, .onMyDevice],
+                         recursive: Bool = true) -> Bool {
+        PlacesFlow.isCoveredDownloads(downloads, in: others + [downloads], homes: homes, recursive: recursive)
+    }
+
+    /// Found on an iPhone with iCloud Drive and On My iPhone both allowed: Downloads read
+    /// "Not set up" with an Allow button, as if its files were not scanned, and it alone
+    /// kept "Allow everything" on the screen. The folder is inside one of the two, so a
+    /// scan was reading it already.
+    func testDownloadsHasNothingToAddOnceEveryPlaceItCanBeInIsAllowed() {
+        let downloads = place(.downloads, .notSetUp)
+        XCTAssertTrue(covered(downloads, with: [place(.iCloudDrive, .allowed), wholeDevice]))
+        XCTAssertTrue(covered(downloads, with: [wholeDevice], homes: [.onMyDevice]),
+                      "signed out of iCloud, the folder can only be on the device")
+    }
+
+    func testDownloadsKeepsItsRowWhileAScanMightNotReadIt() {
+        let downloads = place(.downloads, .notSetUp)
+        let cloud = place(.iCloudDrive, .allowed)
+        XCTAssertFalse(covered(downloads, with: [cloud]), "Safari may be saving to On My iPhone")
+        XCTAssertFalse(covered(downloads, with: [wholeDevice]), "Safari may be saving to iCloud Drive")
+        XCTAssertFalse(covered(downloads, with: [cloud, place(.onMyDevice, .notSetUp)]))
+        XCTAssertFalse(covered(downloads, with: [cloud, place(.onMyDevice, .allowed, name: "Stuff")]),
+                       "a folder opened under On My iPhone is not the whole place")
+        XCTAssertFalse(covered(downloads, with: [place(.iCloudDrive, .accessLost), wholeDevice]),
+                       "a place the scan cannot read covers nothing")
+        XCTAssertFalse(covered(downloads, with: [place(.iCloudDrive, .folderMissing), wholeDevice]))
+        XCTAssertFalse(covered(downloads, with: [cloud, wholeDevice], recursive: false),
+                       "without subfolders a scan reads only the files at the top of each place")
+        XCTAssertFalse(covered(downloads, with: [cloud, wholeDevice], homes: []),
+                       "the Mac's Downloads folder is in none of its other places")
+    }
+
+    func testOnlyADownloadsRowThatWasNeverSetUpIsLeftOut() {
+        let cloud = place(.iCloudDrive, .allowed)
+        for status in [PlaceStatus.allowed, .accessLost, .folderMissing] {
+            XCTAssertFalse(covered(place(.downloads, status), with: [cloud, wholeDevice]),
+                           "\(status.label): a folder the user allowed keeps its row and its Remove")
+        }
+        // No other row is left out, set up or not: the rule knows where the Downloads
+        // folder can be, and nothing about where another folder is.
+        for other in [place(.desktop, .notSetUp), place(.documents, .notSetUp),
+                      place(.custom, .folderMissing, name: "Taxes"), place(.appFolder, .allowed), cloud] {
+            XCTAssertFalse(PlacesFlow.isCoveredDownloads(other, in: [cloud, wholeDevice, other],
+                                                         homes: bothHomes, recursive: true),
+                           "\(other.name) is not the Downloads row")
+        }
+    }
+
+    func testOnMyDeviceIsTheWholePlaceOnlyAtItsTopFolder() {
+        XCTAssertTrue(PlacesFlow.isWholePlace(wholeDevice))
+        XCTAssertFalse(PlacesFlow.isWholePlace(place(.onMyDevice, .allowed, name: "Stuff")))
+        XCTAssertFalse(PlacesFlow.isWholePlace(place(.onMyDevice, .folderMissing,
+                                                     name: PlacesFlow.fileProviderRootName)),
+                       "a grant that no longer resolves names no folder")
+        XCTAssertTrue(PlacesFlow.isWholePlace(place(.iCloudDrive, .allowed, name: "com~apple~CloudDocs")),
+                      "iCloud Drive is recorded only for its own top folder")
+    }
+
+    func testTheListLeavesOutThatRowAndNoOther() {
+        let cloud = place(.iCloudDrive, .allowed)
+        let downloads = place(.downloads, .notSetUp)
+        let taxes = place(.custom, .allowed, name: "Taxes")
+        let all = [cloud, wholeDevice, downloads, taxes]
+        XCTAssertEqual(PlacesFlow.listed(all, downloadsHomes: bothHomes, recursive: true),
+                       [cloud, wholeDevice, taxes])
+        XCTAssertEqual(PlacesFlow.listed(all, downloadsHomes: bothHomes, recursive: false), all,
+                       "the row is back once subfolders are switched off")
+        let oneHome = [cloud, place(.onMyDevice, .notSetUp), downloads]
+        XCTAssertEqual(PlacesFlow.listed(oneHome, downloadsHomes: bothHomes, recursive: true), oneHome)
+    }
+
+    /// "Allow everything" walks the rows the list shows, so a Downloads folder with no
+    /// row is not asked for, and once nothing else is left the button goes too.
+    func testAllowEverythingAsksOnlyForRowsTheListShows() {
+        let downloads = place(.downloads, .notSetUp)
+        let done = PlacesFlow.listed([place(.iCloudDrive, .allowed), wholeDevice, downloads],
+                                     downloadsHomes: bothHomes, recursive: true)
+        XCTAssertEqual(PlacesFlow.allowEverythingSteps(photos: .allowed, places: done, canKeepFolders: true), [])
+
+        // A new phone: nothing is allowed, so every row is listed and asked for.
+        let fresh = [place(.iCloudDrive, .notSetUp), place(.onMyDevice, .notSetUp), downloads]
+        let steps = PlacesFlow.allowEverythingSteps(
+            photos: .notAsked,
+            places: PlacesFlow.listed(fresh, downloadsHomes: bothHomes, recursive: true),
+            canKeepFolders: true)
+        XCTAssertEqual(steps, [.photos, .folder(fresh[0]), .folder(fresh[1]), .folder(downloads)])
+    }
+
+    /// The walk asks in the list's order, and stops asking for Downloads once the two
+    /// places it can be in were allowed on the way. Asked first, Downloads was allowed
+    /// by itself and then listed beside the place it is in.
+    func testDownloadsIsOfferedAfterThePlacesItCanBeIn() throws {
+        let order = PlaceKind.offered
+        let downloads = try XCTUnwrap(order.firstIndex(of: .downloads))
+        for home in PlacesFlow.downloadsHomes(iCloudAvailable: true) {
+            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: home)), downloads, "\(home.title)")
+        }
+    }
+
+    func testThePlacesDownloadsCanBeInFollowThePlatformAndICloud() {
+        #if os(macOS)
+        XCTAssertEqual(PlacesFlow.downloadsHomes(iCloudAvailable: true), [],
+                       "the Mac's Downloads folder is a place of its own")
+        XCTAssertEqual(PlacesFlow.downloadsHomes(iCloudAvailable: false), [])
+        #else
+        XCTAssertEqual(PlacesFlow.downloadsHomes(iCloudAvailable: true), [.iCloudDrive, .onMyDevice])
+        XCTAssertEqual(PlacesFlow.downloadsHomes(iCloudAvailable: false), [.onMyDevice],
+                       "iCloud Drive cannot hold it while no iCloud account is signed in")
+        #endif
     }
 
     // MARK: - Allow everything
