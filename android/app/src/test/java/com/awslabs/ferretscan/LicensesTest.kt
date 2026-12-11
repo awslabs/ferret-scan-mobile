@@ -57,8 +57,9 @@ class LicensesTest {
     }
 
     @Test
-    fun theFullTextsLinkPointsAtThisRepo() {
-        assertEquals("https://github.com/awslabs/ferret-scan-mobile/blob/main/THIRD-PARTY",
-            Licenses.THIRD_PARTY_URL)
+    fun theLinkOpensTheRootOfThisRepo() {
+        // The root, not THIRD-PARTY alone: from there the user reaches every license
+        // text and the documentation.
+        assertEquals("https://github.com/awslabs/ferret-scan-mobile", Licenses.REPO_URL)
     }
 }
