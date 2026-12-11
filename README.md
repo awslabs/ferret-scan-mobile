@@ -381,8 +381,11 @@ so until the builds are signed and notarized. See
   **Allow everything** walks through the prompts in turn. Every grant is kept between
   launches; access that is revoked in Settings or lost to a moved folder shows as
   "Needs attention" with a one-tap fix, and a device scan that had to skip a place
-  reads as partial, never as clean. (`Places.swift`, `PlacesFlow.swift`,
-  `PlacesListView`, `PlacesCard`)
+  reads as partial, never as clean. The list has a row only for a place that adds
+  something to a scan: Downloads has none once iCloud Drive and On My iPhone, which
+  hold it, are both allowed, and the app's own folder is listed only in a build that
+  shares it with the user, which a released build does not. (`Places.swift`,
+  `PlacesFlow.swift`, `PlacesListView`, `PlacesCard`)
 - **Legacy MS Office support** (engine v2.3.0) — `.doc` / `.xls` / `.ppt` (OLE
   Compound File) now scan, both body text and document properties. Before this the
   engine rejected them outright, so nothing in such a file was examined at all.

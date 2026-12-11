@@ -102,6 +102,14 @@ class SafImporter(private val context: Context) {
         val displayName: String,
         /** SAF handle used to stream the bytes when the file is materialized. */
         val uri: Uri,
+        /**
+         * The subfolders between the picked folder and this file, outermost first, as
+         * the provider named them ("Taxes", "2025"). Empty for a file at the top of the
+         * tree. Display only, and UNTRUSTED like [displayName]: a provider chooses these
+         * strings, so they are sanitized where they are drawn (`FindingSource`) and never
+         * used to build a path. The cache path is built from [safe] names, not these.
+         */
+        val folders: List<String> = emptyList(),
     )
 
     /**
@@ -207,6 +215,7 @@ class SafImporter(private val context: Context) {
         out: MutableList<Entry>,
         used: MutableSet<String>,
         depth: Int = 0,
+        folders: List<String> = emptyList(),
     ) {
         // Guard against pathologically (or maliciously) deep SAF trees before they
         // overflow the stack (CWE-674). Files at or above the cap are simply not
@@ -236,10 +245,11 @@ class SafImporter(private val context: Context) {
 
             if (child.isDirectory) {
                 if (!recursive) continue
-                collect(child, File(dest, safe(name)), recursive, includeHidden, out, used, depth + 1)
+                collect(child, File(dest, safe(name)), recursive, includeHidden, out, used, depth + 1,
+                    folders + name)
             } else if (child.isFile) {
                 val cachePath = uniquePath(dest, safe(name), used)
-                out += Entry(cachePath = cachePath, displayName = name, uri = child.uri)
+                out += Entry(cachePath = cachePath, displayName = name, uri = child.uri, folders = folders)
             }
         }
     }

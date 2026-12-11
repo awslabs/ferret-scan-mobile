@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import Combine
 import XCTest
 @testable import FerretScan
 
@@ -34,10 +35,14 @@ final class PlacesTests: XCTestCase {
         // The suite must not depend on whether the host is signed into iCloud; tests
         // that pin the signed-out behavior pass iCloudAvailable explicitly.
         PlaceAvailability.overrideForTesting = true
+        // Nor on whether the build that hosts it shares the app's own folder; the test
+        // of a build that does not passes sharesAppFolder explicitly.
+        PlaceAvailability.appFolderOverrideForTesting = true
     }
 
     override func tearDownWithError() throws {
         PlaceAvailability.overrideForTesting = nil
+        PlaceAvailability.appFolderOverrideForTesting = nil
         for url in lockedFolders { unlock(url) }
         lockedFolders = []
         defaults.removePersistentDomain(forName: suite)
@@ -95,7 +100,7 @@ final class PlacesTests: XCTestCase {
     }
 
     #if os(iOS)
-    func testTheAppsOwnFolderIsAlwaysCoveredWithoutAGrant() throws {
+    func testTheAppsOwnFolderIsCoveredWithoutAGrantInABuildThatSharesIt() throws {
         let settings = ScanSettings(defaults: defaults)
         let own = try XCTUnwrap(row(.appFolder, in: settings))
         XCTAssertEqual(own.status, .allowed, "no permission to ask for")
@@ -106,8 +111,94 @@ final class PlacesTests: XCTestCase {
         // Even with remembering off: the app folder is not a remembered grant.
         settings.rememberLastFolder = false
         XCTAssertEqual(row(.appFolder, in: settings)?.status, .allowed)
+        XCTAssertTrue(samePath(ScanSettings.appFolderRoots().first, ScanSettings.appFolderURL),
+                      "and a device scan reads it")
+        XCTAssertEqual(ScanSettings.appFolderRoots().count, 1)
+    }
+
+    /// A released build does not share its Documents folder with the user: the folder is
+    /// not in the Files app, and its user can put no file in it. The list named it as a
+    /// place all the same ("Ferret Scan's folder", Allowed), counted it in "Scanning N
+    /// places", and every device scan read it (seen on an iPhone, 2026-12-11).
+    func testTheAppsOwnFolderIsNoPlaceInABuildThatDoesNotShareIt() {
+        let settings = ScanSettings(defaults: defaults)
+        let places = settings.places(sharesAppFolder: false)
+        XCTAssertFalse(places.contains { $0.kind == .appFolder })
+        XCTAssertEqual(places.map { $0.kind }, PlaceKind.offered.filter { $0.isFolder },
+                       "the offered folders, and nothing else")
+        XCTAssertEqual(PlacesFlow.allowedCount(photos: .notAsked, places: places), 0,
+                       "so it is not counted either")
+        XCTAssertFalse(PlacesFlow.hasAnySource(photosAllowed: false, places: places),
+                       "with nothing allowed, Scan My Device opens the places screen")
+        XCTAssertEqual(ScanSettings.appFolderRoots(shared: false), [], "and no scan reads it")
+
+        // The default follows the build, here pinned to one that does not share it.
+        PlaceAvailability.appFolderOverrideForTesting = false
+        XCTAssertNil(row(.appFolder, in: settings))
+        XCTAssertEqual(ScanSettings.appFolderRoots(), [])
+    }
+
+    /// The model behind the list, with real folders and real grants, so this breaks if
+    /// the wiring breaks and not only the rule (PlacesFlowTests has the rule). Once
+    /// iCloud Drive and On My iPhone are both allowed whole, Downloads has no row, no
+    /// folder is left for "Allow everything", and no line explains a button that is not
+    /// there. Switching Include subfolders off brings the row back, and the model says
+    /// it changed: that switch is on the same screen as the list.
+    func testTheModelLeavesDownloadsOutOnceBothPlacesItCanBeInAreAllowed() throws {
+        let settings = ScanSettings(defaults: defaults)
+        settings.recursive = true
+        let model = PlacesModel(settings: settings)
+        func folderSteps() -> [PlaceStep] {
+            PlacesFlow.allowEverythingSteps(photos: nil, places: model.listedPlaces, canKeepFolders: true)
+        }
+        XCTAssertTrue(model.listedPlaces.contains { $0.kind == .downloads }, "nothing is allowed yet")
+        XCTAssertEqual(model.hint, PlacesFlow.generalHint)
+
+        // An iCloudDrive record can only come from the real iCloud folder, so the test
+        // writes the record the way ScanSettings stores it.
+        let data = try XCTUnwrap(PlaceGrantResolver.bookmarkData(for: try folder("Cloud")))
+        let cloud = PlaceRecord(kind: .iCloudDrive, grant: .bookmark(data), name: "iCloud Drive", addedAt: Date())
+        defaults.set(try JSONEncoder().encode([cloud]), forKey: "scanPlaces")
+        model.refresh()
+        XCTAssertTrue(model.listedPlaces.contains { $0.kind == .downloads },
+                      "On My iPhone is not allowed, and Safari may be saving there")
+
+        settings.saveBookmark(for: try folder(PlacesFlow.fileProviderRootName), kind: .onMyDevice)
+        model.refresh()
+        XCTAssertEqual(model.listedPlaces.map { $0.kind }, [.iCloudDrive, .onMyDevice, .appFolder])
+        XCTAssertTrue(model.listedPlaces.allSatisfy { $0.status == .allowed })
+        XCTAssertTrue(model.places.contains { $0.kind == .downloads && $0.status == .notSetUp },
+                      "the place is still known, it only has no row")
+        XCTAssertEqual(folderSteps(), [], "Allow everything has no folder left to ask for")
+        XCTAssertNil(model.hint)
+
+        var changes = 0
+        let watching = model.objectWillChange.sink { changes += 1 }
+        defer { watching.cancel() }
+        settings.recursive = false
+        XCTAssertGreaterThan(changes, 0, "the list is drawn again when the setting it depends on changes")
+        XCTAssertTrue(model.listedPlaces.contains { $0.kind == .downloads },
+                      "without subfolders a scan reads only the top of each place")
+        XCTAssertEqual(folderSteps().count, 1)
+        XCTAssertEqual(model.hint, PlacesFlow.generalHint)
     }
     #endif
+
+    /// Whether the folder is shared is read from the build's own Info.plist (Apple's
+    /// `UIFileSharingEnabled`). The Mac app never has that key.
+    func testWhetherTheAppsOwnFolderIsSharedFollowsTheBuild() {
+        PlaceAvailability.appFolderOverrideForTesting = nil
+        #if os(macOS)
+        XCTAssertFalse(PlaceAvailability.sharesAppFolder)
+        #else
+        let key = Bundle.main.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool
+        XCTAssertEqual(PlaceAvailability.sharesAppFolder, key ?? false)
+        #endif
+        PlaceAvailability.appFolderOverrideForTesting = false
+        XCTAssertFalse(PlaceAvailability.sharesAppFolder)
+        PlaceAvailability.appFolderOverrideForTesting = true
+        XCTAssertTrue(PlaceAvailability.sharesAppFolder)
+    }
 
     func testICloudDriveIsNotOfferedWhileSignedOutButAGrantStaysListed() throws {
         let settings = ScanSettings(defaults: defaults)

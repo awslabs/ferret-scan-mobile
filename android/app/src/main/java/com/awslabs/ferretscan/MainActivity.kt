@@ -951,6 +951,8 @@ private fun FileDetailDestination(
             verifyingAi = path in state.verifyingAiPaths,
             onVerifyAi = { ids -> vm.verifyWithAI(path, ids) },
             onUndoAiVerdict = { id -> vm.clearAiVerdict(id) },
+            // Re-read when the findings change: a photo's picture arrives with its result.
+            source = remember(path, findings) { vm.sourceOf(path) },
         )
         doc != null -> NotYetScannedScreen(
             name = doc.name,

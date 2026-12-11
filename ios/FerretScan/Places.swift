@@ -38,7 +38,9 @@ enum PlaceKind: String, Codable, CaseIterable {
     case onMyDevice
     /// iOS: the app's own Documents folder ("On My iPhone > Ferret Scan"). Readable
     /// without any grant, so it is never recorded: `places()` synthesizes it, always
-    /// allowed, and the device scan covers it. Never offered (nothing to allow).
+    /// allowed, and the device scan covers it. Never offered (nothing to allow). A place
+    /// only in a build that shares that folder with the user
+    /// (`PlaceAvailability.sharesAppFolder`); a released build does not.
     case appFolder
     /// macOS only.
     case desktop
@@ -50,11 +52,17 @@ enum PlaceKind: String, Codable, CaseIterable {
     /// The places offered on this platform, in the order the setup list shows them.
     /// `appFolder` is deliberately absent: it needs no Allow, so it is synthesized by
     /// `ScanSettings.places()` instead of offered.
+    ///
+    /// On iOS, Downloads comes after iCloud Drive and On My iPhone, because it is a
+    /// folder inside one of them. "Allow everything" asks in this order, so the two are
+    /// answered first and Downloads is asked about only when they do not already hold
+    /// it (`PlacesFlow.isCoveredDownloads`). Asked first, it was allowed by itself and
+    /// then listed beside the place it is in.
     static var offered: [PlaceKind] {
         #if os(macOS)
         return [.downloads, .desktop, .documents, .iCloudDrive]
         #else
-        return [.photos, .downloads, .iCloudDrive, .onMyDevice]
+        return [.photos, .iCloudDrive, .onMyDevice, .downloads]
         #endif
     }
 
@@ -343,6 +351,30 @@ enum PlaceAvailability {
         // The UI-test hook (DEBUG-only, like every LaunchOptions hook).
         if let forced = LaunchOptions.icloudAvailable { return forced }
         return FileManager.default.ubiquityIdentityToken != nil
+    }
+
+    /// Tests pin this so a suite never depends on the build that hosts it.
+    static var appFolderOverrideForTesting: Bool?
+
+    /// Whether this build shares the app's own Documents folder with the user, which is
+    /// what makes that folder a place ("On My iPhone > Ferret Scan").
+    ///
+    /// Apple's key for it is `UIFileSharingEnabled`: with it "your app can share files
+    /// with the user", from the Documents folder, and "The default value is NO"
+    /// (developer.apple.com/documentation/bundleresources/information-property-list/uifilesharingenabled).
+    /// A development build carries the key, for the test files kept in that folder. The
+    /// release lane removes it and fails a build that still has it (release-apple.yml),
+    /// so a released app shows no such folder in the Files app. It takes no files from
+    /// other apps either (no document types, no share extension) and writes none there
+    /// itself. Its list still named the folder as a place, counted it in "Scanning N
+    /// places", and read it on every device scan: a place nobody can open or put a file
+    /// in. Read from the build's own Info.plist and not from DEBUG: a Release build made
+    /// by hand keeps the key (ios/project.yml), and its folder is real.
+    static var sharesAppFolder: Bool {
+        if let pinned = appFolderOverrideForTesting { return pinned }
+        // The UI-test hook (DEBUG-only, like every LaunchOptions hook).
+        if let forced = LaunchOptions.appFolderShared { return forced }
+        return Bundle.main.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool ?? false
     }
 }
 

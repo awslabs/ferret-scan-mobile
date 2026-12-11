@@ -7,12 +7,12 @@
   dynamic color, dark/light) is done in Compose (FerretScanTheme); this window
   theme just provides transparent system bars and a neutral window background so
   Compose owns the surface. Replaces the legacy android:Theme.Material.Light.
+  The display-cutout mode is API 27+, so it is added in values-v27/themes.xml.
 -->
 <resources>
     <style name="Theme.FerretScan" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>
