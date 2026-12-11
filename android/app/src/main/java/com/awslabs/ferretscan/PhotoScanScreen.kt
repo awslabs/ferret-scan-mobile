@@ -648,7 +648,11 @@ private fun PhotoResultCard(
             // how they tell which photo this is. Decoded only while revealed and released
             // on hide, so the glyph above stays the masked state's only image.
             photo.uri?.let { uri ->
-                RowSourceHeader(RowSource(place = photo.place, pictures = listOf(uri)), revealed = revealing)
+                RowSourceHeader(
+                    RowSource(place = photo.place, pictures = listOf(uri),
+                        fileNames = listOfNotNull(photo.fileName)),
+                    revealed = revealing,
+                )
             }
             // AI second opinion banner — only once raw values are on screen and the
             // device supports it (the model never sees masked values).

@@ -95,6 +95,14 @@ class FindingSourceTest {
         assertNull(FindingSource.photoBreadcrumb("/"))
     }
 
+    @Test
+    fun aPhotoFileNameIsSanitizedAndBlankIsUnknown() {
+        assertEquals("IMG_2041.jpg", FindingSource.photoFileName("IMG_2041.jpg"))
+        assertEquals("gpj.exe", FindingSource.photoFileName("\u202Egpj.exe"))
+        assertNull(FindingSource.photoFileName("  "))
+        assertNull(FindingSource.photoFileName(null))
+    }
+
     // MARK: Preview support
 
     @Test

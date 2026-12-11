@@ -69,6 +69,10 @@ object FindingSource {
         return folderBreadcrumb(INTERNAL_STORAGE, folders)
     }
 
+    /** A photo's file name for display, or null when the provider gave none. */
+    fun photoFileName(displayName: String?): String? =
+        displayName?.displaySafe?.trim()?.takeIf { it.isNotEmpty() }
+
     /**
      * The row label for the photo at [index] (0-based) in a scan, matching iOS's
      * "Photo 9 · 5 Dec 2026, 14:03". The number stays even when the date is known:

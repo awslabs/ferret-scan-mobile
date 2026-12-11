@@ -61,6 +61,9 @@ class PhotoScanner(private val context: Context) {
         // Its album in words ("Internal storage › DCIM › Camera"), when the media store
         // says. Live-session only: never written into an Insights record.
         val place: String? = null,
+        // The photo's own file name ("IMG_2041.jpg"), sanitized, when the provider says.
+        // Live-session only, like [place].
+        val fileName: String? = null,
     )
 
     /**
@@ -211,7 +214,7 @@ class PhotoScanner(private val context: Context) {
                             // A per-RESULT unique id (scan generation + position), so a stale
                             // in-flight reveal from a previous scan can never match a row in a
                             // fresh scan (index-only ids repeat across scans and would collide).
-                            produced = PhotoResult("g$gen-$idx", label, ff, outcome.text, uri, info.place)
+                            produced = PhotoResult("g$gen-$idx", label, ff, outcome.text, uri, info.place, info.fileName)
                             results += produced
                         }
                         else -> {
@@ -255,7 +258,7 @@ class PhotoScanner(private val context: Context) {
     }
 
     /** When a photo was taken and which album holds it, as far as the media store says. */
-    private data class PhotoInfo(val takenAtMillis: Long?, val place: String?)
+    private data class PhotoInfo(val takenAtMillis: Long?, val place: String?, val fileName: String? = null)
 
     /**
      * Read [uri]'s date and album. Best-effort and never fatal: a provider that answers
@@ -277,8 +280,13 @@ class PhotoScanner(private val context: Context) {
                     ?.takeUnless { c.isNull(it) }?.let { c.getString(it) }
                 val taken = long(android.provider.MediaStore.MediaColumns.DATE_TAKEN)
                     ?: long(android.provider.MediaStore.MediaColumns.DATE_MODIFIED)?.times(1000)
-                PhotoInfo(taken, FindingSource.photoBreadcrumb(
-                    string(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)))
+                PhotoInfo(
+                    taken,
+                    FindingSource.photoBreadcrumb(string(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)),
+                    // DISPLAY_NAME is answered by the media store AND the photo picker, so
+                    // a picked photo, which has no album, still has a name.
+                    FindingSource.photoFileName(string(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)),
+                )
             }
         }.getOrNull() ?: PhotoInfo(null, null)
     }

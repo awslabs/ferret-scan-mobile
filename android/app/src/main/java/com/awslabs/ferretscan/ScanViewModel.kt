@@ -463,7 +463,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * scan content, and a picture is drawn only while a value is revealed, which needs
      * [photoResults] back first.
      */
-    private val photoSources = ConcurrentHashMap<String, Pair<List<Uri>, String?>>()
+    private val photoSources = ConcurrentHashMap<String, PhotoSources>()
+
+    /** What [photoSources] holds per row: handles, the first known album, and file names. */
+    private data class PhotoSources(val uris: List<Uri>, val place: String?, val names: List<String>)
 
     /**
      * The folder each device-scan entry came from, by cache path. A device scan walks
@@ -1485,8 +1488,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun sourceOf(path: String): RowSource? {
         if (isPhotoPath(path)) {
-            val (uris, place) = photoSources[path] ?: return null
-            return RowSource(place = place, pictures = uris)
+            val src = photoSources[path] ?: return null
+            return RowSource(place = src.place, pictures = src.uris, fileNames = src.names)
         }
         val name = _state.value.findingsByPath[path]?.name ?: path.displaySafeFileName
         entryByCachePath[path]?.let { entry ->
@@ -2002,8 +2005,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             p.result != null -> {
                 photoResults[p.result.findings.path] = p.result
                 p.result.uri?.let { uri ->
-                    photoSources.merge(p.result.findings.path, listOf(uri) to p.result.place) { old, new ->
-                        if (uri in old.first) old else (old.first + new.first) to (old.second ?: new.second)
+                    val add = PhotoSources(listOf(uri), p.result.place, listOfNotNull(p.result.fileName))
+                    photoSources.merge(p.result.findings.path, add) { old, new ->
+                        if (uri in old.uris) old
+                        else PhotoSources(old.uris + new.uris, old.place ?: new.place, old.names + new.names)
                     }
                 }
                 Triple(p.result.findings.path, p.result.label, p.result.findings)

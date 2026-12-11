@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -77,6 +78,8 @@ data class RowSource(
     val place: String?,
     /** The photo(s) behind a `photo:` row. Several when photos share the row's text. */
     val pictures: List<Uri> = emptyList(),
+    /** Those photos' file names ("IMG_2041.jpg"), sanitized; empty when unknown. */
+    val fileNames: List<String> = emptyList(),
     /** The document behind a file row. */
     val document: DocumentRef? = null,
 )
@@ -140,6 +143,17 @@ internal object PreviewSupport {
 fun RowSourceHeader(source: RowSource, revealed: Boolean, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (source.fileNames.isNotEmpty()) {
+            val names = source.fileNames.joinToString(", ")
+            Row(verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics { contentDescription = "File: $names" }) {
+                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(6.dp))
+                Text(names, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         source.place?.let { place ->
             Row(verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.semantics { contentDescription = "Location: $place" }) {
