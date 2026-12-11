@@ -515,6 +515,20 @@ class PhotoScanner(private val context: Context) {
             }
         }
 
+        /**
+         * The [PhotoRef] for each row in [results], for the Insights record: the first
+         * photo's handle and name per identity (a row stands for every photo holding
+         * the same text; one handle is enough to open it again).
+         */
+        fun refsOf(results: List<PhotoResult>): Map<String, PhotoRef> {
+            val out = LinkedHashMap<String, PhotoRef>()
+            for (r in results) {
+                val uri = r.uri?.toString() ?: continue
+                out.putIfAbsent(r.findings.path, PhotoRef(uri, r.fileName))
+            }
+            return out
+        }
+
         /** Content identity for a photo's OCR text: `photo:<FNV-1a-64 hex>`. */
         fun photoIdentity(text: String): String = "photo:${fnv1a(text)}"
 

@@ -2142,13 +2142,13 @@ rules:
         finding_type: API_KEY_OR_SECRET
         line_number: "243"
     - id: SUP-00000190
-      hash: 95e065042b2c8ce921a7dfced85c6e453122f5f3443b3f95e86916fde45ef3bf # pragma: allowlist secret
+      hash: 762e4e07ecaaca222a57232fe496f943bd63e4ad1ab6ba21411011d727cb2f37 # pragma: allowlist secret
       reason: 'False positive on an identifier, not a value: a freshly minted random UUID that groups one device scan''s per-location Insights records. A random UUID is not a credential. Re-anchored from SUP-00000186 after the line moved into scanDevice.'
       enabled: true
       created_at: 2026-12-01T17:05:54.768567-05:00
-      last_seen_at: 2026-12-11T16:26:12.348902-05:00
+      last_seen_at: 2026-12-11T16:49:29.883646-05:00
       metadata:
         confidence: "95.00"
         filename: ScanViewModel.kt
         finding_type: API_KEY_OR_SECRET
-        line_number: "1774"
+        line_number: "1877"

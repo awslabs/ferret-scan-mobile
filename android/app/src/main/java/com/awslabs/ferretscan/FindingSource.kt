@@ -49,8 +49,8 @@ object FindingSource {
     /**
      * A document read from a real path (Deep scan's direct roots): the folder that holds
      * it, under "Internal storage" when it is in shared storage. Null for a path outside
-     * shared storage, which on a phone means the app's own sample data: naming the app's
-     * private directory would be noise, and the row's name already says what it is.
+     * shared storage (another volume, or a private directory): naming it would be noise,
+     * and the row's name already says what it is.
      */
     fun directPathBreadcrumb(path: String): String? {
         val root = STORAGE_ROOTS.firstOrNull { path.startsWith(it) } ?: return null
@@ -101,17 +101,79 @@ object FindingSource {
      * photo says "Photo". This is iOS's `InsightsDetailView.displayName`, ported: before
      * it, Android drew the hash itself as the photo's name.
      */
-    fun insightsNames(paths: Collection<String>): Map<String, String> {
+    fun insightsNames(
+        paths: Collection<String>,
+        // A photo's saved file name ([PhotoRef.name]), when the record kept one: then the
+        // photo is named "IMG_2041.jpg", the name the user's gallery shows.
+        photoNames: Map<String, String?> = emptyMap(),
+    ): Map<String, String> {
         val photos = paths.filter { it.startsWith(PHOTO_PREFIX) }.distinct().sorted()
         val ordinal = photos.withIndex().associate { (i, p) -> p to i + 1 }
         return paths.distinct().associateWith { path ->
             when {
                 !path.startsWith(PHOTO_PREFIX) -> path.displaySafeFileName
+                photoFileName(photoNames[path]) != null -> photoFileName(photoNames[path])!!
                 photos.size > 1 -> "Photo ${ordinal.getValue(path)}"
                 else -> "Photo"
             }
         }
     }
+}
+
+/**
+ * A history record's findings grouped by file, for Scan Detail's "Finding Locations".
+ *
+ * Narrowed to the bands the app reports ([sensitivity]), as the record's totals already
+ * are: the list under "Total Findings: 74" must add up to 74. [band], when set, narrows
+ * to one band, which is what tapping a High/Med/Low count does.
+ */
+object HistoryLocations {
+    /** One location of a scan in Scan Detail: its record, files, and display names. */
+    data class Section(
+        val record: ScanRecord,
+        val files: Map<String, List<SignedFinding>>,
+        val names: Map<String, String>,
+    ) {
+        val count: Int get() = files.values.sumOf { it.size }
+    }
+
+    /**
+     * [records] as Scan Detail sections: locations with nothing at this level dropped, and
+     * the rest worst first (most High, then Medium, then Low), so the location to look at
+     * is at the top.
+     */
+    fun sections(
+        records: List<ScanRecord>,
+        sensitivity: FindingSensitivity,
+        band: Confidence? = null,
+    ): List<Section> = records.map { r ->
+        val files = group(r.findings, sensitivity, band)
+        Section(r, files, FindingSource.insightsNames(files.keys, r.photoRefs.mapValues { it.value.name }))
+    }.filter { it.files.isNotEmpty() }
+        .sortedWith(compareByDescending<Section> { s -> s.files.values.sumOf { l -> l.count { it.confidence == Confidence.HIGH } } }
+            .thenByDescending { s -> s.files.values.sumOf { l -> l.count { it.confidence == Confidence.MEDIUM } } }
+            .thenByDescending { it.count })
+
+    /** The scan's band totals at [sensitivity]: the sum over its locations. */
+    fun totals(records: List<ScanRecord>, sensitivity: FindingSensitivity): HomeLandingData.Bands {
+        val b = records.map { HomeLandingData.bandsOf(it, sensitivity) }
+        return HomeLandingData.Bands(b.sumOf { it.high }, b.sumOf { it.medium }, b.sumOf { it.low })
+    }
+
+    /** Every record of [record]'s scan session, newest first; just [record] when it has none. */
+    fun sessionOf(records: List<ScanRecord>, record: ScanRecord): List<ScanRecord> =
+        if (record.sessionId.isEmpty()) listOf(record)
+        else records.filter { it.sessionId == record.sessionId }.sortedByDescending { it.dateMillis }
+
+    fun group(
+        findings: List<SignedFinding>,
+        sensitivity: FindingSensitivity,
+        band: Confidence? = null,
+    ): Map<String, List<SignedFinding>> =
+        findings
+            .filter { sensitivity.includes(it.confidence) && (band == null || it.confidence == band) }
+            .groupBy { it.signature.filePath }
+            .toSortedMap()
 }
 
 /**

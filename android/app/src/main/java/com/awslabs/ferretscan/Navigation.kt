@@ -35,12 +35,19 @@ object Routes {
     const val PHOTOS = "photos"
 
     // Patterns (registered with the NavHost).
-    const val INSIGHTS_DETAIL_PATTERN = "insights/{recordId}"
+    const val INSIGHTS_DETAIL_PATTERN = "insights/{recordId}?band={band}&session={session}"
     const val RESULTS_PATTERN = "results?mode={mode}&type={type}&conf={conf}&verdict={verdict}&health={health}"
     const val FILE_PATTERN = "file?path={path}&focus={focus}"
 
-    /** Route to the per-scan Insights detail for [recordId]. */
-    fun insightsDetail(recordId: String) = "insights/${Uri.encode(recordId)}"
+    /**
+     * Route to the Insights detail for [recordId]. With [session], the detail shows every
+     * record of that record's scan session (the Home "Latest scan" card and the widget,
+     * which show the session's totals); without, just that one location.
+     */
+    fun insightsDetail(recordId: String, band: Confidence? = null, session: Boolean = false): String {
+        val args = listOfNotNull(band?.let { "band=${it.name}" }, if (session) "session=true" else null)
+        return "insights/${Uri.encode(recordId)}" + if (args.isEmpty()) "" else "?" + args.joinToString("&")
+    }
 
     /** Route to All Results opened with [filter] pre-applied (Dashboard deep-links). */
     fun results(filter: ResultsFilter = ResultsFilter.none): String {
@@ -81,7 +88,11 @@ object Routes {
     )
 
     /** The nav arguments for [INSIGHTS_DETAIL_PATTERN]. */
-    val insightsDetailArgs = listOf(navArgument("recordId") { type = NavType.StringType })
+    val insightsDetailArgs = listOf(
+        navArgument("recordId") { type = NavType.StringType },
+        navArgument("band") { type = NavType.StringType; nullable = true; defaultValue = null },
+        navArgument("session") { type = NavType.BoolType; defaultValue = false },
+    )
 
     /** Decode a [ResultsFilter] from a results back-stack entry's arguments. */
     fun filterFrom(entry: NavBackStackEntry): ResultsFilter {

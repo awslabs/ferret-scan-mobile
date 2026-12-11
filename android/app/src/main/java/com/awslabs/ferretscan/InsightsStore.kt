@@ -71,6 +71,13 @@ data class SignedFinding(
 )
 
 /** One completed scan event, stored persistently. Mirrors iOS `ScanRecord`. */
+/**
+ * Where a photo row of a record can be found again: its media-store handle and its file
+ * name. A handle and a name, never the image or its text, and only for photos that had
+ * findings. iOS keeps the photo library identifier for the same reason (SPEC §2.11).
+ */
+data class PhotoRef(val uri: String, val name: String? = null)
+
 data class ScanRecord(
     val id: String,               // stable unique id (UUID string)
     val dateMillis: Long,         // epoch millis; stamped by the caller
@@ -102,6 +109,12 @@ data class ScanRecord(
      * migration took.
      */
     val remediatedCount: Int = 0,
+    /**
+     * For a photo record: each `photo:<hash>` row's [PhotoRef], so Scan Detail can name
+     * the photo and open it again. Empty for folders, and for records written before this
+     * field, which then show "Photo N" as before.
+     */
+    val photoRefs: Map<String, PhotoRef> = emptyMap(),
     /**
      * A stable fingerprint of WHAT THIS SCAN WAS ABLE TO FIND, so two scans of the same
      * location are only compared when they were looking for the same things.
@@ -626,6 +639,16 @@ object InsightsJson {
                 put("remediatedCount", r.remediatedCount)
                 put("coverageKey", r.coverageKey)
                 put("sessionId", r.sessionId)
+                if (r.photoRefs.isNotEmpty()) {
+                    put("photoRefs", JSONObject().apply {
+                        r.photoRefs.forEach { (id, ref) ->
+                            put(id, JSONObject().apply {
+                                put("uri", ref.uri)
+                                ref.name?.let { put("name", it) }
+                            })
+                        }
+                    })
+                }
                 put("findings", sigs)
             })
         }
@@ -696,6 +719,8 @@ object InsightsJson {
                     // Absent in pre-session records → empty, which latestSession reads as a
                     // session of one. That is precisely what those records were.
                     sessionId = o.optString("sessionId"),
+                    // Absent before photo refs were kept → empty, which shows "Photo N".
+                    photoRefs = decodePhotoRefs(o.optJSONObject("photoRefs")),
                 ))
             }  // a malformed record is skipped, not fatal
         }
@@ -709,6 +734,18 @@ object InsightsJson {
      * is NOT one of them — see decodeOrNull.
      */
     fun decode(json: String): List<ScanRecord> = decodeOrNull(json) ?: emptyList()
+
+    /** A ref without a usable uri is dropped, never guessed. */
+    private fun decodePhotoRefs(o: JSONObject?): Map<String, PhotoRef> {
+        if (o == null) return emptyMap()
+        val out = LinkedHashMap<String, PhotoRef>()
+        for (key in o.keys()) {
+            val ref = o.optJSONObject(key) ?: continue
+            val uri = ref.optString("uri").takeIf { it.startsWith("content://") } ?: continue
+            out[key] = PhotoRef(uri, ref.optString("name").ifEmpty { null })
+        }
+        return out
+    }
 }
 
 /**
@@ -802,11 +839,19 @@ class InsightsStore(context: Context) {
         findingsByPath: Map<String, FileFindings>,
         coverageKey: String = "",
         sessionId: String = "",
+        photoRefs: Map<String, PhotoRef> = emptyMap(),
     ): String {
         records = InsightsMath.appended(
             records, id, dateMillis, folderPath, folderName, totalFiles, findingsByPath,
             coverageKey, sessionId,
-        )
+        ).let { all ->
+            if (photoRefs.isEmpty()) all
+            // Only refs for rows this record holds, so a ref cannot outlive its finding.
+            else all.map { r ->
+                if (r.id != id) r
+                else r.copy(photoRefs = photoRefs.filterKeys { k -> r.findings.any { it.signature.filePath == k } })
+            }
+        }
         return InsightsJson.encode(records)
     }
 

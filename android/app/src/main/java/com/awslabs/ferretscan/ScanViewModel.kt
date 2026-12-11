@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -691,7 +693,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A folder was picked (ACTION_OPEN_DOCUMENT_TREE). Import + scan it. */
-    fun selectTree(treeUri: Uri, label: String) {
+    fun selectTree(treeUri: Uri, label: String, scanNow: Boolean = false) {
         deviceSession = false
         // Switching folders with remembering OFF: drop the previous folder's standing grant
         // so it doesn't linger with access (a no-op for a transient grant). With it on, the
@@ -705,7 +707,103 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (settings.value.rememberLastFolder) {
             viewModelScope.launch { rememberTree(treeUri) }
         }
-        reload(thenScanContents = false)
+        reload(thenScanContents = scanNow)
+    }
+
+    // MARK: - Opening a file from history
+
+    /**
+     * Where a file or photo in [record] can be opened: in the current session, after a
+     * rescan of its location, or not at all (and why). Reads nothing.
+     *
+     * The session is checked first under both path layouts: a folder recorded on its own
+     * and the same folder inside a device scan name the same file differently (the device
+     * scan mirrors each folder under its own subdirectory; see [SafImporter.singleTreePath]).
+     */
+    fun historyTarget(record: ScanRecord, filePath: String): HistoryTarget {
+        val st = _state.value
+        val name = FindingSource.insightsNames(listOf(filePath),
+            record.photoRefs.mapValues { it.value.name }).getValue(filePath)
+        val candidates = buildList {
+            add(filePath)
+            if (record.folderPath.startsWith("content://")) {
+                add(importer.deviceTreePath(filePath, treeSubdir(record.folderPath)))
+            }
+        }
+        candidates.firstOrNull { it in st.findingsByPath }?.let { return HistoryTarget.Open(it) }
+        val folder = record.folderName.displaySafe
+        return when {
+            isPhotoPath(filePath) -> when (record.photoRefs[filePath]) {
+                null -> HistoryTarget.Unavailable(
+                    "This scan didn't keep a link to the photo. Scan your photos again to see it.")
+                else -> HistoryTarget.NeedsRescan(name, "this photo")
+            }
+            record.folderPath.startsWith("content://") -> {
+                val held = getApplication<Application>().contentResolver.persistedUriPermissions
+                    .any { it.uri.toString() == record.folderPath && it.isReadPermission }
+                if (held) HistoryTarget.NeedsRescan(name, folder)
+                else HistoryTarget.Unavailable(
+                    "Ferret Scan no longer has access to $folder. Pick the folder again to scan it.")
+            }
+            record.folderPath == PhotoScanner.INSIGHTS_FOLDER_PATH -> HistoryTarget.Unavailable(
+                "Scan your photos again to see this one.")
+            // A direct path is a Deep-scan folder (sample data, the other kind, is gone).
+            File(record.folderPath).isDirectory && DeepScanAccess.isGranted() ->
+                HistoryTarget.NeedsRescan(name, folder)
+            else -> HistoryTarget.Unavailable(
+                "$folder can't be read right now. Turn on All-files access for Deep scan, then try again.")
+        }
+    }
+
+    /**
+     * Rescan the location of [filePath] in [record], then report where the file is in the new
+     * session (null when the scan did not find it: moved, renamed, deleted, or stopped).
+     *
+     * A folder rescan is a normal scan and is recorded to Insights like any other. A PHOTO
+     * rescan reads only that one photo and is deliberately NOT recorded: a one-photo record
+     * under the photo location would supersede the full photo scan and report every other
+     * photo as cleaned up.
+     */
+    fun rescanForHistory(record: ScanRecord, filePath: String, onDone: (String?) -> Unit) {
+        val started = when {
+            isPhotoPath(filePath) -> record.photoRefs[filePath]?.let {
+                rescanPhotoFromHistory(Uri.parse(it.uri)); true
+            } ?: false
+            record.folderPath.startsWith("content://") -> {
+                selectTree(Uri.parse(record.folderPath), record.folderName, scanNow = true); true
+            }
+            else -> { selectDirectPath(record.folderPath, record.folderName, thenScanContents = true); true }
+        }
+        if (!started) { onDone(null); return }
+        viewModelScope.launch {
+            // Wait for the scan to begin, then to end; a scan that never starts (all
+            // detectors off) ends the wait at the timeout instead of hanging it.
+            withTimeoutOrNull(5_000) { _state.first { it.isScanning || it.isDetecting } }
+            _state.first { !it.isScanning && !it.isDetecting }
+            val found = filePath.takeIf { it in _state.value.findingsByPath }
+            if (found == null) {
+                _state.update {
+                    it.copy(errorMessage = "Couldn't find it in ${record.folderName.displaySafe} " +
+                        "after scanning again. It may have moved, been renamed or deleted.")
+                }
+            }
+            onDone(found)
+        }
+    }
+
+    /** One photo, read again for a history link. Its own session; not recorded (see above). */
+    private fun rescanPhotoFromHistory(uri: Uri) {
+        if (!guardDetectorsEnabled()) return
+        resetScan()
+        folderLabel = PHOTOS_LABEL
+        _state.update { it.copy(hasFolder = true, folderName = PHOTOS_LABEL, canRefresh = false) }
+        scanJob = viewModelScope.launch {
+            try {
+                runPhotoPass(activeChecks(), listOf(uri))
+            } finally {
+                _state.update { it.copy(isScanning = false, isDetecting = false, contentScanCompleted = true) }
+            }
+        }
     }
 
     /**
@@ -1396,7 +1494,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanStartResetGeneration = insights.resetGeneration
     }
 
-    fun recordPhotoScan(findingsByPath: Map<String, FileFindings>, totalScanned: Int) {
+    fun recordPhotoScan(
+        findingsByPath: Map<String, FileFindings>,
+        totalScanned: Int,
+        photoRefs: Map<String, PhotoRef> = emptyMap(),
+    ) {
         // Telemetry first, and OUTSIDE both guards below: a photo scan that found
         // nothing is a completed scan worth counting (and is the interesting case for
         // "does photo scanning pay off?"), and anonymous counts are independent of the
@@ -1424,6 +1526,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             findingsByPath = findingsByPath,
             coverageKey = coverageKeyForScan(),
             sessionId = UUID.randomUUID().toString(),
+            photoRefs = photoRefs,
         )
         _insightsRecords.value = insights.records
         viewModelScope.launch { withContext(Dispatchers.IO) { insights.writeSnapshot(json) } }
@@ -1958,11 +2061,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * read. The rows it adds are `photo:<hash>`-keyed, content-addressed like the Photos
      * screen's, so the same photo merged twice cannot grow anything.
      */
-    private suspend fun runPhotoPass(checks: List<String>): PhotoScanner.ScanOutcome? {
+    private suspend fun runPhotoPass(
+        checks: List<String>,
+        // Given: exactly these photos (a history link). Null: the newest the app may read.
+        only: List<Uri>? = null,
+    ): PhotoScanner.ScanOutcome? {
         val app = getApplication<Application>()
         // 0 is the "All photos" choice in Settings; recentImages reads it as "none".
         val limit = settings.value.photoScanLimit.let { if (it <= 0) Int.MAX_VALUE else it }
-        val uris = withContext(Dispatchers.IO) { PhotoLibraryAccess.recentImages(app, limit) }
+        val uris = only ?: withContext(Dispatchers.IO) { PhotoLibraryAccess.recentImages(app, limit) }
         if (uris.isEmpty()) return null
         _state.update {
             it.copy(
@@ -2059,6 +2166,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             findingsByPath = outcome.results.associate { it.findings.path to it.findings },
             coverageKey = coverageKeyForScan(),
             sessionId = session,
+            photoRefs = PhotoScanner.refsOf(outcome.results),
         )
         _insightsRecords.value = insights.records
         viewModelScope.launch {
@@ -2327,6 +2435,16 @@ private fun <T> List<T>.sortedByNameInsensitive(name: (T) -> String): List<T> =
 /** How far a device scan's photo pass has got. */
 data class PhotoPassProgress(val done: Int, val total: Int) {
     val label: String get() = "Reading photos · $done of $total"
+}
+
+/** What opening a file from a history record takes. */
+sealed interface HistoryTarget {
+    /** It is in the current session at [path]. */
+    data class Open(val path: String) : HistoryTarget
+    /** Its location can be scanned again: "Rescan [where] to open [name]?". */
+    data class NeedsRescan(val name: String, val where: String) : HistoryTarget
+    /** It can't be reached; [message] says why and what to do. */
+    data class Unavailable(val message: String) : HistoryTarget
 }
 
 /** A `photo:<hash>` row a device scan merged in, as opposed to a file. */
