@@ -16,6 +16,117 @@ Entries for the next release live as one file per pull request in
 when the release tag is pushed; `make changelog-preview` shows that section now.
 Nothing else goes under this heading.
 
+## [0.8.0] - 2026-12-12
+
+### Added
+
+- **Android: a file's findings screen says where the file is and can show it.** The folder
+  and subfolders are named above the findings ("Downloads › Taxes › 2025"). After Reveal,
+  the file is previewed in the app: pictures, the first 5 pages of a PDF, or the first
+  64 KB of a text file. The preview opens the original read-only, writes no copy, hands
+  nothing to another app, and is hidden again with the values. Office files are not
+  previewed. iOS does not have this yet.
+- **Android: color themes.** Settings → Appearance now has a Theme row of eight choices,
+  each card drawn in its own colors: Signpost (the new default: high contrast, black or
+  white with bold red, yellow, green and blue), Tidewater (deep teal), Harbor,
+  Twilight, Merlot and Slate, whose colors come from the Noctis VS Code themes (MIT,
+  credited in `THIRD-PARTY`), plus Wallpaper (the Material You look Android 12+ had until
+  now) and Classic (the original teal). Each follows the System/Light/Dark setting. Every
+  text and High/Medium/Low color meets WCAG AA contrast in every theme. Finding and file
+  rows now show their level as a colored stripe or a tinted icon, and file rows show what
+  kind of file they are. iOS does not have this yet.
+- **Android: a full Licenses page.** Settings → Licenses now lists, on one page, everything
+  the app ships: Ferret Scan Mobile, the Ferret Scan engine, each open-source module linked
+  into the engine and each Android library, with its version, copyright holder and license.
+  It credits the original logo artwork by Olivia Myers McMullin and the Noctis theme
+  colors, and links to the project on GitHub, where the THIRD-PARTY file has the full
+  license texts.
+- **Android: history leads back to the file.** In a past scan's detail (from Recent Scans,
+  Insights or the widget), each file or photo has an open button. It opens straight away
+  when the file is in the results on screen, or after you confirm a rescan of its folder
+  or photo. If the file has moved, the app says so. Photo scans now keep each photo's file
+  name and media-store handle (never the image or its text), so the detail names
+  "IMG_2041.jpg" instead of "Photo 2". Tapping High, Med or Low narrows the list to that
+  level. The Home "Latest scan" card and the widget open the whole scan, not just its
+  newest folder, so the detail adds up to the counts that were tapped, with each folder's
+  files listed under it, worst first. The widget's High and Medium counts open it
+  narrowed to that level. iOS does not have this yet.
+
+### Changed
+
+- **The places list has a row only for a place that adds something to a scan (iOS).** With
+  iCloud Drive and On My iPhone both allowed, Settings still listed Downloads as "Not set up"
+  with an Allow button, although that folder is inside one of the two and was already being
+  scanned. It also listed "Ferret Scan's folder" as Allowed, a folder that a released build
+  does not show in the Files app and that its user can put no file in. That phone now lists
+  four rows where it listed six (Photos, iCloud Drive, On My iPhone, Another folder…) and reads
+  "Scanning 3 places" where it read 4; the files scanned are the same. Downloads has its row
+  again whenever a scan would not reach it: when one of the two is not allowed as a whole, or
+  Include subfolders is off. Allow everything asks for iCloud Drive and On My iPhone before
+  Downloads, and no longer asks for Downloads once they hold it. The line under the list about
+  the Files screen shows only while a folder row offers Allow. With nothing allowed, Scan My
+  Device opens the places screen instead of starting a scan of the app's own folder. The Mac's
+  list does not change.
+- **Android: removed "Load sample data".** Debug builds no longer offer the button on Home
+  or the Files screen, and the app no longer carries its built-in sample files. Test with
+  real files on an emulator or device instead.
+- **Android: the build number counts merged pull requests.** `versionCode` is now set at
+  build time from the number of commits on `main` (one per merged PR), so it goes up with
+  every change without a file edit, and two open PRs can never claim the same number.
+  The version name stays 0.2.0. Release and test builds fetch full git history for it.
+- **Ferret Scan engine v2.9.0.** The app and the pre-commit gate move from v2.8.0 to
+  v2.9.0, with both `EngineVersion.swift` files updated. `THIRD-PARTY` does not change,
+  because the engine's dependencies did not. The golden docx is unchanged: 75 findings
+  (63 HIGH / 3 MEDIUM / 9 LOW), identical to v2.8.0 finding for finding.
+- **A picture stored in an OpenDocument file or in a PDF is read.** Until now only the
+  pictures in a Word, PowerPoint or Excel file were. The same geotagged JPEG reported its
+  GPS position, its author and its copyright inside a `.docx` and nothing inside an `.odt`
+  or a `.pdf`
+  ([ferret-scan#1195](https://github.com/awslabs/ferret-scan/issues/1195), and the JPEG
+  part of [ferret-scan#1197](https://github.com/awslabs/ferret-scan/issues/1197)). Measured
+  through the app's Go facade on a test file for each: an `.odt` holding one geotagged JPEG
+  went from 1 finding to 8, a PDF with a line of text and the JPEG from 1 to 8, and a PDF
+  that is only the JPEG from 0 to 7. The rows say where the value is, as for a Word file
+  (**Found in: Embedded picture page1-Im0.jpg**; iOS and macOS). A picture in an RTF file
+  is still not read, nor a PDF picture stored in any form but a plain JPEG.
+- **Three engine changes report values that were missed**, each measured through the app's
+  Go facade on v2.8.0 and on v2.9.0, on one synthetic line or file each. A social security
+  number labelled with a key written as one word (`{"socialSecurityNumber": "..."}`,
+  `employeeId ...`) is HIGH (100) where it was LOW (50)
+  ([ferret-scan#1113](https://github.com/awslabs/ferret-scan/issues/1113)). A card number
+  followed by sentence punctuation ("Paid with card 4000 1234 5678 9017.") is reported as a
+  VISA, HIGH (100), where it was not reported
+  ([ferret-scan#1113](https://github.com/awslabs/ferret-scan/issues/1113)). A national ID
+  under a column header or a key that names it (a `pesel` column, `{"steuerIdNr": "..."}`)
+  is reported as a Polish PESEL or a German tax ID, where it was not
+  ([ferret-scan#1115](https://github.com/awslabs/ferret-scan/issues/1115),
+  [#1118](https://github.com/awslabs/ferret-scan/issues/1118)). A scan can therefore
+  report more than it did on the same files.
+
+### Fixed
+
+- **Android: a photo's findings say which photo they are in.** A photo row was named only
+  by its place in the scan ("Photo 3"), and Insights named it by its content hash
+  ("photo:9f3a1c2b7d4e5f60"). Rows now read "Photo 3 · 5 Dec 2026, 14:03" with the file
+  name and album above the findings ("IMG_2041.jpg", "Internal storage › DCIM › Camera"),
+  Insights says "Photo 1", "Photo 2", and once you tap Reveal the findings screen shows
+  the photo itself, as on iOS. The photo is hidden again with the values, and only its
+  handle is kept, never the image.
+- **Android: a device scan no longer reads a folder twice.** A remembered folder that is
+  also one of Deep scan's own folders (for example Pictures, with All-files access on) was
+  scanned once as each, doubling its findings in the Latest scan card, the widget and
+  Insights. Two grants on the same folder are now read once, too.
+- **The places list at an accessibility text size (iOS).** A row's button (Allow, Remove,
+  Choose) stayed beside the row's text at every text size. At the second accessibility size,
+  on a phone, neither had the room: "iCloud Drive" was drawn as "iCloud Dr…", "On My iPhone" as
+  "On My iP…", and "Remove" was split over two lines. At the five accessibility text sizes the
+  button is now under the text, and a place's name takes as many lines as it needs. The row's
+  icon stops growing at the largest standard size: beyond it, it was wider than its column and
+  reached the text. The standard text sizes are as they were.
+- **The bar under "Where should Ferret Scan look?" with nothing left to allow (iOS).** The bar
+  then holds only Done, and it was as wide as that word: a pale box around it. It is now as
+  wide as the screen, as it is with Allow everything or Start Scan in it.
+
 ## [0.7.0] - 2026-12-11
 
 ### Changed
@@ -1329,7 +1440,8 @@ require (privacy manifest, Mac icon and category, hardened runtime without
   against prompt injection; the engine's result is always preserved so an
   injection can never fabricate or hide a finding.
 
-[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/awslabs/ferret-scan-mobile/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.8.0
 [0.7.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.7.0
 [0.6.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.6.0
 [0.5.0]: https://github.com/awslabs/ferret-scan-mobile/releases/tag/v0.5.0
