@@ -63,11 +63,12 @@ final class RealDocScanTests: XCTestCase {
         print("SWIFT-DECODE byType: \(byType)")
 
         // ── Engine-version-dependent counts (NOW IDENTICAL on iOS AND macOS) ──────
-        // 75 (63 HIGH, 3 MEDIUM, 9 LOW) as of ferret-scan v2.8.0, re-derived with the
+        // 75 (63 HIGH, 3 MEDIUM, 9 LOW) as of ferret-scan v2.9.0, re-derived with the
         // engine CLI (`cmd --file <docx> --format json --confidence all`) at v2.3.2,
-        // v2.4.1, v2.5.3, v2.6.1, v2.6.2, v2.7.0 and v2.8.0 on the same fixture (v2.8.0 is
-        // identical to v2.7.0 finding for finding: type, line, confidence, validator and
-        // matched text all match, compared 2026-12-10; v2.7.0 was identical to v2.6.2 on
+        // v2.4.1, v2.5.3, v2.6.1, v2.6.2, v2.7.0, v2.8.0 and v2.9.0 on the same fixture
+        // (v2.9.0 is identical to v2.8.0 finding for finding: type, line, confidence,
+        // validator and matched text all match, compared 2026-12-11; v2.8.0 was identical
+        // to v2.7.0 the same way, compared 2026-12-10; v2.7.0 was identical to v2.6.2 on
         // type, line, confidence and validator, compared 2026-12-03). The TOTAL is 75 on
         // every one of those versions; only v2.6.1 moved confidence bands, and only for metadata
         // findings: APPLICATION_INFO, COMPANY_INFO, DOCUMENT_COMMENTS, TEMPLATE_INFO and

@@ -208,7 +208,8 @@ const maxEmbeddedPartRunes = 120
 //     name: the engine labels one level.
 //   - Not complete. A finding another validator raises from a part's metadata text (a
 //     person's name in a picture's Artist field) carries the scanned file's own path, so
-//     it returns "" here. Measured on engine v2.7.0 and v2.8.0.
+//     it returns "" here. Measured on engine v2.7.0, v2.8.0 and v2.9.0
+//     (awslabs/ferret-scan#1196, open).
 func embeddedPartName(filename, path string) string {
 	part, ok := strings.CutPrefix(filename, baseName(path)+" -> ")
 	if !ok {

@@ -22,7 +22,7 @@ repos:
   # SECURITY SCANNING
   # ============================================================================
   - repo: https://github.com/awslabs/ferret-scan
-    rev: v2.8.0
+    rev: v2.9.0
     hooks:
       - id: ferret-scan
         name: Ferret Scan Security Check
@@ -32,7 +32,7 @@ repos:
         # said v2.3.2 (see CHANGELOG). Overriding with an exact version makes the
         # gate reproducible. THIRD line to bump on every engine adoption, with
         # rev: above and go.mod.
-        additional_dependencies: ["ferret-scan==2.8.0"]
+        additional_dependencies: ["ferret-scan==2.9.0"]
         args:
           [
             "--pre-commit-mode",

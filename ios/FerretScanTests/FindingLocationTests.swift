@@ -76,6 +76,20 @@ final class FindingLocationTests: XCTestCase {
         }
     }
 
+    /// The names engine v2.9.0 gives a picture stored in an OpenDocument file (the name it
+    /// has under `Pictures/`, often a long hexadecimal one) and a JPEG a PDF stores (the
+    /// page and the resource names that lead to it, "page3-Fm1-Im0.jpg" for a picture a form
+    /// draws). Each ends in a picture extension, so each is worded as a picture. The first
+    /// two were measured through the Go facade on test files; the third is the engine's own
+    /// example of a name (`stored_pictures_test.go` pins that the facade passes such a name).
+    func testAPictureInAnOpenDocumentFileOrAPDFIsNamedAsAPicture() {
+        for name in ["41259BE4B240471090AF49BDCEBC5E06.jpg", "page1-Im0.jpg", "page3-Fm1-Im0.jpg"] {
+            let location = finding(part: name).location
+            XCTAssertEqual(location, .embeddedPicture(name))
+            XCTAssertEqual(location.place, "Embedded picture \(name)")
+        }
+    }
+
     /// An attached document, a sound clip, a part with no extension: a file, not a
     /// picture.
     func testAnyOtherFileStoredInTheFileIsNamed() {
